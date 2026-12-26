@@ -1,0 +1,162 @@
+import * as THREE from "three";
+import { CELL, GRID_N, MAP_HALF, MAP_SIZE, type GameMap } from "@dropzone/shared";
+import type { QualitySpec } from "@/stores/settings";
+import { time as grassTime } from "./env";
+import { TERRAIN_LAYERS, noiseGLSL, type Textures } from "./textures";
+
+const CHUNKS = 8;
+
+export function makeTerrain(map: GameMap, tex: Textures, mask: THREE.Texture, q: QualitySpec) {
+  const N = GRID_N, H = map.heights, group = new THREE.Group();
+  const at = (x: number, z: number) => H[Math.min(N - 1, Math.max(0, z)) * N + Math.min(N - 1, Math.max(0, x))];
+  const mat = new THREE.MeshStandardMaterial({ roughness: 0.96, metalness: 0 });
+  mat.onBeforeCompile = (s) => {
+    s.uniforms.tD = { value: tex.terrainD }; if (q.terrainNormals) s.uniforms.tN = { value: tex.terrainN }; s.uniforms.tMask = { value: mask };
+    s.vertexShader = s.vertexShader
+      .replace("#include <common>", "#include <common>\nattribute vec2 aForest; varying vec3 vWp; varying vec3 vWn; varying vec2 vFor;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvWp = position; vWn = normal; vFor = aForest;");
+    s.fragmentShader = s.fragmentShader
+      .replace("#include <common>", `#include <common>
+        precision highp sampler2DArray;
+        uniform sampler2DArray tD; ${q.terrainNormals ? "uniform sampler2DArray tN;" : ""} uniform sampler2D tMask;
+        varying vec3 vWp; varying vec3 vWn; varying vec2 vFor;
+        ${noiseGLSL}
+        vec3 gCol; vec3 gNrm; float gShade; float gRough;
+        void layer(float w, float idx, float scale, vec3 tint, inout vec3 col, inout vec3 nrm, vec2 dx, vec2 dy){
+          if (w < 0.004) return;
+          vec2 uv = vWp.xz*scale;
+          col += w*tint*textureGrad(tD, vec3(uv, idx), dx*scale, dy*scale).rgb;
+          ${q.terrainNormals ? "nrm += w*(textureGrad(tN, vec3(uv, idx), dx*scale, dy*scale).xyz*2.0-1.0);" : "nrm += w*vec3(0.0,0.0,1.0);"}
+        }`)
+      .replace("#include <map_fragment>", `
+        vec2 dx = dFdx(vWp.xz), dy = dFdy(vWp.xz);
+        vec3 mk = texture2D(tMask, vWp.xz/${MAP_SIZE.toFixed(1)}+0.5).rgb;
+        float n1 = vnoise(vWp.xz*0.05), n2 = vnoise(vWp.xz*0.31), n3 = vnoise(vWp.xz*1.7);
+        float slope = 1.0 - normalize(vWn).y;
+        float jag = (n2-0.5)*0.35 + (n3-0.5)*0.25;
+        float road = smoothstep(0.38,0.62, mk.r + jag*0.7);
+        float sand = smoothstep(2.9,1.7, vWp.y + (n2-0.5)*1.6);
+        float rock = smoothstep(0.13,0.23, slope + jag*0.10)*(1.0-road);
+        float dirt = max(road, smoothstep(0.55,0.95, vFor.y + jag*1.1)*0.75);
+        float forest = smoothstep(0.35,0.75, vFor.x + jag);
+        float rem = 1.0;
+        float wR = rock; rem -= wR;
+        float wD = rem*dirt; rem -= wD;
+        float wS = rem*sand; rem -= wS;
+        float wF = rem*forest; rem -= wF;
+        vec3 col = vec3(0.0), nn = vec3(0.0);
+        // a second, much larger scale takes over with distance so the tiling never lines up into a grid
+        float far = smoothstep(14.0, 75.0, distance(cameraPosition, vWp));
+        vec3 gt = vec3(0.76,1.26,0.62)*mix(1.05,1.7,n1);
+        layer(rem*(1.0-far*0.8), 0.0, 0.31, gt, col, nn, dx, dy);
+        layer(rem*far*0.8, 0.0, 0.043, gt*1.05, col, nn, dx, dy);
+        layer(wF, 1.0, 0.27, vec3(0.62,0.70,0.45), col, nn, dx, dy);
+        layer(wD, 2.0, 0.22, vec3(0.72,0.86,0.95), col, nn, dx, dy);
+        layer(wR, 3.0, 0.13, vec3(0.92,0.86,0.95), col, nn, dx, dy);
+        layer(wS, 4.0, 0.24, vec3(1.45,1.32,1.08), col, nn, dx, dy);
+        // dry patches break up the grass at a distance
+        col = mix(col, col*vec3(1.42,1.16,0.80), rem*smoothstep(0.5,0.85,vnoise(vWp.xz*0.021+9.0))*0.75);
+        // wheel ruts
+        col *= 1.0 - road*0.16*smoothstep(0.75,0.98,mk.r)*n3;
+        col *= mix(0.82,1.14,n2*0.6+n1*0.4);
+        float wet = smoothstep(0.9,0.1,vWp.y);
+        col *= 1.0-0.5*wet;
+        gShade = 1.0 - min(mk.g,1.0)*0.62;
+        diffuseColor.rgb = col*mix(1.0,gShade,0.75);
+        gNrm = nn; gRough = mix(0.97,0.35,wet);`)
+      .replace("#include <roughnessmap_fragment>", "float roughnessFactor = gRough;")
+      .replace("#include <normal_fragment_maps>", `
+        vec3 wn = normalize(normalize(vWn) + vec3(gNrm.x, 0.0, -gNrm.y)*0.9);
+        normal = normalize((viewMatrix*vec4(wn,0.0)).xyz);`)
+      .replace("#include <aomap_fragment>", "reflectedLight.indirectDiffuse *= gShade; reflectedLight.indirectSpecular *= gShade*gShade;");
+  };
+  mat.customProgramCacheKey = () => `terrain-${q.terrainNormals}-${TERRAIN_LAYERS.length}`;
+
+  const n = (N - 1) / CHUNKS;
+  for (let cz = 0; cz < CHUNKS; cz++) for (let cx = 0; cx < CHUNKS; cx++) {
+    const v = n + 1, pos = new Float32Array(v * v * 3), nor = new Float32Array(v * v * 3), fo = new Float32Array(v * v * 2);
+    let high = -99;
+    for (let j = 0; j < v; j++) for (let i = 0; i < v; i++) {
+      const gx = cx * n + i, gz = cz * n + j, k = j * v + i, y = at(gx, gz);
+      high = Math.max(high, y);
+      pos.set([gx * CELL - MAP_HALF, y, gz * CELL - MAP_HALF], k * 3);
+      const dx = (at(gx + 1, gz) - at(gx - 1, gz)) / (2 * CELL), dz = (at(gx, gz + 1) - at(gx, gz - 1)) / (2 * CELL), l = Math.hypot(dx, 1, dz);
+      nor.set([-dx / l, 1 / l, -dz / l], k * 3);
+      fo.set([map.forest[gz * N + gx], map.pad[gz * N + gx]], k * 2);
+    }
+    if (high < -8) continue; // open sea bed is never visible
+    const idx: number[] = [];
+    // Diagonal matches sampleGrid() in the shared map code.
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const a = j * v + i, b = a + 1, c = a + v, d = c + 1; idx.push(a, c, b, b, c, d); }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    g.setAttribute("normal", new THREE.BufferAttribute(nor, 3));
+    g.setAttribute("aForest", new THREE.BufferAttribute(fo, 2));
+    g.setIndex(idx);
+    const m = new THREE.Mesh(g, mat);
+    m.receiveShadow = true; m.matrixAutoUpdate = false;
+    group.add(m);
+  }
+  return group;
+}
+
+/** Real blades around the camera. Instances wrap as the camera moves, so the field is endless but cheap. */
+export function makeGrass(heightTex: THREE.Texture, mask: THREE.Texture, count: number, range: number) {
+  const g = new THREE.InstancedBufferGeometry();
+  const pos: number[] = [], tip: number[] = [];
+  let seed = 11;
+  const r = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  for (let b = 0; b < 8; b++) {
+    const a = r() * 6.283, x = (r() - 0.5) * 0.42, z = (r() - 0.5) * 0.42, h = 0.2 + r() * 0.26, w = 0.013 + r() * 0.009, lx = (r() - 0.5) * 0.22, lz = (r() - 0.5) * 0.22;
+    const ca = Math.cos(a) * w, sa = Math.sin(a) * w;
+    const mx = x + lx * 0.35, mz = z + lz * 0.35, my = h * 0.58, k = 0.72;
+    pos.push(x - ca, 0, z - sa, x + ca, 0, z + sa, mx + ca * k, my, mz + sa * k);
+    pos.push(x - ca, 0, z - sa, mx + ca * k, my, mz + sa * k, mx - ca * k, my, mz - sa * k);
+    pos.push(mx - ca * k, my, mz - sa * k, mx + ca * k, my, mz + sa * k, x + lx, h, z + lz);
+    tip.push(0, 0, 0.58, 0, 0.58, 0.58, 0.58, 0.58, 1);
+  }
+  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute("normal", new THREE.Float32BufferAttribute(pos.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
+  g.setAttribute("aTip", new THREE.Float32BufferAttribute(tip, 1));
+  const off = new Float32Array(count * 4);
+  for (let i = 0; i < count; i++) off.set([r() * range * 2, r() * range * 2, r() * 6.283, 0.65 + r() * 0.8], i * 4);
+  g.setAttribute("aOff", new THREE.InstancedBufferAttribute(off, 4));
+  g.instanceCount = count;
+  const cam = { value: new THREE.Vector3() };
+  const mat = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide });
+  mat.onBeforeCompile = (s) => {
+    Object.assign(s.uniforms, { uCam: cam, uH: { value: heightTex }, uM: { value: mask }, uT: { value: null } });
+    s.uniforms.uT = grassTime;
+    s.vertexShader = s.vertexShader
+      .replace("#include <common>", `#include <common>
+        attribute float aTip; attribute vec4 aOff; uniform vec3 uCam; uniform sampler2D uH, uM; uniform float uT; varying vec3 vG;
+        ${noiseGLSL}`)
+      .replace("#include <begin_vertex>", `
+        float S = ${(range * 2).toFixed(1)};
+        vec2 w = uCam.xz + mod(aOff.xy - uCam.xz, S) - S*0.5;
+        vec2 uv = w/${MAP_SIZE.toFixed(1)}+0.5;
+        // vertices of the height grid sit on texel centres
+        vec2 huv = (uv*${(GRID_N - 1).toFixed(1)}+0.5)/${GRID_N.toFixed(1)};
+        float y = texture2D(uH, huv).r; vec3 mk = texture2D(uM, uv).rgb;
+        float e = 1.0/${GRID_N.toFixed(1)};
+        float sl = length(vec2(texture2D(uH, huv+vec2(e,0.0)).r-y, texture2D(uH, huv+vec2(0.0,e)).r-y))/${CELL.toFixed(2)};
+        float patchy = vnoise(w*0.23), lush = vnoise(w*0.05);
+        float d = distance(w, uCam.xz);
+        float k = aOff.w*smoothstep(S*0.5, S*0.36, d)*step(mk.b,0.3)*smoothstep(0.62,0.4,sl)*smoothstep(2.4,3.2,y)*smoothstep(0.08,0.36,patchy)*mix(0.75,1.35,lush);
+        float cs = cos(aOff.z), sn = sin(aOff.z);
+        vec3 p = position; p.xz = mat2(cs,sn,-sn,cs)*p.xz;
+        float gust = sin(uT*1.7 + w.x*0.35 + w.y*0.22) + 0.5*sin(uT*3.9 + w.x*1.3);
+        p.xz += vec2(0.055,0.03)*gust*aTip*aTip;
+        vec3 transformed = vec3(w.x, y-0.02, w.y) + p*k*vec3(1.25,1.0,1.25);
+        float dry = smoothstep(0.5,0.85,vnoise(w*0.021+9.0));
+        vG = mix(vec3(0.062,0.092,0.024), mix(vec3(0.170,0.250,0.062), vec3(0.32,0.285,0.115), clamp(dry*0.8+aOff.w*0.22-0.15,0.0,1.0)), aTip)*(1.0-0.45*mk.g);`);
+    s.fragmentShader = s.fragmentShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vG;")
+      .replace("#include <color_fragment>", "diffuseColor.rgb = vG;")
+      // Both faces take light from above; a thin blade has no dark side.
+      .replace("#include <normal_fragment_begin>", "vec3 normal = normalize((viewMatrix*vec4(0.0,1.0,0.0,0.0)).xyz); vec3 nonPerturbedNormal = normal;");
+  };
+  const m = new THREE.Mesh(g, mat);
+  m.frustumCulled = false; m.receiveShadow = true;
+  return { mesh: m, cam };
+}

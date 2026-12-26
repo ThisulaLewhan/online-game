@@ -1,0 +1,43 @@
+"use client";
+
+import { ZONE_STAGES } from "@dropzone/shared";
+import { useCanFullscreen, useTouch } from "@/lib/device";
+import { useGame } from "@/stores/game";
+import { Sheet } from "../ui";
+
+export const KEYS: [string, string][] = [
+  ["W A S D", "Move"], ["Shift", "Sprint"], ["Space", "Jump"], ["C", "Crouch"], ["Mouse", "Look"],
+  ["Left click", "Shoot"], ["Right click", "Aim"], ["R", "Reload"], ["1 / 2", "Switch weapon"], ["E", "Pick up"],
+  ["H", "Use med kit"], ["M", "Map"], ["Esc", "Menu"],
+];
+
+const TOUCH: [string, string][] = [
+  ["Left thumb", "Move"], ["Push stick up", "Sprint"], ["Push further up", "Keep running"], ["Drag right side", "Look"],
+  ["Bullets", "Shoot, drag to track"], ["Crosshair", "Aim on or off"], ["Up arrows", "Jump"], ["Down arrow", "Crouch on or off"], ["Circle arrow", "Reload"],
+  ["Weapon boxes", "Switch weapon"], ["Med box", "Use med kit"], ["Orange button", "Pick up"], ["Small map", "Open map"],
+];
+
+export default function HowToPlay() {
+  const touch = useTouch();
+  const full = useCanFullscreen();
+  const back = useGame((s) => s.back);
+  const go = useGame((s) => s.go);
+  return (
+    <Sheet title="How to play" onBack={() => go(back)} wide>
+      {touch && !full && <p className="mb-5 border-l-4 border-ember pl-4 text-lg">On iPhone, open the Share menu and choose Add to Home Screen. Started from there, the game fills the whole screen.</p>}
+      <div className="grid gap-10 md:grid-cols-2 touch:gap-6">
+        <ol className="space-y-5 text-lg leading-snug">
+          <li><b className="font-display text-2xl uppercase text-ember">Drop</b><br />You fall with a parachute. Steer {touch ? "with the left stick" : "with W A S D"} toward buildings: that is where the loot is.</li>
+          <li><b className="font-display text-2xl uppercase text-ember">Loot</b><br />Find a gun, ammunition, a vest and med kits. {touch ? "Tap the orange button" : "Press E"} next to an item to take it. Only one player can have it.</li>
+          <li><b className="font-display text-2xl uppercase text-ember">Move</b><br />The safe zone shrinks {ZONE_STAGES.length} times. Outside it you lose health, a little at first and a lot by the end. The white circle on the map shows where it closes next.</li>
+          <li><b className="font-display text-2xl uppercase text-ember">Survive</b><br />Headshots do about double damage. A vest absorbs part of each bullet. Using a med kit takes four seconds and shooting cancels it.</li>
+        </ol>
+        <dl>
+          {(touch ? TOUCH : KEYS).map(([k, v]) => (
+            <div key={k} className="flex justify-between border-b border-steel py-2 text-lg"><dt className="font-display font-semibold">{k}</dt><dd className="text-ash">{v}</dd></div>
+          ))}
+        </dl>
+      </div>
+    </Sheet>
+  );
+}

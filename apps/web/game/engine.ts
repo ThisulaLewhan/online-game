@@ -1,0 +1,447 @@
+import * as THREE from "three";
+import {
+  BTN, FLAG, GRID_N, MAP_SIZE, MODE, PICKUP_RANGE, WEAPONS, clamp, heightOf, lerp, pelletDirs, rayPlayer, shotOrigin, spreadFor,
+  type FireMsg, type Phase, type WeaponId,
+} from "@dropzone/shared";
+import { net, type NetPlayer, type NetState } from "@/lib/net";
+import { EMPTY_HUD, useGame, type Hud } from "@/stores/game";
+import { isTouch } from "@/lib/device";
+import { qualitySpec, useSettings, type Quality } from "@/stores/settings";
+import { sfx } from "./audio";
+import { Soldier, type Pose } from "./characters/soldier";
+import { Effects, makeZoneWall } from "./effects/effects";
+import { input } from "./systems/input";
+import { session } from "./systems/session";
+import { HAZE, SUN_DIR, makeEnvironment, makeSky, makeWater, time } from "./world/env";
+import { LootView } from "./world/loot";
+import { makeStructures } from "./world/structures";
+import { makeGrass, makeTerrain } from "./world/terrain";
+import { groundMask, heightTexture, loadTextures } from "./world/textures";
+import { makeVegetation } from "./world/vegetation";
+
+const V = THREE.Vector3;
+const FOV = 62;
+/** Where the squad stands while waiting in the lobby: open ground south of the fort, facing the afternoon sun. */
+const STAGE = { x: 14, z: 39, yaw: Math.PI * 0.9 };
+
+export class Engine {
+  private q;
+  private sun!: THREE.DirectionalLight;
+  private sky!: THREE.Mesh;
+  private grass: ReturnType<typeof makeGrass> | null = null;
+  private veg!: ReturnType<typeof makeVegetation>;
+  private loot!: LootView;
+  private fx = new Effects();
+  private wall = makeZoneWall();
+  private actors = new Map<string, Soldier>();
+  private touch = isTouch();
+  private tick = 0;
+  /** Frames per second the host should aim for; 0 follows the display. */
+  target = 0;
+  private steady = false;
+  private ready = false;
+  private dead = false;
+
+  private camDist = 2.7; private camSide = 0.55; private stepY = 0; private punch = 0; private recoil = 0; private fov = FOV;
+  private nextFire = 0; private shotSeq = 0; private dryAt = 0; private lastWeapon: WeaponId = "fists"; private reloadAsked = 0;
+  private hudAt = 0; private watch = ""; private frames = 0; private fpsAt = 0; private fps = 60; private slow = 0; private scale = 1; private lastCount = 9; private lastStage = "";
+  private aimHit = new V(); private blocked = false;
+
+  constructor(private gl: THREE.WebGLRenderer, private scene: THREE.Scene, private cam: THREE.PerspectiveCamera, quality: Quality) {
+    this.q = qualitySpec(quality);
+  }
+
+  async load() {
+    const set = (loaded: number) => useGame.getState().set({ loaded });
+    const breathe = () => new Promise((r) => setTimeout(r, 0));
+    set(0.03); await breathe();
+    const map = session.world.map, { gl, scene, q } = this;
+    set(0.15);
+    const tex = await loadTextures((f) => set(0.15 + f * 0.45), q.tex, q.normals, q.terrainNormals);
+    if (this.dead) return;
+    gl.toneMapping = THREE.ACESFilmicToneMapping; gl.toneMappingExposure = 1.16;
+    gl.shadowMap.enabled = q.shadow > 0; gl.shadowMap.type = THREE.PCFShadowMap; gl.shadowMap.autoUpdate = q.shadowEvery === 1;
+    scene.fog = new THREE.FogExp2(HAZE, 0.0021);
+    scene.environment = makeEnvironment(gl); scene.environmentIntensity = 0.8;
+    this.sun = new THREE.DirectionalLight("#ffe2b8", 3.9);
+    if (q.shadow) {
+      const s = this.sun.shadow, r = q.shadowRange;
+      this.sun.castShadow = true; s.mapSize.setScalar(q.shadow);
+      Object.assign(s.camera, { left: -r, right: r, top: r, bottom: -r, near: 1, far: 260 });
+      s.bias = -0.0004; s.normalBias = 0.05; s.camera.updateProjectionMatrix();
+    }
+    scene.add(this.sun, this.sun.target, new THREE.HemisphereLight("#b9cbe0", "#6b6446", 0.95));
+    this.sky = makeSky(); scene.add(this.sky);
+    set(0.64); await breathe();
+    const hTex = heightTexture(map, GRID_N), mask = groundMask(map, MAP_SIZE);
+    scene.add(makeTerrain(map, tex, mask, q), makeWater(hTex));
+    set(0.72); await breathe();
+    scene.add(makeStructures(map, tex));
+    set(0.82); await breathe();
+    this.veg = makeVegetation(map, tex, q); scene.add(this.veg.group);
+    if (q.grass) { this.grass = makeGrass(hTex, mask, q.grass, q.grassRange); scene.add(this.grass.mesh); }
+    set(0.9); await breathe();
+    this.loot = new LootView();
+    scene.add(this.loot.group, this.fx.group, this.wall.mesh);
+    this.menuCamera(0);
+    this.veg.update(this.cam, true);
+    // Warm up every shader now rather than on first sight in a match.
+    const warm = new Soldier(0); scene.add(warm.group);
+    await gl.compileAsync(scene, this.cam).catch(() => {});
+    warm.dispose();
+    if (this.dead) return;
+    set(1);
+    this.ready = true;
+    input.onAction = (a) => this.action(a);
+    // Two frames so the first visible one is already complete.
+    requestAnimationFrame(() => requestAnimationFrame(() => !this.dead && useGame.getState().set({ worldReady: true })));
+  }
+
+  dispose() {
+    this.dead = true; this.ready = false;
+    input.onAction = null;
+    for (const a of this.actors.values()) a.dispose();
+    this.scene.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && !(m as THREE.SkinnedMesh).isSkinnedMesh) m.geometry.dispose(); });
+    this.scene.clear();
+    useGame.getState().set({ worldReady: false, loaded: 0 });
+  }
+
+  update(rawDt: number, setDpr: (v: number) => void) {
+    if (!this.ready) return;
+    const dt = Math.min(rawDt, 0.1);
+    time.value += dt;
+    this.perf(rawDt, setDpr);
+    const s = net.state, me = s?.players?.get(net.id), phase = (s?.phase ?? "lobby") as Phase;
+    const inMatch = !!s && !!me && phase !== "lobby";
+    if (this.touch) this.target = inMatch && phase !== "ended" && !useGame.getState().paused && !this.steady ? useSettings.getState().mobileFps : 30;
+    if (inMatch) this.match(dt, s, me, phase); else if (s?.players && useGame.getState().screen !== "menu" && !useGame.getState().result) this.lobby(dt, s); else { this.clearActors(); this.menuCamera(dt); }
+    this.loot.sync(inMatch ? s.loot : undefined);
+    this.wall.update(inMatch ? s.zone : null);
+    this.fx.update(dt);
+    // shared follow-ups
+    this.sky.position.copy(this.cam.position);
+    // The box and its contents must move together, so both wait for the same frame.
+    if (this.tick++ % this.q.shadowEvery === 0) { this.sunFollow(); if (this.q.shadowEvery > 1) this.gl.shadowMap.needsUpdate = true; }
+    this.veg.update(this.cam);
+    if (this.grass) { this.grass.cam.value.copy(this.cam.position); this.grass.mesh.visible = this.cam.position.y - session.world.map.height(this.cam.position.x, this.cam.position.z) < 45; }
+    this.cam.getWorldDirection(tmp);
+    const air = session.cur.mode === MODE.FREEFALL ? 1 : session.cur.mode === MODE.CHUTE ? 0.45 : 0;
+    sfx.listener(this.cam.position.x, this.cam.position.y, this.cam.position.z, tmp.x, tmp.y, tmp.z, inMatch && phase === "playing" && me.alive ? air : 0);
+  }
+
+  /** Shadow box follows the view and snaps to texels so edges do not crawl. */
+  private sunFollow() {
+    if (!this.q.shadow) { this.sun.position.copy(SUN_DIR).multiplyScalar(120); return; }
+    const r = this.q.shadowRange, texel = (r * 2) / this.q.shadow;
+    this.cam.getWorldDirection(tmp); tmp.y = 0; tmp.normalize();
+    const c = new V().copy(this.cam.position).addScaledVector(tmp, r * 0.62);
+    c.y = session.world.map.height(clamp(c.x, -290, 290), clamp(c.z, -290, 290));
+    const zA = SUN_DIR, xA = new V(0, 1, 0).cross(zA).normalize(), yA = new V().crossVectors(zA, xA);
+    const px = Math.round(c.dot(xA) / texel) * texel, py = Math.round(c.dot(yA) / texel) * texel, pz = c.dot(zA);
+    this.sun.target.position.set(0, 0, 0).addScaledVector(xA, px).addScaledVector(yA, py).addScaledVector(zA, pz);
+    this.sun.position.copy(this.sun.target.position).addScaledVector(SUN_DIR, 130);
+  }
+
+  private perf(dt: number, setDpr: (v: number) => void) {
+    this.frames++; this.fpsAt += dt;
+    if (this.fpsAt < 1) return;
+    this.fps = Math.round(this.frames / this.fpsAt); this.frames = 0; this.fpsAt = 0;
+    const cfg = useSettings.getState(), goal = this.target || 60;
+    if (document.hidden || !useGame.getState().worldReady) return;
+    const max = Math.min(this.q.dpr, window.devicePixelRatio);
+    if (this.fps > goal * 1.25) return; // the limit just changed
+    if (!cfg.adaptive) { if (this.scale !== 1) { this.scale = 1; setDpr(max); } return; }
+    this.slow = this.fps < goal * 0.75 ? this.slow + 1 : this.fps > goal * 0.94 ? this.slow - 0.25 : this.slow * 0.5;
+    if (this.slow >= 2 && this.scale > 0.56) { this.scale -= 0.15; this.slow = 0; setDpr(max * this.scale); }
+    // A phone that is still behind, or has heated up, does better at an even 30 than an uneven 40.
+    else if (this.slow >= 3 && isTouch()) { this.steady = true; this.slow = 0; }
+    else if (this.slow <= -4 && this.scale < 1) { this.scale = Math.min(1, this.scale + 0.15); this.slow = 0; setDpr(max * this.scale); }
+  }
+
+  // ---------------------------------------------------------------- menu and lobby
+
+  private menuT = 0.9;
+  private menuCamera(dt: number) {
+    this.menuT += dt * 0.018;
+    const a = this.menuT, r = 118;
+    this.cam.position.set(Math.cos(a) * r, 46 + Math.sin(a * 2.3) * 5, Math.sin(a) * r - 15);
+    this.setFov(48);
+    // look past the subject so it sits right of the menu
+    this.cam.lookAt(5 + Math.sin(a) * 26, 7, -15 - Math.cos(a) * 26);
+  }
+
+  private lobby(dt: number, s: NetState) {
+    const list = [...s.players.values()].sort((a, b) => a.slot - b.slot), n = list.length, { x, z, yaw } = STAGE;
+    const fx = -Math.sin(yaw), fz = -Math.cos(yaw), rx = Math.cos(yaw), rz = -Math.sin(yaw);
+    this.syncActors(list.map((p) => p.id), s);
+    const kit: WeaponId[] = ["rifle", "shotgun", "smg", "rifle", "pistol", "smg"];
+    list.forEach((p, i) => {
+      const a = this.actors.get(p.id)!, o = (i - (n - 1) / 2) * 1.02, back = Math.abs(o) * 0.22;
+      const px = x + rx * o - fx * back, pz = z + rz * o - fz * back;
+      a.group.position.set(px, session.world.groundAt(px, pz, 50), pz);
+      a.group.visible = p.connected;
+      a.update(dt, { ...STILL, yaw: yaw - o * 0.07, weapon: kit[p.slot], flags: FLAG.GROUND });
+    });
+    const y = session.world.map.height(x, z), sway = Math.sin(time.value * 0.23) * 0.12, dist = 4.6 + n * 0.32;
+    this.cam.position.set(x + fx * dist + rx * (0.6 + sway), y + 1.35, z + fz * dist + rz * (0.6 + sway));
+    this.setFov(42);
+    // Upright phones show the squad above the lobby sheet, so stand back and aim low.
+    if (this.cam.aspect < 1) {
+      const far = Math.max(7.5, 2 + n * 2.4);
+      this.cam.position.set(x + fx * far, y + 1.5, z + fz * far);
+      this.cam.lookAt(x, y + 1.0 - far * 0.235, z);
+      return;
+    }
+    // the lobby panel covers the left, so aim left of the squad
+    const shift = this.cam.aspect > 1.2 ? (this.touch ? 1.75 : 1.25) : 0;
+    this.cam.lookAt(x + rx * shift, y + 1.08, z + rz * shift);
+  }
+
+  private syncActors(ids: string[], s: NetState) {
+    for (const [id, a] of this.actors) if (!ids.includes(id)) { a.dispose(); this.actors.delete(id); }
+    for (const id of ids) if (!this.actors.has(id)) {
+      const a = new Soldier(s.players.get(id)!.slot, this.q.shadow > 0, this.touch && !this.q.shadow);
+      a.onStep = () => this.footstep(id, a);
+      this.actors.set(id, a); this.scene.add(a.group);
+    }
+  }
+  private clearActors() { for (const a of this.actors.values()) a.dispose(); this.actors.clear(); }
+  private footstep(id: string, a: Soldier) {
+    const s = net.state; if (!s || s.phase !== "playing") return;
+    const p = a.group.position, self = id === net.id, d = p.distanceTo(this.cam.position);
+    if (d > 45) return;
+    const hard = p.y - session.world.map.height(p.x, p.z) > 0.05, fl = self ? this.selfFlags() : session.sample(id)?.flags ?? 0;
+    if (fl & FLAG.CROUCH) return;
+    sfx.step(self ? null : [p.x, p.y, p.z], hard, !!(fl & FLAG.SPRINT));
+    if (!hard && fl & FLAG.SPRINT && d < 25) this.fx.dust(p.x, p.y, p.z, 2);
+  }
+
+  // ---------------------------------------------------------------- match
+
+  private selfFlags() {
+    const c = session.cur, b = this.buttons, now = performance.now();
+    return (c.crouch > 0.5 ? FLAG.CROUCH : 0) | (b & BTN.AIM ? FLAG.AIM : 0) | (b & BTN.SPRINT && b & BTN.FWD && !(b & (BTN.AIM | BTN.CROUCH)) ? FLAG.SPRINT : 0) | (c.grounded ? FLAG.GROUND : 0)
+      | (session.reloadEnd > now ? FLAG.RELOAD : 0) | (session.healEnd > now ? FLAG.HEAL : 0) | (c.mode === MODE.FREEFALL ? FLAG.FREEFALL : 0) | (c.mode === MODE.CHUTE ? FLAG.CHUTE : 0);
+  }
+  private buttons = 0;
+  private get weapon(): WeaponId { const i = useGame.getState().inv; return i?.slots[i.active]?.w ?? "fists"; }
+
+  private match(dt: number, s: NetState, me: NetPlayer, phase: Phase) {
+    const g = useGame.getState(), now = performance.now(), play = phase === "playing";
+    const ids = [...s.players.values()].filter((p) => p.inMatch).map((p) => p.id);
+    this.syncActors(ids, s);
+    if (phase !== this.lastStage) { this.lastStage = phase; this.watch = ""; this.nextFire = 0; this.lastCount = 9; this.recoil = 0; this.stepY = session.cur.y; }
+    if (phase === "countdown") { const c = Math.ceil((s.startAt - session.serverNow()) / 1000); if (c !== this.lastCount && c >= 0 && c <= 3) sfx.count(c === 0); this.lastCount = c; }
+
+    // local player
+    const alive = me.alive;
+    let k = 1;
+    const c0 = session.cur;
+    if (alive && play) {
+      this.buttons = input.locked ? input.buttons : 0;
+      if (this.touch && this.buttons & BTN.JUMP) input.touchButtons &= ~BTN.CROUCH;
+      if (session.healEnd > now) this.buttons |= BTN.SLOW;
+      // holding fire breaks sprint
+      if (input.fire && c0.mode === MODE.GROUND) this.buttons &= ~BTN.SPRINT;
+      k = session.predict(dt, this.buttons, input.yaw, input.pitch);
+    } else this.buttons = 0;
+    const a = session.prev, b = session.cur, e = session.err;
+    const px = lerp(a.x, b.x, k) + e.x, py = lerp(a.y, b.y, k) + e.y, pz = lerp(a.z, b.z, k) + e.z;
+    // stairs move in jumps; the eye does not
+    this.stepY = b.grounded && Math.abs(py - this.stepY) < 0.9 ? lerp(this.stepY, py, 1 - Math.exp(-18 * dt)) : py;
+
+    // remote players
+    for (const id of ids) {
+      if (id === net.id) continue;
+      const p = session.sample(id), actor = this.actors.get(id)!;
+      if (!p) { actor.group.visible = false; continue; }
+      actor.group.visible = true;
+      actor.group.position.set(p.x, p.y, p.z);
+      actor.update(dt, { vx: p.vx, vy: p.vy, vz: p.vz, yaw: p.yaw, pitch: p.pitch, flags: p.flags, crouch: this.crouchOf(id, p.flags, dt), weapon: p.weapon, alive: p.alive });
+    }
+
+    // camera
+    const spectating = !alive && now - session.deathAt > 2600;
+    if (spectating && phase !== "lobby") {
+      const live = ids.filter((id) => s.players.get(id)!.alive);
+      if (!live.includes(this.watch) && live.length) this.watch = live[0];
+    }
+    const watch = spectating && this.watch ? this.actors.get(this.watch) : null;
+    const focus = watch ? watch.group.position : tmp2.set(px, this.stepY, pz);
+    const cr = watch ? 0 : b.crouch, mode = watch ? MODE.GROUND : b.mode;
+    const w = WEAPONS[this.weapon], aiming = alive && play && !!(this.buttons & BTN.AIM) && b.mode === MODE.GROUND && w.id !== "fists";
+    this.recoil *= Math.exp(-7 * dt);
+    this.punch *= Math.exp(-12 * dt);
+    this.placeCamera(dt, focus, cr, aiming, mode, !alive);
+    this.setFov(lerp(this.fov, aiming ? w.aimFov : (this.cam.aspect < 1 ? FOV + 14 : FOV) + (this.buttons & BTN.SPRINT && b.grounded ? 3 : 0) + (mode === MODE.FREEFALL ? 10 : 0), 1 - Math.exp(-13 * dt)));
+
+    // own body
+    const mine = this.actors.get(net.id);
+    if (mine) {
+      mine.group.position.set(px, this.stepY, pz);
+      mine.group.visible = this.camReal > 0.75;
+      mine.update(dt, { vx: b.vx, vy: b.vy, vz: b.vz, yaw: alive ? input.yaw : me.yaw, pitch: input.pitch, flags: this.selfFlags(), crouch: b.crouch, weapon: this.weapon, alive });
+    }
+    if (alive && play) { this.findAim(s, ids, b); this.shooting(now, w, mine, px, py, pz); }
+    input.clicked = false;
+
+    // other people's shots
+    for (const m of session.shots) {
+      const actor = this.actors.get(m.id), from = actor && actor.group.visible ? actor.muzzleWorld(new V()) : new V(...m.o);
+      actor?.shoot();
+      const d = from.distanceTo(this.cam.position);
+      sfx.shot(m.w, [from.x, from.y, from.z], d);
+      if (m.w !== "fists") this.fx.flash(from, m.w === "shotgun" ? 0.75 : 0.45);
+      m.k.forEach((kind, i) => { const to = new V(m.e[i * 3], m.e[i * 3 + 1], m.e[i * 3 + 2]); if (m.w !== "fists") this.fx.tracer(from, to); if (kind) { this.fx.impact(to, from, kind); if (i === 0 && to.distanceTo(this.cam.position) < 40) sfx.impact([to.x, to.y, to.z], kind === 2); } });
+    }
+    session.shots.length = 0;
+
+    if (now - this.hudAt > 90) { this.hudAt = now; this.pushHud(s, me, phase, w, aiming, watch ? this.watch : null, g.hud); }
+  }
+
+  private crouches = new Map<string, number>();
+  private crouchOf(id: string, flags: number, dt: number) {
+    const v = clamp((this.crouches.get(id) ?? 0) + (flags & FLAG.CROUCH ? 1 : -1) * dt * 7, 0, 1);
+    this.crouches.set(id, v);
+    return v;
+  }
+
+  private camReal = 3;
+  private placeCamera(dt: number, focus: THREE.Vector3, crouch: number, aiming: boolean, mode: number, gone: boolean) {
+    const air = mode !== MODE.GROUND, wantD = air ? 7.5 : gone ? 4.2 : aiming ? 1.35 : 2.75, wantS = air || gone ? 0 : aiming ? 0.46 : 0.58;
+    const r = 1 - Math.exp(-11 * dt);
+    this.camDist = lerp(this.camDist, wantD, r); this.camSide = lerp(this.camSide, wantS, r);
+    const yaw = input.yaw, pitch = clamp(input.pitch + this.recoil, -1.4, 1.4), cp = Math.cos(pitch);
+    const dx = -Math.sin(yaw) * cp, dy = Math.sin(pitch), dz = -Math.cos(yaw) * cp, rx = Math.cos(yaw), rz = -Math.sin(yaw);
+    const W = session.world, hy = focus.y + heightOf(crouch) - 0.12 + (air ? 0.6 : 0);
+    const side = Math.max(0, W.raycast(focus.x, hy, focus.z, rx, 0, rz, this.camSide + 0.22, false) - 0.22);
+    const sx = focus.x + rx * side, sz = focus.z + rz * side;
+    const d = W.raycast(sx, hy, sz, -dx, -dy, -dz, this.camDist + 0.25) - 0.25;
+    // snap in when blocked, ease back out
+    this.camReal = d < this.camReal ? Math.max(0.05, d) : lerp(this.camReal, d, 1 - Math.exp(-9 * dt));
+    this.cam.position.set(sx - dx * this.camReal, hy - dy * this.camReal, sz - dz * this.camReal);
+    const floor = W.map.height(this.cam.position.x, this.cam.position.z) + 0.2;
+    if (this.cam.position.y < floor) this.cam.position.y = floor;
+    this.cam.rotation.set(pitch, yaw, this.punch, "YXZ");
+  }
+  private setFov(f: number) { this.fov = f; if (Math.abs(this.cam.fov - f) > 0.01) { this.cam.fov = f; this.cam.updateProjectionMatrix(); } }
+
+  /** What is under the crosshair, and whether the shoulder has a clear line to it. */
+  private findAim(s: NetState, ids: string[], b: typeof session.cur) {
+    this.cam.updateMatrixWorld();
+    this.cam.getWorldDirection(tmp);
+    const p = this.cam.position, skip = this.camReal + 0.2, W = session.world;
+    const ox = p.x + tmp.x * skip, oy = p.y + tmp.y * skip, oz = p.z + tmp.z * skip;
+    let t = W.raycast(ox, oy, oz, tmp.x, tmp.y, tmp.z, 450);
+    input.onTarget = false;
+    for (const id of ids) {
+      if (id === net.id || !s.players.get(id)!.alive) continue;
+      const q = session.sample(id); if (!q) continue;
+      const h = rayPlayer({ x: q.x, y: q.y, z: q.z, crouch: q.flags & FLAG.CROUCH ? 1 : 0 }, ox, oy, oz, tmp.x, tmp.y, tmp.z);
+      if (h && h.t < t) { t = h.t; input.onTarget = true; }
+    }
+    this.aimHit.set(ox + tmp.x * t, oy + tmp.y * t, oz + tmp.z * t);
+    const o = shotOrigin(b, input.yaw), d = tmp2.copy(this.aimHit).sub(tmp3.set(...o)), l = d.length();
+    d.divideScalar(l || 1);
+    this.blocked = l > 1.5 && W.raycast(o[0], o[1], o[2], d.x, d.y, d.z, l) < l - 1;
+  }
+
+  private shooting(now: number, w: (typeof WEAPONS)[WeaponId], mine: Soldier | undefined, px: number, py: number, pz: number) {
+    const b = session.cur;
+    if (w.id !== this.lastWeapon) { this.lastWeapon = w.id; this.nextFire = Math.max(this.nextFire, now + 260); sfx.swap(); }
+    if (!input.locked || b.mode !== MODE.GROUND || now < this.nextFire || !(w.auto ? input.fire || input.clicked : input.clicked)) return;
+    const inv = useGame.getState().inv, slot = inv?.active ?? 0;
+    if (w.ammo) {
+      if (session.reloadEnd > now) return;
+      if (session.mags[slot] <= 0) {
+        if (now > this.dryAt) { this.dryAt = now + 400; if ((inv?.ammo[w.ammo] ?? 0) > 0) this.reload(now); else { sfx.dry(); useGame.getState().toast(`No ${w.name} ammunition`, "bad"); } }
+        return;
+      }
+      session.mags[slot]--;
+    }
+    this.nextFire = Math.max(this.nextFire, now - 16) + w.interval;
+    session.lastShot = now;
+    const o = shotOrigin(b, input.yaw), d = tmp2.copy(this.aimHit).sub(tmp3.set(...o));
+    // point-blank targets can sit behind the shoulder: fall back to the view direction
+    if (d.length() < 0.9 || w.id === "fists") this.cam.getWorldDirection(d); else d.normalize();
+    const msg: FireMsg = { s: ++this.shotSeq, yaw: input.yaw, pitch: input.pitch, d: [d.x, d.y, d.z], t: session.renderTime() };
+    session.flush();
+    net.send("fire", msg);
+
+    mine?.shoot();
+    sfx.shot(w.id, null);
+    if (w.id === "fists") return;
+    const from = mine && mine.group.visible ? mine.muzzleWorld(new V()) : new V(...o).addScaledVector(d, 0.6);
+    from.x += px - b.x - session.err.x; from.y += py - b.y - session.err.y; from.z += pz - b.z - session.err.z;
+    this.fx.flash(from, w.id === "shotgun" ? 0.6 : 0.34);
+    const spread = spreadFor(w, !!(this.buttons & BTN.AIM), Math.hypot(b.vx, b.vz), b.crouch > 0.5, !b.grounded);
+    for (const [x, y, z] of pelletDirs(w, msg.s, msg.d, spread)) {
+      let t = session.world.raycast(o[0], o[1], o[2], x, y, z, w.range), kind = t < w.range ? 1 : 0;
+      for (const id of this.actors.keys()) {
+        if (id === net.id) continue;
+        const q = session.sample(id); if (!q?.alive) continue;
+        const h = rayPlayer({ x: q.x, y: q.y, z: q.z, crouch: q.flags & FLAG.CROUCH ? 1 : 0 }, o[0], o[1], o[2], x, y, z);
+        if (h && h.t < t) { t = h.t; kind = 2; }
+      }
+      const to = new V(o[0] + x * t, o[1] + y * t, o[2] + z * t);
+      this.fx.tracer(from, to);
+      if (kind) this.fx.impact(to, from, kind);
+    }
+    const kick = w.kick * (b.crouch > 0.5 ? 0.75 : 1);
+    input.pitch = clamp(input.pitch + kick * 0.55, -1.35, 1.35); input.yaw += (Math.random() - 0.5) * kick * 0.7;
+    this.recoil += kick * 0.6; this.punch += (Math.random() - 0.5) * kick * 0.6;
+  }
+
+  private reload(now: number) { if (now < this.reloadAsked) return; this.reloadAsked = now + 300; net.send("reload"); }
+
+  private action(a: "reload" | "slot0" | "slot1" | "pickup" | "heal" | "next" | "prev") {
+    const s = net.state, me = s?.players?.get(net.id), g = useGame.getState();
+    if (!s || !me || s.phase !== "playing") return;
+    if (!me.alive) {
+      if (a === "next" || a === "prev") {
+        const live = [...s.players.values()].filter((p) => p.alive).map((p) => p.id);
+        if (live.length) this.watch = live[(live.indexOf(this.watch) + (a === "next" ? 1 : -1) + live.length) % live.length];
+      }
+      return;
+    }
+    if (a === "reload") this.reload(performance.now());
+    else if (a === "slot0" || a === "slot1") { const n = a === "slot0" ? 0 : 1; if (g.inv && g.inv.active !== n) net.send("switch", n); }
+    else if (a === "pickup") { if (g.hud.loot) net.send("pickup", g.hud.loot.id); }
+    else if (a === "heal") {
+      if (!g.inv?.medkits) g.toast("No med kits", "bad"); else if (me.hp >= 100) g.toast("Health is full"); else net.send("heal");
+    }
+  }
+
+  private pushHud(s: NetState, me: NetPlayer, phase: Phase, w: (typeof WEAPONS)[WeaponId], aiming: boolean, watch: string | null, old: Hud) {
+    const now = performance.now(), b = session.cur, z = s.zone, sv = session.serverNow();
+    const target = watch ? s.players.get(watch) : null, x = target?.x ?? b.x, zz = target?.z ?? b.z;
+    let loot: Hud["loot"] = null, best = Infinity;
+    if (me.alive && b.mode === MODE.GROUND) {
+      this.cam.getWorldDirection(tmp);
+      s.loot.forEach((l, id) => {
+        const dx = l.x - b.x, dy = l.y - b.y, dz = l.z - b.z, d = Math.hypot(dx, dz, dy * 0.8);
+        if (d > PICKUP_RANGE) return;
+        // favour what the player is looking at
+        const cx = l.x - this.cam.position.x, cy = l.y + 0.1 - this.cam.position.y, cz = l.z - this.cam.position.z, cl = Math.hypot(cx, cy, cz);
+        const score = d * 0.25 + (1 - (cx * tmp.x + cy * tmp.y + cz * tmp.z) / cl) * 9;
+        if (score < best) { best = score; loot = { id, kind: l.kind, n: l.n }; }
+      });
+    }
+    const left = Math.max(0, (z.until - sv) / 1000), closed = z.r < 0.5;
+    const hud: Hud = {
+      hp: (target ?? me).hp, armor: (target ?? me).armor, alive: s.alive, kills: me.kills,
+      zoneText: phase === "countdown" ? "Dropping in" : closed ? "Zone closed" : z.shrinking ? "Zone shrinking" : "Zone shrinks in",
+      zoneTime: phase === "countdown" ? Math.max(0, (s.startAt - sv) / 1000) : left, shrinking: z.shrinking,
+      outside: phase === "playing" && me.alive && b.mode === MODE.GROUND && Math.hypot(x - z.x, zz - z.z) > z.r,
+      elapsed: phase === "countdown" ? 0 : phase === "ended" ? old.elapsed : Math.max(0, (sv - s.startAt) / 1000),
+      altitude: me.alive && b.mode !== MODE.GROUND ? Math.round(b.y - session.world.map.height(b.x, b.z)) : null,
+      heading: ((Math.round((-input.yaw * 180) / Math.PI) % 360) + 360) % 360,
+      loot, reload: session.reloadEnd > now ? 1 - (session.reloadEnd - now) / (session.reloadMs || 1) : 0, heal: session.healEnd > now ? 1 - (session.healEnd - now) / 4000 : 0,
+      spread: (Math.tan(spreadFor(w, aiming, Math.hypot(b.vx, b.vz), b.crouch > 0.5, !b.grounded)) / Math.tan((this.fov * Math.PI) / 360)) * (window.innerHeight / 2),
+      blocked: this.blocked, aiming, crouched: !!(this.buttons & BTN.CROUCH), watching: target ? target.name : null, fps: this.fps, ping: net.ping,
+    };
+    useGame.getState().set({ hud });
+  }
+}
+const tmp = new V(), tmp2 = new V(), tmp3 = new V();
+const STILL: Pose = { vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, flags: FLAG.GROUND, crouch: 0, weapon: "rifle", alive: true };

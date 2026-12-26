@@ -1,0 +1,154 @@
+import * as THREE from "three";
+
+export type TexName = "grass" | "forest" | "dirt" | "rock" | "sand" | "boulder" | "plaster" | "concrete" | "planks" | "corrugated" | "roof" | "brick" | "metal" | "bark";
+export const TERRAIN_LAYERS: TexName[] = ["grass", "forest", "dirt", "rock", "sand"];
+const SURFACES: TexName[] = ["boulder", "plaster", "concrete", "planks", "corrugated", "roof", "brick", "metal", "bark"];
+
+export interface Textures {
+  d: Record<string, THREE.Texture>;
+  n: Record<string, THREE.Texture>;
+  terrainD: THREE.DataArrayTexture;
+  /** null when the quality tier does not use it */
+  terrainN: THREE.DataArrayTexture | null;
+}
+
+const image = (url: string) => new Promise<HTMLImageElement>((ok, bad) => {
+  const i = new Image();
+  i.onload = () => ok(i);
+  i.onerror = () => bad(new Error(`Could not load ${url}`));
+  i.src = url;
+});
+
+const cache = new Map<string, Promise<Textures>>();
+export function loadTextures(progress: (f: number) => void, size: number, normals: boolean, groundNormals: boolean): Promise<Textures> {
+  const k = `${size}-${normals}-${groundNormals}`;
+  if (!cache.has(k)) cache.set(k, load(progress, size, normals, groundNormals));
+  return cache.get(k)!;
+}
+
+async function load(progress: (f: number) => void, S: number, normals: boolean, groundNormals: boolean): Promise<Textures> {
+  let done = 0;
+  const total = TERRAIN_LAYERS.length * (groundNormals ? 2 : 1) + SURFACES.length * (normals ? 2 : 1);
+  const get = async (name: string) => { const i = await image(`/textures/${name}.webp`); progress(++done / total); return i; };
+
+  const array = async (suffix: "d" | "n") => {
+    const imgs = await Promise.all(TERRAIN_LAYERS.map((l) => get(`${l}_${suffix}`)));
+    const data = new Uint8Array(S * S * 4 * imgs.length);
+    const cv = document.createElement("canvas"); cv.width = cv.height = S;
+    const cx = cv.getContext("2d", { willReadFrequently: true })!;
+    imgs.forEach((im, i) => { cx.drawImage(im, 0, 0, S, S); data.set(cx.getImageData(0, 0, S, S).data, i * S * S * 4); });
+    const t = new THREE.DataArrayTexture(data, S, S, imgs.length);
+    t.format = THREE.RGBAFormat;
+    t.colorSpace = suffix === "d" ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter;
+    t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true;
+    return t;
+  };
+  const d: Record<string, THREE.Texture> = {}, n: Record<string, THREE.Texture> = {};
+  const surface = async (name: string) => {
+    for (const [suffix, out] of [["d", d], ["n", n]] as const) {
+      if (suffix === "n" && !normals) continue;
+      const t = new THREE.Texture(await get(`${name}_${suffix}`));
+      t.wrapS = t.wrapT = THREE.RepeatWrapping;
+      t.anisotropy = 4;
+      if (suffix === "d") t.colorSpace = THREE.SRGBColorSpace;
+      t.needsUpdate = true;
+      out[name] = t;
+    }
+  };
+  const [terrainD, terrainN] = await Promise.all([array("d"), groundNormals ? array("n") : null, ...SURFACES.map(surface)]) as [THREE.DataArrayTexture, THREE.DataArrayTexture | null];
+  return { d, n, terrainD, terrainN };
+}
+
+/** Top-down masks. R: road, G: contact shade, B: no grass. */
+export function groundMask(map: import("@dropzone/shared").GameMap, size: number) {
+  const cv = document.createElement("canvas"); cv.width = cv.height = 2048;
+  const c = cv.getContext("2d")!, k = 2048 / size, h = size / 2;
+  c.fillStyle = "#000"; c.fillRect(0, 0, 2048, 2048);
+  c.globalCompositeOperation = "lighter";
+  c.lineCap = c.lineJoin = "round";
+  for (const [w, a] of [[8.5, 0.3], [6.5, 0.35], [4.6, 0.35]]) {
+    c.strokeStyle = `rgba(255,0,0,${a})`; c.lineWidth = w * k;
+    const all = new Path2D();
+    for (const r of map.roads) r.forEach(([x, z], i) => (i ? all.lineTo((x + h) * k, (z + h) * k) : all.moveTo((x + h) * k, (z + h) * k)));
+    c.stroke(all);
+  }
+  c.strokeStyle = "rgb(0,0,255)"; c.lineWidth = 5.4 * k;
+  for (const r of map.roads) { c.beginPath(); r.forEach(([x, z], i) => (i ? c.lineTo((x + h) * k, (z + h) * k) : c.moveTo((x + h) * k, (z + h) * k))); c.stroke(); }
+  const blob = (x: number, z: number, r: number, a: number) => {
+    const px = (x + h) * k, pz = (z + h) * k, g = c.createRadialGradient(px, pz, 0, px, pz, r * k);
+    g.addColorStop(0, `rgba(0,255,0,${a})`); g.addColorStop(1, "rgba(0,255,0,0)");
+    c.fillStyle = g; c.fillRect(px - r * k, pz - r * k, r * k * 2, r * k * 2);
+  };
+  for (const t of map.trees) blob(t.x, t.z, (t.kind ? 4.2 : 3.2) * t.scale, 0.5);
+  for (const r of map.rocks) blob(r.x, r.z, Math.max(r.sx, r.sz) * 1.7, 0.6);
+  for (const b of map.boxes) {
+    if (!b.solid || b.y - b.hy > map.height(b.x, b.z) + 1.2) continue;
+    c.save();
+    c.translate((b.x + h) * k, (b.z + h) * k); c.rotate(-b.yaw);
+    for (const [g, a] of [[1.1, 0.16], [0.6, 0.2], [0.25, 0.25]]) { c.fillStyle = `rgba(0,255,0,${a})`; c.fillRect((-b.hx - g) * k, (-b.hz - g) * k, (b.hx + g) * 2 * k, (b.hz + g) * 2 * k); }
+    c.fillStyle = "rgb(0,0,255)"; c.fillRect((-b.hx - 0.25) * k, (-b.hz - 0.25) * k, (b.hx + 0.25) * 2 * k, (b.hz + 0.25) * 2 * k);
+    c.restore();
+  }
+  const t = new THREE.CanvasTexture(cv);
+  t.flipY = false; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.anisotropy = 4;
+  return t;
+}
+
+export function heightTexture(map: import("@dropzone/shared").GameMap, n: number) {
+  const half = new Uint16Array(n * n);
+  for (let i = 0; i < half.length; i++) half[i] = THREE.DataUtils.toHalfFloat(map.heights[i]);
+  const t = new THREE.DataTexture(half, n, n, THREE.RedFormat, THREE.HalfFloatType);
+  t.minFilter = t.magFilter = THREE.LinearFilter; t.needsUpdate = true;
+  return t;
+}
+
+/** Leaf-cluster and pine-branch cards, painted once at load. */
+export function foliageTexture(kind: "pine" | "leaf") {
+  const S = 256, cv = document.createElement("canvas"); cv.width = cv.height = S;
+  const c = cv.getContext("2d")!;
+  let seed = kind === "pine" ? 3 : 8;
+  const r = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  // Opaque base in leaf colour keeps mip levels from fringing dark.
+  if (kind === "pine") {
+    const needle = (x: number, y: number, a: number, l: number) => {
+      const g = 62 + r() * 58; c.strokeStyle = `rgb(${g * 0.62},${g},${g * 0.5})`; c.lineWidth = 1.7 + r() * 1.3;
+      c.beginPath(); c.moveTo(x, y); c.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); c.stroke();
+    };
+    const twig = (x0: number, y0: number, a: number, len: number, d: number) => {
+      c.strokeStyle = "rgb(74,58,40)"; c.lineWidth = d ? 2 : 4;
+      const x1 = x0 + Math.cos(a) * len, y1 = y0 + Math.sin(a) * len;
+      c.beginPath(); c.moveTo(x0, y0); c.lineTo(x1, y1); c.stroke();
+      const n = Math.floor(len / 2.1);
+      for (let i = 0; i < n; i++) { const t = i / n, x = x0 + (x1 - x0) * t, y = y0 + (y1 - y0) * t; for (const s of [-1, 1]) needle(x, y, a + s * (0.75 + r() * 0.5), (d ? 13 : 17) * (1 - t * 0.45) + r() * 5); }
+      if (d < 1) for (let i = 1; i < 9; i++) { const t = i / 9.5; for (const s of [-1, 1]) twig(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, a + s * (0.7 + r() * 0.2), len * 0.46 * (1 - t * 0.72), d + 1); }
+    };
+    // branch root at the bottom centre, tip at the top
+    twig(S / 2, S - 4, -Math.PI / 2, S - 26, 0);
+  } else {
+    for (let i = 0; i < 260; i++) {
+      const a = r() * 6.283, d = Math.sqrt(r()) * S * 0.4, x = S / 2 + Math.cos(a) * d, y = S / 2 + Math.sin(a) * d;
+      const l = 9 + r() * 10, g = 74 + r() * 74 - (d / S) * 20;
+      c.save(); c.translate(x, y); c.rotate(r() * 6.283);
+      c.fillStyle = `rgb(${g * 0.72},${g},${g * 0.38})`;
+      c.beginPath(); c.moveTo(-l, 0); c.quadraticCurveTo(0, -l * 0.62, l, 0); c.quadraticCurveTo(0, l * 0.62, -l, 0); c.fill();
+      c.strokeStyle = "rgba(30,40,12,0.35)"; c.lineWidth = 1; c.beginPath(); c.moveTo(-l, 0); c.lineTo(l, 0); c.stroke();
+      c.restore();
+    }
+  }
+  const px = c.getImageData(0, 0, S, S), D = px.data;
+  const fill = kind === "pine" ? [48, 74, 38] : [70, 96, 36];
+  for (let i = 0; i < D.length; i += 4) if (D[i + 3] < 8) { D[i] = fill[0]; D[i + 1] = fill[1]; D[i + 2] = fill[2]; D[i + 3] = 0; }
+  // Uploaded as raw data: a canvas would premultiply and lose the colour under transparent texels.
+  const t = new THREE.DataTexture(new Uint8Array(D.buffer), S, S, THREE.RGBAFormat);
+  t.colorSpace = THREE.SRGBColorSpace; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = 4; t.needsUpdate = true;
+  return t;
+}
+
+export const noiseGLSL = /* glsl */ `
+float h21(vec2 p){ p = fract(p*vec2(123.34, 456.21)); p += dot(p, p+45.32); return fract(p.x*p.y); }
+float vnoise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
+  return mix(mix(h21(i),h21(i+vec2(1,0)),f.x), mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x), f.y); }
+float fbm(vec2 p){ float s=0.0,a=0.5; for(int i=0;i<5;i++){ s+=a*vnoise(p); p=p*2.03+17.7; a*=0.5; } return s; }
+`;

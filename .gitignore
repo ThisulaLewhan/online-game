@@ -1,0 +1,10 @@
+node_modules/
+.next/
+dist/
+.env
+.env.local
+*.log
+*.tsbuildinfo
+.vercel/
+.claude/settings.local.json
+test-output/

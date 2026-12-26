@@ -1,0 +1,96 @@
+import type { ChildProcess } from "node:child_process";
+import { afterAll, beforeAll, expect, it } from "vitest";
+import { BTN, CODE_LENGTH, LEAVE_KICKED, SERVER_ERR } from "@dropzone/shared";
+import { Bot, sleep, startServer, until } from "./harness";
+
+const URL_ = "http://localhost:2601";
+let srv: ChildProcess;
+beforeAll(async () => { srv = await startServer(2601); }, 20000);
+afterAll(() => void srv.kill());
+const err = (p: Promise<unknown>) => p.then(() => null, (e) => e);
+
+it("creates a coded room, fills to six, and explains refusals", async () => {
+  const host = await new Bot(URL_, "Host").create({ mode: "blitz", minPlayers: 3 });
+  const code = host.state.code;
+  expect(code).toHaveLength(CODE_LENGTH);
+  expect(host.room.roomId).toBe(code);
+  expect(host.state.mode).toBe("blitz");
+  const guests = await Promise.all([1, 2, 3, 4, 5].map((i) => new Bot(URL_, i < 3 ? "Same" : `G${i}`).join(code)));
+  await until(() => host.state.players.size === 6);
+  expect(new Set(host.others.map((p) => p.name)).size).toBe(5);
+  expect(new Set([...host.state.players.values()].map((p: any) => p.slot)).size).toBe(6);
+  expect((await err(new Bot(URL_, "Late").join(code)))?.code).toBe(SERVER_ERR.FULL);
+  expect((await err(new Bot(URL_, "Lost").join("ZZZZZ")))?.code).toBeTruthy();
+  expect(await (await fetch(`${URL_}/rooms/${code}`)).json()).toEqual({ code, players: 6, max: 6, started: false });
+  expect((await fetch(`${URL_}/rooms/ZZZZZ`)).status).toBe(404);
+
+  // only the host can start, change settings or kick
+  guests[0].room.send("start"); guests[0].room.send("settings", { minPlayers: 1 }); guests[0].room.send("kick", host.room.sessionId);
+  await sleep(200);
+  expect(host.state.phase).toBe("lobby"); expect(host.state.minPlayers).toBe(3); expect(host.left).toBeNull();
+  host.room.send("start");
+  await until(() => host.notices.length);
+  expect(host.notices[0]).toMatch(/Waiting for/);
+
+  host.room.send("kick", guests[4].room.sessionId);
+  await until(() => guests[4].left !== null);
+  expect(guests[4].left).toBe(LEAVE_KICKED);
+  await until(() => host.state.players.size === 5);
+
+  // host leaves: somebody else takes over
+  const hostId = host.room.sessionId;
+  await host.room.leave();
+  await until(() => guests[0].state.players.size === 4);
+  const next = guests.find((g) => g.room.sessionId === guests[0].state.hostId)!;
+  expect(next).toBeTruthy(); expect(next.room.sessionId).not.toBe(hostId);
+  for (const g of guests.slice(0, 4)) g.room.send("ready", true);
+  await until(() => [...next.state.players.values()].every((p: any) => p.ready));
+  next.room.send("start"); next.room.send("start"); next.room.send("start");
+  await until(() => next.state.phase === "countdown");
+  const startAt = next.state.startAt;
+  expect((await err(new Bot(URL_, "Late").join(code)))?.code).toBe(SERVER_ERR.STARTED);
+  await sleep(300);
+  expect(next.state.startAt).toBe(startAt);
+  for (const g of guests.slice(0, 4)) await g.room.leave();
+  await sleep(300);
+  expect((await fetch(`${URL_}/rooms/${code}`)).status).toBe(404);
+}, 20000);
+
+it("recovers a dropped connection mid-match and frees the seat of someone who never returns", async () => {
+  const a = await new Bot(URL_, "A").create({ minPlayers: 2 });
+  const b = await new Bot(URL_, "B").join(a.state.code);
+  b.room.send("ready", true);
+  await until(() => a.others[0]?.ready);
+  a.room.send("start");
+  await until(() => b.state.phase === "playing", 7000, "playing");
+  b.room.reconnection.minUptime = 0;
+  b.input(BTN.FWD, 0);
+  await until(() => b.ack && b.ack.q === 2);
+  (b.room.connection as any).transport.ws.close();
+  await until(() => a.others[0].connected === false, 4000, "drop seen");
+  await until(() => a.others[0].connected === true, 8000, "reconnect seen");
+  b.seq = 0;
+  b.input(BTN.FWD, 0);
+  await until(() => b.ack!.q === 2, 3000, "inputs accepted after reconnect");
+
+  // host drop hands over control straight away
+  a.room.reconnection.enabled = false;
+  (a.room.connection as any).transport.ws.close();
+  await until(() => b.state.hostId === b.room.sessionId, 4000, "host handover");
+  await b.room.leave();
+}, 30000);
+
+it("limits a speed hacker to real time", async () => {
+  const a = await new Bot(URL_, "Hack").create({ minPlayers: 1 });
+  a.room.send("start");
+  await until(() => a.state.phase === "playing", 7000);
+  const t0 = Date.now(), x0 = a.me.x, z0 = a.me.z;
+  while (Date.now() - t0 < 2000) { a.input(BTN.FWD, 0, 0, 10); await sleep(20); }
+  await sleep(150);
+  const v = Math.hypot(a.me.x - x0, a.me.z - z0) / ((Date.now() - t0) / 1000);
+  expect(v).toBeGreaterThan(10); expect(v).toBeLessThan(20); // free-fall glide is 17 m/s
+  a.room.send("input", "junk"); a.room.send("fire", { d: [NaN, 0, 0] }); a.room.send("pickup", { $: 1 }); a.room.send("switch", 9); a.room.send("input", [[1, 2]]);
+  await sleep(100);
+  expect(a.left).toBeNull();
+  await a.room.leave();
+}, 20000);

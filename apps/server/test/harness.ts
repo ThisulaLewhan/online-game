@@ -1,0 +1,90 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { Client, type Room } from "@colyseus/sdk";
+import {
+  BTN, INTERP_DELAY_MS, ROOM_NAME, World, buildMap, shotOrigin,
+  type AckMsg, type InputTuple, type InvMsg, type KillMsg, type ResultMsg, type ShotMsg,
+} from "@dropzone/shared";
+
+export const world = new World(buildMap());
+export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+export async function until(fn: () => unknown, ms = 5000, what = "condition") {
+  const end = Date.now() + ms;
+  while (!fn()) { if (Date.now() > end) throw new Error(`timed out waiting for ${what}`); await sleep(15); }
+}
+
+export async function startServer(port: number, env: Record<string, string> = {}): Promise<ChildProcess> {
+  const p = spawn(process.execPath, ["--import", "tsx", "src/index.ts"], {
+    cwd: fileURLToPath(new URL("..", import.meta.url)), env: { ...process.env, PORT: String(port), ...env }, stdio: ["ignore", "pipe", "inherit"],
+  });
+  await new Promise<void>((ok, bad) => {
+    p.stdout!.on("data", (d) => String(d).includes("listening") && ok());
+    p.on("exit", (c) => bad(new Error(`server exited ${c}`)));
+  });
+  return p;
+}
+
+/** A real network client. It only knows what the server sends it. */
+export class Bot {
+  room!: Room<any, any>;
+  ack: AckMsg | null = null;
+  inv: InvMsg | null = null;
+  results: ResultMsg[] = [];
+  kills: KillMsg[] = [];
+  shots: ShotMsg[] = [];
+  hits: any[] = [];
+  damage: any[] = [];
+  notices: string[] = [];
+  picked: any[] = [];
+  left: number | null = null;
+  seq = 0;
+  private shot = 0;
+  constructor(public url: string, public name: string) {}
+  private bind(r: Room<any, any>) {
+    this.room = r;
+    r.onMessage("ack", (m: AckMsg) => (this.ack = m));
+    r.onMessage("inv", (m: InvMsg) => (this.inv = m));
+    r.onMessage("result", (m: ResultMsg) => this.results.push(m));
+    r.onMessage("kill", (m: KillMsg) => this.kills.push(m));
+    r.onMessage("shot", (m: ShotMsg) => this.shots.push(m));
+    r.onMessage("hit", (m) => this.hits.push(m));
+    r.onMessage("damage", (m) => this.damage.push(m));
+    r.onMessage("notice", (m) => this.notices.push(m));
+    r.onMessage("picked", (m) => this.picked.push(m));
+    r.onMessage("pong", () => {});
+    r.onLeave((c) => (this.left = c));
+    return this;
+  }
+  async create(o: object = {}) { this.bind(await new Client(this.url).create(ROOM_NAME, { nickname: this.name, ...o })); await until(() => this.me); return this; }
+  async join(code: string) { this.bind(await new Client(this.url).joinById(code, { nickname: this.name })); await until(() => this.me); return this; }
+  get state() { return this.room.state; }
+  get me() { return this.state?.players?.get(this.room.sessionId); }
+  get others(): any[] { return [...this.state.players.values()].filter((p: any) => p.id !== this.room.sessionId); }
+  input(buttons: number, yaw: number, pitch = 0, n = 2) {
+    const list: InputTuple[] = [];
+    for (let i = 0; i < n; i++) list.push([++this.seq, buttons, yaw, pitch]);
+    this.room.send("input", list);
+  }
+  shootAt(x: number, y: number, z: number) {
+    const a = this.ack!, yaw = Math.atan2(-(x - a.x), -(z - a.z));
+    const o = shotOrigin({ x: a.x, y: a.y, z: a.z, crouch: a.c }, yaw);
+    const d = [x - o[0], y - o[1], z - o[2]], l = Math.hypot(...(d as [number, number, number]));
+    this.room.send("fire", { s: ++this.shot, yaw, pitch: 0, d: d.map((v) => v / l), t: this.state.time });
+  }
+  /** One 30 Hz decision: glide together, hunt the nearest player, shoot with a clear line. */
+  think(meet: [number, number]) {
+    const a = this.ack, me = this.me;
+    if (!a || !me?.alive) return;
+    const foes = this.others.filter((p) => p.alive);
+    if (a.m !== 0 || !foes.length) { this.input(Math.hypot(meet[0] - a.x, meet[1] - a.z) > 3 ? BTN.FWD : 0, Math.atan2(-(meet[0] - a.x), -(meet[1] - a.z))); return; }
+    const f = foes.sort((p, q) => Math.hypot(p.x - a.x, p.z - a.z) - Math.hypot(q.x - a.x, q.z - a.z))[0];
+    const yaw = Math.atan2(-(f.x - a.x), -(f.z - a.z)), dist = Math.hypot(f.x - a.x, f.z - a.z);
+    const o = shotOrigin({ x: a.x, y: a.y, z: a.z, crouch: 0 }, yaw), ty = f.y + 1.1;
+    const d = [f.x - o[0], ty - o[1], f.z - o[2]], l = Math.hypot(d[0], d[1], d[2]);
+    const clear = world.raycast(o[0], o[1], o[2], d[0] / l, d[1] / l, d[2] / l, l) >= l - 0.4;
+    const stuck = Math.hypot(a.vx, a.vz) < 0.8, wob = Math.floor(Date.now() / 900 + this.name.length) % 2 ? BTN.LEFT : BTN.RIGHT;
+    const slot = this.inv?.slots[this.inv.active];
+    if (clear && dist < (slot ? 45 : 1.8)) { this.input(BTN.AIM, yaw); this.shootAt(f.x, ty, f.z); }
+    else this.input(BTN.FWD | BTN.SPRINT | (stuck ? BTN.JUMP | wob : 0), yaw);
+  }
+}

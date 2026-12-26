@@ -1,0 +1,68 @@
+import { create } from "zustand";
+import type { GameModeId, InvMsg, KillMsg, Phase, ResultMsg } from "@dropzone/shared";
+
+export type Screen = "menu" | "create" | "join" | "howto" | "settings" | "lobby" | "game";
+
+export interface LobbyPlayer { id: string; name: string; slot: number; ready: boolean; connected: boolean }
+export interface LobbyInfo { code: string; phase: Phase; mode: GameModeId; minPlayers: number; hostId: string; players: LobbyPlayer[] }
+
+export interface Hud {
+  hp: number; armor: number; alive: number; kills: number;
+  zoneText: string; zoneTime: number; shrinking: boolean; outside: boolean;
+  elapsed: number; altitude: number | null; heading: number;
+  loot: { id: string; kind: string; n: number } | null;
+  reload: number; heal: number;
+  spread: number; blocked: boolean; aiming: boolean; crouched: boolean;
+  watching: string | null; fps: number; ping: number;
+}
+export interface Feed extends KillMsg { key: number }
+export interface Toast { key: number; text: string; tone: "info" | "good" | "bad" }
+
+interface GameStore {
+  screen: Screen;
+  /** where Settings and How to play return to */
+  back: Screen;
+  loaded: number;
+  worldReady: boolean;
+  busy: string | null;
+  error: string | null;
+  invite: string | null;
+  me: string | null;
+  lobby: LobbyInfo | null;
+  link: "ok" | "dropped";
+  hud: Hud;
+  inv: InvMsg | null;
+  feed: Feed[];
+  toasts: Toast[];
+  result: ResultMsg | null;
+  paused: boolean;
+  mapOpen: boolean;
+  dead: { by: string; weapon: string; place: number } | null;
+  hit: { key: number; head: boolean; killed: boolean } | null;
+  hurt: { key: number; angle: number | null; dmg: number } | null;
+  set: (p: Partial<GameStore>) => void;
+  go: (s: Screen) => void;
+  toast: (text: string, tone?: Toast["tone"]) => void;
+}
+
+export const EMPTY_HUD: Hud = {
+  hp: 100, armor: 0, alive: 0, kills: 0, zoneText: "", zoneTime: 0, shrinking: false, outside: false, elapsed: 0, altitude: null, heading: 0,
+  loot: null, reload: 0, heal: 0, spread: 0, blocked: false, aiming: false, crouched: false, watching: null, fps: 0, ping: 0,
+};
+let key = 1;
+export const nextKey = () => key++;
+
+export const useGame = create<GameStore>()((set, get) => ({
+  screen: "menu", back: "menu", loaded: 0, worldReady: false, busy: null, error: null, invite: null, me: null, lobby: null, link: "ok",
+  hud: EMPTY_HUD, inv: null, feed: [], toasts: [], result: null, paused: false, mapOpen: false, dead: null, hit: null, hurt: null,
+  set: (p) => set(p),
+  go: (screen) => {
+    const cur = get().screen;
+    set({ screen, error: null, back: screen === "settings" || screen === "howto" ? (cur === "settings" || cur === "howto" ? get().back : cur) : get().back });
+  },
+  toast: (text, tone = "info") => {
+    const t = { key: nextKey(), text, tone };
+    set({ toasts: [...get().toasts.slice(-3), t] });
+    setTimeout(() => set({ toasts: get().toasts.filter((x) => x.key !== t.key) }), 2600);
+  },
+}));

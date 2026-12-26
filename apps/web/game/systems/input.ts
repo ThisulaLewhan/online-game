@@ -1,0 +1,106 @@
+import { BTN, clamp } from "@dropzone/shared";
+import { enterGameView, isTouch } from "@/lib/device";
+import { useGame } from "@/stores/game";
+import { useSettings } from "@/stores/settings";
+
+/** Radians per CSS pixel dragged. A swipe across half a phone turns roughly a third of a circle. */
+const TOUCH_LOOK = 0.0062;
+
+/**
+ * Player input. On desktop it is live while the pointer is locked to the game. On touch devices there is no
+ * pointer to lock, so `locked` just means "playing, not in the menu" and the on-screen controls feed the same fields.
+ */
+class Input {
+  yaw = 0; pitch = 0;
+  fire = false; aim = false;
+  /** set on press, cleared by whoever consumes it */
+  clicked = false;
+  locked = false;
+  /** movement and stance bits held on the on-screen controls */
+  touchButtons = 0;
+  /** crosshair is on an opponent: touch look slows down slightly so small corrections are possible with a thumb */
+  onTarget = false;
+  private touch = false;
+  private keys = new Set<string>();
+  private el: HTMLElement | null = null;
+  onAction: ((a: "reload" | "slot0" | "slot1" | "pickup" | "heal" | "next" | "prev") => void) | null = null;
+
+  attach(el: HTMLElement) {
+    this.el = el;
+    const lock = () => {
+      if (this.touch) return;
+      this.locked = document.pointerLockElement === el;
+      if (!this.locked) { this.release(); }
+      const g = useGame.getState();
+      if (g.screen === "lobby" && g.lobby && g.lobby.phase !== "lobby" && !g.result) g.set({ paused: !this.locked });
+    };
+    const move = (e: MouseEvent) => {
+      if (!this.locked || this.touch) return;
+      // Some browsers emit a single huge delta right after locking.
+      if (Math.abs(e.movementX) > 500 || Math.abs(e.movementY) > 500) return;
+      const s = useSettings.getState(), k = 0.0022 * s.sensitivity * (this.aim ? s.aimSensitivity : 1);
+      this.yaw -= e.movementX * k;
+      this.pitch = clamp(this.pitch - e.movementY * k * (s.invertY ? -1 : 1), -1.35, 1.35);
+    };
+    const down = (e: MouseEvent) => {
+      if (!this.locked || this.touch) return;
+      if (e.button === 0) { this.fire = true; this.clicked = true; }
+      if (e.button === 2) this.aim = true;
+    };
+    const up = (e: MouseEvent) => { if (this.touch) return; if (e.button === 0) this.fire = false; if (e.button === 2) this.aim = false; };
+    const kd = (e: KeyboardEvent) => {
+      if (!this.locked) return;
+      if (e.code === "Tab" || e.code === "Space" || e.altKey) e.preventDefault();
+      if (e.repeat) return;
+      this.keys.add(e.code);
+      const a = ({ KeyR: "reload", Digit1: "slot0", Digit2: "slot1", KeyE: "pickup", KeyF: "pickup", KeyH: "heal", KeyD: "next", KeyA: "prev" } as const)[e.code as "KeyR"];
+      if (a) this.onAction?.(a);
+      if (e.code === "KeyM") useGame.getState().set({ mapOpen: !useGame.getState().mapOpen });
+    };
+    const ku = (e: KeyboardEvent) => this.keys.delete(e.code);
+    const blur = () => this.release();
+    const menu = (e: Event) => e.preventDefault();
+    document.addEventListener("pointerlockchange", lock); document.addEventListener("mousemove", move); document.addEventListener("mousedown", down); document.addEventListener("mouseup", up);
+    window.addEventListener("keydown", kd); window.addEventListener("keyup", ku); window.addEventListener("blur", blur); el.addEventListener("contextmenu", menu);
+    return () => {
+      document.removeEventListener("pointerlockchange", lock); document.removeEventListener("mousemove", move); document.removeEventListener("mousedown", down); document.removeEventListener("mouseup", up);
+      window.removeEventListener("keydown", kd); window.removeEventListener("keyup", ku); window.removeEventListener("blur", blur); el.removeEventListener("contextmenu", menu);
+      this.release();
+    };
+  }
+  lock() {
+    if (isTouch()) { this.engageTouch(); void enterGameView(); return; }
+    // Chrome refuses to re-lock for about a second after Escape; the pause menu simply stays up.
+    try { const p = this.el?.requestPointerLock() as unknown as Promise<void> | undefined; p?.catch?.(() => {}); } catch { /* same */ }
+  }
+  /** Touch play needs no permission from the browser, so a match can hand over control the moment it starts. */
+  engageTouch() {
+    if (!isTouch()) return;
+    this.touch = this.locked = true;
+    useGame.getState().set({ paused: false });
+  }
+  /** Opens the in-match menu on touch devices; Escape does this on desktop. */
+  pauseTouch() {
+    if (!this.touch) return;
+    this.locked = false; this.release();
+    useGame.getState().set({ paused: true });
+  }
+  /** Gives control back to the page, however it was taken. */
+  unlock() {
+    if (this.touch) { this.touch = this.locked = false; this.release(); }
+    document.exitPointerLock?.();
+  }
+  look(dx: number, dy: number) {
+    if (!this.locked) return;
+    const s = useSettings.getState(), k = TOUCH_LOOK * s.touchSensitivity * (this.aim ? s.aimSensitivity : 1) * (this.onTarget ? 0.6 : 1);
+    this.yaw -= dx * k;
+    this.pitch = clamp(this.pitch - dy * k * 0.8 * (s.invertY ? -1 : 1), -1.35, 1.35);
+  }
+  private release() { this.keys.clear(); this.touchButtons = 0; this.fire = this.aim = this.clicked = false; }
+  get buttons() {
+    const k = this.keys;
+    return (k.has("KeyW") ? BTN.FWD : 0) | (k.has("KeyS") ? BTN.BACK : 0) | (k.has("KeyA") ? BTN.LEFT : 0) | (k.has("KeyD") ? BTN.RIGHT : 0)
+      | (k.has("ShiftLeft") || k.has("ShiftRight") ? BTN.SPRINT : 0) | (k.has("Space") ? BTN.JUMP : 0) | (k.has("KeyC") ? BTN.CROUCH : 0) | (this.aim ? BTN.AIM : 0) | this.touchButtons;
+  }
+}
+export const input = new Input();

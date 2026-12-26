@@ -1,0 +1,187 @@
+import { input } from "@/game/systems/input";
+import { Client, type Room } from "@colyseus/sdk";
+import {
+  CODE_ALPHABET, CODE_LENGTH, LEAVE_KICKED, ROOM_NAME, SERVER_ERR,
+  type AckMsg, type DamageMsg, type GameModeId, type HitMsg, type InvMsg, type JoinErrorCode, type KillMsg, type ResultMsg, type RoomInfo, type ShotMsg,
+} from "@dropzone/shared";
+import { useGame, type LobbyInfo } from "@/stores/game";
+import { useSettings } from "@/stores/settings";
+
+// Without the variable, assume the game server runs beside the page. That covers localhost and a phone on the same Wi-Fi.
+const local = typeof window === "undefined" ? "http://localhost:2567" : `http://${window.location.hostname}:2567`;
+export const SERVER_URL = (process.env.NEXT_PUBLIC_GAME_SERVER_URL || local).replace(/^ws/, "http").replace(/\/+$/, "");
+const TOKEN_KEY = "dropzone-session";
+
+/** The parts of the synced state the client reads. Mirrors apps/server/src/schemas/state.ts. */
+export interface NetPlayer {
+  id: string; name: string; slot: number; ready: boolean; connected: boolean; inMatch: boolean; alive: boolean;
+  x: number; y: number; z: number; yaw: number; pitch: number; hp: number; armor: number; weapon: string; flags: number; kills: number;
+}
+export interface NetLoot { kind: string; n: number; x: number; y: number; z: number }
+export interface NetState {
+  code: string; phase: LobbyInfo["phase"]; mode: GameModeId; minPlayers: number; hostId: string; time: number; startAt: number; alive: number;
+  zone: { x: number; z: number; r: number; nx: number; nz: number; nr: number; stage: number; shrinking: boolean; until: number };
+  players: Map<string, NetPlayer>;
+  loot: Map<string, NetLoot>;
+}
+
+/** What the running match needs to hear about. Implemented by game/systems/session.ts. */
+export interface NetEvents {
+  state(s: NetState): void;
+  ack(m: AckMsg): void;
+  inv(m: InvMsg): void;
+  shot(m: ShotMsg): void;
+  hit(m: HitMsg): void;
+  damage(m: DamageMsg): void;
+  kill(m: KillMsg): void;
+  result(m: ResultMsg): void;
+  picked(m: { kind?: string; why?: string }): void;
+  reset(): void;
+}
+
+const ERRORS: Record<JoinErrorCode, string> = {
+  INVALID: `Room codes are ${CODE_LENGTH} letters and numbers. Check it and try again.`,
+  NOT_FOUND: "No room has that code. It may have closed when everyone left.",
+  FULL: "That room already has six players.",
+  STARTED: "That match has already started. Ask your friends to invite you to the next one.",
+  UNREACHABLE: "Can't reach the game server. It may be waking up, so try again in half a minute.",
+};
+
+class Net {
+  room: Room<any, any> | null = null;
+  events: NetEvents | null = null;
+  ping = 0;
+  private client = new Client(SERVER_URL);
+  private lobbyKey = "";
+  private pinger: ReturnType<typeof setInterval> | null = null;
+
+  get state(): NetState | null { return this.room ? (this.room.state as unknown as NetState) : null; }
+  get id() { return this.room?.sessionId ?? ""; }
+  get isHost() { return !!this.room && this.state?.hostId === this.id; }
+  send(type: string, payload?: unknown) { this.room?.send(type, payload as any); }
+
+  async create(mode: GameModeId, minPlayers: number) {
+    await this.enter("Creating room", () => this.client.create(ROOM_NAME, { nickname: useSettings.getState().nickname, mode, minPlayers }));
+  }
+
+  async join(raw: string) {
+    const code = raw.trim().toUpperCase();
+    if (code.length !== CODE_LENGTH || [...code].some((c) => !CODE_ALPHABET.includes(c))) return this.fail("INVALID");
+    await this.enter("Joining room", async () => {
+      // Ask over plain HTTP first: it separates "no such room" from "server unreachable".
+      const res = await fetch(`${SERVER_URL}/rooms/${code}`, { signal: AbortSignal.timeout(20000) });
+      if (res.status === 404) throw new Refusal("NOT_FOUND");
+      if (!res.ok) throw new Refusal("UNREACHABLE");
+      const info = (await res.json()) as RoomInfo;
+      if (info.started) throw new Refusal("STARTED");
+      if (info.players >= info.max) throw new Refusal("FULL");
+      return this.client.joinById(code, { nickname: useSettings.getState().nickname });
+    });
+  }
+
+  /** After a page refresh, slip back into the seat the server is holding. */
+  async resume(): Promise<boolean> {
+    const token = sessionStorage.getItem(TOKEN_KEY);
+    if (!token) return false;
+    sessionStorage.removeItem(TOKEN_KEY);
+    try {
+      useGame.getState().set({ busy: "Rejoining your room" });
+      this.bind(await this.client.reconnect(token));
+      return true;
+    } catch {
+      return false;
+    } finally {
+      useGame.getState().set({ busy: null });
+    }
+  }
+
+  async leave() {
+    const r = this.room;
+    this.clear();
+    useGame.getState().set({ screen: "menu", lobby: null, result: null, dead: null, paused: false, mapOpen: false, error: null });
+    await r?.leave().catch(() => {});
+  }
+
+  private async enter(label: string, open: () => Promise<Room<any, any>>) {
+    const g = useGame.getState();
+    if (g.busy) return;
+    g.set({ busy: label, error: null });
+    try {
+      this.bind(await open());
+    } catch (e) {
+      const code = (e as { code?: number }).code;
+      if (e instanceof Refusal) this.fail(e.why);
+      else if (code === SERVER_ERR.FULL) this.fail("FULL");
+      else if (code === SERVER_ERR.STARTED) this.fail("STARTED");
+      else if (typeof code === "number" && code >= 520 && code < 530) this.fail("NOT_FOUND");
+      else this.fail("UNREACHABLE");
+    } finally {
+      useGame.getState().set({ busy: null });
+    }
+  }
+  private fail(why: JoinErrorCode) { useGame.getState().set({ error: ERRORS[why] }); }
+
+  private bind(room: Room<any, any>) {
+    this.clear();
+    this.room = room;
+    const g = useGame.getState();
+    g.set({ me: room.sessionId, screen: "lobby", result: null, dead: null, link: "ok", invite: null, error: null });
+    // Friends often share the address bar, so keep it a working invite link without reloading the page.
+    window.history.replaceState(null, "", `/join/${room.roomId}`);
+    const save = () => sessionStorage.setItem(TOKEN_KEY, room.reconnectionToken);
+    save();
+    const ev = () => this.events;
+    room.reconnection.minUptime = 1000;
+    room.reconnection.maxRetries = 12;
+    room.reconnection.maxDelay = 4000;
+    room.onStateChange(() => { this.syncLobby(); if (this.state) ev()?.state(this.state); });
+    room.onMessage("ack", (m: AckMsg) => ev()?.ack(m));
+    room.onMessage("inv", (m: InvMsg) => ev()?.inv(m));
+    room.onMessage("shot", (m: ShotMsg) => ev()?.shot(m));
+    room.onMessage("hit", (m: HitMsg) => ev()?.hit(m));
+    room.onMessage("damage", (m: DamageMsg) => ev()?.damage(m));
+    room.onMessage("kill", (m: KillMsg) => ev()?.kill(m));
+    room.onMessage("result", (m: ResultMsg) => ev()?.result(m));
+    room.onMessage("picked", (m: { kind?: string; why?: string }) => ev()?.picked(m));
+    room.onMessage("notice", (t: string) => useGame.getState().toast(t, "bad"));
+    room.onMessage("pong", (t: number) => { this.ping = Math.round(performance.now() - t); });
+    room.onDrop(() => useGame.getState().set({ link: "dropped" }));
+    room.onReconnect(() => { save(); ev()?.reset(); useGame.getState().set({ link: "ok" }); });
+    room.onLeave((code) => {
+      if (this.room !== room) return;
+      this.clear();
+      useGame.getState().set({
+        screen: "menu", lobby: null, result: null, dead: null, paused: false, link: "ok",
+        error: code === LEAVE_KICKED ? "The host removed you from the room." : "You lost connection to the room.",
+      });
+    });
+    this.pinger = setInterval(() => room.connection.isOpen && room.send("ping", performance.now()), 2000);
+    this.syncLobby();
+  }
+
+  private clear() {
+    if (this.pinger) clearInterval(this.pinger);
+    this.pinger = null;
+    this.room = null;
+    this.lobbyKey = "";
+    this.events?.reset();
+    sessionStorage.removeItem(TOKEN_KEY);
+    input.unlock();
+    window.history.replaceState(null, "", "/");
+  }
+
+  /** Copies lobby-level data into React state, only when it changed. */
+  private syncLobby() {
+    const s = this.state;
+    if (!s?.players) return;
+    const players = [...s.players.values()].map(({ id, name, slot, ready, connected }) => ({ id, name, slot, ready, connected }));
+    const lobby: LobbyInfo = { code: s.code, phase: s.phase, mode: s.mode, minPlayers: s.minPlayers, hostId: s.hostId, players };
+    const k = JSON.stringify(lobby);
+    if (k === this.lobbyKey) return;
+    this.lobbyKey = k;
+    useGame.getState().set({ lobby });
+  }
+}
+class Refusal extends Error { constructor(public why: JoinErrorCode) { super(why); } }
+
+export const net = new Net();
