@@ -1,11 +1,12 @@
 "use client";
 
 import { useState } from "react";
-import { MAX_PLAYERS, MODES } from "@dropzone/shared";
+import { MAX_PLAYERS, MODES, TEAM_NAMES } from "@dropzone/shared";
 import { enterGameView, useTouch } from "@/lib/device";
 import { net } from "@/lib/net";
 import { useGame } from "@/stores/game";
-import { Btn, Choice, FullscreenBtn, SLOT_COLORS } from "../ui";
+import { Btn, FullscreenBtn, SLOT_COLORS } from "../ui";
+import MatchSetup, { TEAM_COLORS } from "./MatchSetup";
 
 function CopyBtn({ text, children }: { text: string; children: string }) {
   const [done, setDone] = useState(false);
@@ -34,7 +35,9 @@ export default function Lobby() {
   const here = lobby.players.filter((p) => p.connected);
   const waiting = here.filter((p) => !p.ready && p.id !== lobby.hostId);
   const short = lobby.minPlayers - here.length;
-  const blocker = short > 0 ? `Waiting for ${short} more player${short > 1 ? "s" : ""}` : waiting.length ? `Waiting for ${waiting.map((p) => p.name).join(", ")}` : null;
+  const teams = MODES[lobby.mode].teams;
+  const empty = teams && here.length > 1 ? [0, 1].find((t) => !here.some((p) => p.team === t)) : undefined;
+  const blocker = short > 0 ? `Waiting for ${short} more player${short > 1 ? "s" : ""}` : waiting.length ? `Waiting for ${waiting.map((p) => p.name).join(", ")}` : empty !== undefined ? `${TEAM_NAMES[empty]} team needs a player` : null;
   const url = `${window.location.origin}/join/${lobby.code}`;
 
   return (
@@ -51,8 +54,9 @@ export default function Lobby() {
         <ul className="divide-y divide-steel border-y border-steel">
           {lobby.players.map((p) => (
             <li key={p.id} className="group flex h-13 items-center gap-3">
-              <span className="flex size-9 shrink-0 items-center justify-center font-display text-xl font-bold text-ink" style={{ background: SLOT_COLORS[p.slot] }}>{p.name[0]?.toUpperCase()}</span>
+              <span className="flex size-9 shrink-0 items-center justify-center font-display text-xl font-bold text-ink" style={{ background: teams ? TEAM_COLORS[p.team] : SLOT_COLORS[p.slot] }}>{p.name[0]?.toUpperCase()}</span>
               <span className="min-w-0 flex-1 truncate text-lg">{p.name}{p.id === me && <span className="text-ash"> (you)</span>}</span>
+              {teams && p.id === me && <button type="button" onClick={() => net.send("team", 1 - p.team)} className="min-h-11 px-2 underline underline-offset-4">Switch team</button>}
               {host && p.id !== me && <button type="button" onClick={() => net.send("kick", p.id)} className="px-2 py-1 text-ash underline-offset-2 hover:text-bone hover:underline" aria-label={`Remove ${p.name}`}>Remove</button>}
               <span className={`font-display text-lg font-semibold ${!p.connected ? "text-blood" : p.id === lobby.hostId ? "text-ember" : p.ready ? "text-olive" : "text-ash"}`}>
                 {!p.connected ? "Reconnecting" : p.id === lobby.hostId ? "Host" : p.ready ? "Ready" : "Not ready"}
@@ -64,13 +68,11 @@ export default function Lobby() {
       </div>
 
       <div className="space-y-4">
-        <Choice label="Game mode" disabled={!host} value={lobby.mode} options={Object.values(MODES)} onChange={(mode) => net.send("settings", { mode })} />
-        <p className="-mt-2 text-ash">{MODES[lobby.mode].summary}</p>
-        {host && <Choice label="Players needed to start" value={lobby.minPlayers} options={Array.from({ length: MAX_PLAYERS }, (_, i) => ({ id: i + 1, name: String(i + 1) }))} onChange={(minPlayers) => net.send("settings", { minPlayers })} />}
+        <MatchSetup value={lobby} disabled={!host} onChange={(p) => net.send("settings", p)} />
       </div>
 
      </div>
-      <div className="space-y-3 px-7 pb-7 touch:space-y-2 touch:border-t touch:border-line touch:pb-[calc(var(--sb)+12px)] touch:pl-[calc(var(--sl)+20px)] touch:pr-5 touch:pt-3 short:flex short:flex-row-reverse short:gap-2 short:space-y-0">
+      <div className="space-y-3 border-t border-line px-7 pb-7 pt-5 touch:space-y-2 touch:pb-[calc(var(--sb)+12px)] touch:pl-[calc(var(--sl)+20px)] touch:pr-5 touch:pt-3 short:flex short:flex-row-reverse short:gap-2 short:space-y-0">
         {host
           ? <Btn main className="h-16 w-full text-2xl touch:h-13 short:h-12 short:flex-1 short:px-3 short:text-xl" disabled={!!blocker} onClick={() => { void enterGameView(); net.send("start"); }}>{blocker ? <span className="truncate text-lg normal-case short:whitespace-normal short:text-base short:leading-tight">{blocker}</span> : "Start match"}</Btn>
           : <Btn main={!mine?.ready} className="h-16 w-full text-2xl touch:h-13 short:h-12 short:flex-1 short:px-3 short:text-xl" onClick={() => { if (!mine?.ready) void enterGameView(); net.send("ready", !mine?.ready); }}>{mine?.ready ? (touch ? "Ready. Tap to cancel" : "Ready. Click to cancel") : "Ready up"}</Btn>}

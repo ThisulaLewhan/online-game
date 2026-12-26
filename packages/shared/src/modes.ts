@@ -1,0 +1,113 @@
+import { MAX_PLAYERS } from "./constants";
+import { ALL_CLASSES, CLASS_IDS, GUNS, WEAPONS, type GunId } from "./weapons";
+
+export type GameModeId = "ffa" | "killrace" | "gungame" | "tdm" | "sniper" | "chamber" | "survival" | "classic" | "blitz";
+
+export interface GameMode {
+  id: GameModeId;
+  name: string;
+  summary: string;
+  /** Battle royale drops onto the whole island with a closing zone. Every other mode is fought inside one arena. */
+  royale: boolean;
+  /** eliminated players come back */
+  respawns: boolean;
+  teams: boolean;
+  /** what the match counts toward, if the host can set it */
+  hasTarget: boolean;
+  /** a match of this mode always has an end of its own, so the timer may be switched off */
+  endless: boolean;
+  /** the host may choose weapon classes */
+  picksWeapons: boolean;
+  /** starting values when the host selects the mode; minutes, points, seconds */
+  duration: number;
+  target: number;
+  respawn: number;
+  zoneTime: number;
+  lootFill: number;
+  startPistol: boolean;
+}
+
+const arena = { royale: false, respawns: true, teams: false, hasTarget: true, endless: false, picksWeapons: true, duration: 10, target: 20, respawn: 3, zoneTime: 1, lootFill: 0.9, startPistol: false };
+const royale = { ...arena, royale: true, respawns: false, hasTarget: false, endless: true, duration: 0, target: 0, respawn: 0 };
+
+export const MODES: Record<GameModeId, GameMode> = {
+  ffa: { ...arena, id: "ffa", name: "Free for all", summary: "Everyone for themselves. Most kills when time runs out wins." },
+  killrace: { ...arena, id: "killrace", name: "Kill race", summary: "First player to the kill target wins.", endless: true, duration: 0, target: 10, respawn: 2 },
+  gungame: { ...arena, id: "gungame", name: "Gun game", summary: "Every kill hands you the next weapon. First to finish the list wins.", hasTarget: false, endless: true, duration: 0, target: 0, respawn: 2 },
+  tdm: { ...arena, teams: true, id: "tdm", name: "Team deathmatch", summary: "Two teams. The higher team score wins. Best with four or more.", target: 30 },
+  sniper: { ...arena, id: "sniper", name: "Snipers only", summary: "Sniper rifles and nothing else. Most kills wins.", picksWeapons: false, target: 15 },
+  chamber: { ...arena, id: "chamber", name: "One in the chamber", summary: "One bullet, and it always kills. Each kill earns another. Fists when you run dry.", picksWeapons: false, target: 10 },
+  survival: { ...arena, id: "survival", name: "Survival arena", summary: "One life each and no closing zone. Last player alive wins.", respawns: false, hasTarget: false, endless: true, target: 0, respawn: 0 },
+  classic: { ...royale, id: "classic", name: "Classic royale", summary: "Land with nothing. About 9 minutes.", lootFill: 0.78 },
+  blitz: { ...royale, id: "blitz", name: "Blitz royale", summary: "Land with a pistol, zone moves twice as fast. About 5 minutes.", zoneTime: 0.5, lootFill: 0.95, startPistol: true },
+};
+
+export const DURATIONS = [5, 10, 15, 20, 30, 0] as const;
+export const TARGETS = [5, 10, 15, 20, 30, 0] as const;
+export const RESPAWNS = [1, 2, 3, 5, 10] as const;
+export const RANDOM_AREA = -1;
+
+/** Everything the host can change in the lobby. 0 means "no limit" for duration and target. */
+export interface MatchSettings {
+  mode: GameModeId;
+  minPlayers: number;
+  duration: number;
+  target: number;
+  respawn: number;
+  /** index into the island's locations, or RANDOM_AREA */
+  area: number;
+  /** bit per entry of CLASS_IDS */
+  weapons: number;
+  /** survival arena only: close the arena in over time */
+  shrink: boolean;
+}
+
+export const defaultSettings = (mode: GameModeId): MatchSettings => {
+  const m = MODES[mode];
+  return { mode, minPlayers: 2, duration: m.duration, target: m.target, respawn: m.respawn, area: 0, weapons: ALL_CLASSES, shrink: false };
+};
+
+/** Applies a request from the network to valid settings. Anything malformed or not allowed in the mode is ignored. */
+export function mergeSettings(cur: MatchSettings, raw: unknown, areas: number): MatchSettings {
+  const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  let s = { ...cur };
+  if (typeof o.mode === "string" && Object.hasOwn(MODES, o.mode) && o.mode !== s.mode) {
+    // A new mode brings its own limits; the rest of the room's choices carry over.
+    const d = defaultSettings(o.mode as GameModeId);
+    s = { ...s, mode: d.mode, duration: d.duration, target: d.target, respawn: d.respawn };
+  }
+  const m = MODES[s.mode], int = (v: unknown): v is number => Number.isInteger(v);
+  const one = (list: readonly number[], v: unknown): v is number => int(v) && list.includes(v);
+  if (int(o.minPlayers)) s.minPlayers = Math.max(1, Math.min(MAX_PLAYERS, o.minPlayers));
+  if (int(o.area) && o.area >= RANDOM_AREA && o.area < areas) s.area = o.area;
+  if (int(o.weapons) && (o.weapons & ALL_CLASSES) !== 0) s.weapons = o.weapons & ALL_CLASSES;
+  if (typeof o.shrink === "boolean") s.shrink = o.shrink;
+  if (m.royale) return s;
+  if (m.respawns && one(RESPAWNS, o.respawn)) s.respawn = o.respawn;
+  if (one(DURATIONS, o.duration)) s.duration = o.duration;
+  if (m.hasTarget && one(TARGETS, o.target)) s.target = o.target;
+  // A race without a finish line, or a match with no way to end, is not allowed.
+  if (s.mode === "killrace" && !s.target) s.target = cur.mode === "killrace" && cur.target ? cur.target : m.target;
+  if (!m.endless && !s.duration && !s.target) { if (one(TARGETS, o.target)) s.duration = m.duration; else s.target = m.target; }
+  return s;
+}
+
+/** Guns the current settings allow. */
+export function allowedGuns(s: Pick<MatchSettings, "mode" | "weapons">): GunId[] {
+  if (s.mode === "sniper") return GUNS.filter((g) => WEAPONS[g].cls === "sniper");
+  if (s.mode === "chamber") return ["pistol"];
+  return GUNS.filter((g) => s.weapons & (1 << CLASS_IDS.indexOf(WEAPONS[g].cls as (typeof CLASS_IDS)[number])));
+}
+
+/** Gun game order: easy guns first, the bolt-action rifle last. */
+const LADDER: GunId[] = ["rifle", "smg", "ak", "pdw", "lmg", "shotgun", "auto12", "dmr", "magnum", "pistol", "scout", "sniper"];
+export const gunLadder = (s: Pick<MatchSettings, "mode" | "weapons">) => { const ok = allowedGuns(s); return LADDER.filter((g) => ok.includes(g)); };
+
+/** Score that ends the match, or 0. */
+export const goalOf = (s: Pick<MatchSettings, "mode" | "weapons" | "target">) => (s.mode === "gungame" ? gunLadder(s).length : MODES[s.mode].hasTarget ? s.target : 0);
+
+export const TEAM_NAMES = ["Orange", "Blue"] as const;
+
+export interface Standing { score: number; deaths: number; damage: number }
+/** Higher score first, then fewer deaths, then more damage. */
+export const byRank = (a: Standing, b: Standing) => b.score - a.score || a.deaths - b.deaths || b.damage - a.damage;

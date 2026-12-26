@@ -1,9 +1,9 @@
 import * as THREE from "three";
-import { isWeapon } from "@dropzone/shared";
+import { GUNS, isWeapon } from "@dropzone/shared";
 import type { NetLoot, NetState } from "@/lib/net";
 import { gunMaterial, guns, itemGeo } from "../weapons/models";
 
-const KINDS = ["rifle", "smg", "shotgun", "pistol", "ammo556", "ammo9", "shells", "medkit", "vest1", "vest2"];
+const KINDS = [...GUNS, "ammo556", "ammo762", "ammo9", "shells", "medkit", "vest1", "vest2"];
 const MAX = 320;
 
 /** One instanced mesh per item kind, plus a soft glint so small items read in tall grass. */

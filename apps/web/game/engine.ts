@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import {
-  BTN, FLAG, GRID_N, MAP_SIZE, MODE, PICKUP_RANGE, WEAPONS, clamp, heightOf, lerp, pelletDirs, rayPlayer, shotOrigin, spreadFor,
+  BTN, FLAG, GRID_N, MAP_SIZE, MODE, MODES, PICKUP_RANGE, WEAPONS, byRank, clamp, goalOf, gunLadder, heightOf, lerp, pelletDirs, rayPlayer, shotOrigin, spreadFor, wrapAngle,
   type FireMsg, type Phase, type WeaponId,
 } from "@dropzone/shared";
 import { net, type NetPlayer, type NetState } from "@/lib/net";
@@ -198,9 +198,11 @@ export class Engine {
   }
 
   private syncActors(ids: string[], s: NetState) {
-    for (const [id, a] of this.actors) if (!ids.includes(id)) { a.dispose(); this.actors.delete(id); }
+    // Team matches dress everyone in their side's colour.
+    const look = (id: string) => { const p = s.players.get(id)!; return MODES[s.mode].teams ? p.team : p.slot; };
+    for (const [id, a] of this.actors) if (!ids.includes(id) || a.slot !== look(id)) { a.dispose(); this.actors.delete(id); }
     for (const id of ids) if (!this.actors.has(id)) {
-      const a = new Soldier(s.players.get(id)!.slot, this.q.shadow > 0, this.touch && !this.q.shadow);
+      const a = new Soldier(look(id), this.q.shadow > 0, this.touch && !this.q.shadow);
       a.onStep = () => this.footstep(id, a);
       this.actors.set(id, a); this.scene.add(a.group);
     }
@@ -260,6 +262,8 @@ export class Engine {
       actor.update(dt, { vx: p.vx, vy: p.vy, vz: p.vz, yaw: p.yaw, pitch: p.pitch, flags: p.flags, crouch: this.crouchOf(id, p.flags, dt), weapon: p.weapon, alive: p.alive });
     }
 
+    this.markAllies(s, ids, me);
+
     // camera
     const spectating = !alive && now - session.deathAt > 2600;
     if (spectating && phase !== "lobby") {
@@ -269,11 +273,15 @@ export class Engine {
     const watch = spectating && this.watch ? this.actors.get(this.watch) : null;
     const focus = watch ? watch.group.position : tmp2.set(px, this.stepY, pz);
     const cr = watch ? 0 : b.crouch, mode = watch ? MODE.GROUND : b.mode;
-    const w = WEAPONS[this.weapon], aiming = alive && play && !!(this.buttons & BTN.AIM) && b.mode === MODE.GROUND && w.id !== "fists";
+    const w = WEAPONS[this.weapon], full = this.cam.aspect < 1 ? FOV + 14 : FOV, aiming = alive && play && !!(this.buttons & BTN.AIM) && b.mode === MODE.GROUND && w.id !== "fists";
+    const scoped = aiming && !!w.scope && session.reloadEnd < now;
+    this.scoped = scoped && this.camReal < 0.7;
+    input.zoom = scoped ? Math.tan((w.aimFov * Math.PI) / 360) / Math.tan((FOV * Math.PI) / 360) * 1.6 : 1;
+    if (alive && play) this.assist(dt, s, ids, me, w, aiming, full);
     this.recoil *= Math.exp(-7 * dt);
     this.punch *= Math.exp(-12 * dt);
-    this.placeCamera(dt, focus, cr, aiming, mode, !alive);
-    this.setFov(lerp(this.fov, aiming ? w.aimFov : (this.cam.aspect < 1 ? FOV + 14 : FOV) + (this.buttons & BTN.SPRINT && b.grounded ? 3 : 0) + (mode === MODE.FREEFALL ? 10 : 0), 1 - Math.exp(-13 * dt)));
+    this.placeCamera(dt, focus, cr, aiming, mode, !alive, scoped);
+    this.setFov(lerp(this.fov, aiming ? (w.scope && !scoped ? 44 : w.aimFov) : full + (this.buttons & BTN.SPRINT && b.grounded ? 3 : 0) + (mode === MODE.FREEFALL ? 10 : 0), 1 - Math.exp(-13 * dt)));
 
     // own body
     const mine = this.actors.get(net.id);
@@ -282,6 +290,7 @@ export class Engine {
       mine.group.visible = this.camReal > 0.75;
       mine.update(dt, { vx: b.vx, vy: b.vy, vz: b.vz, yaw: alive ? input.yaw : me.yaw, pitch: input.pitch, flags: this.selfFlags(), crouch: b.crouch, weapon: this.weapon, alive });
     }
+    if (!alive || !play) input.onTarget = false;
     if (alive && play) { this.findAim(s, ids, b); this.shooting(now, w, mine, px, py, pz); }
     input.clicked = false;
 
@@ -291,7 +300,7 @@ export class Engine {
       actor?.shoot();
       const d = from.distanceTo(this.cam.position);
       sfx.shot(m.w, [from.x, from.y, from.z], d);
-      if (m.w !== "fists") this.fx.flash(from, m.w === "shotgun" ? 0.75 : 0.45);
+      if (m.w !== "fists") this.fx.flash(from, BIG.has(m.w) ? 0.75 : 0.45);
       m.k.forEach((kind, i) => { const to = new V(m.e[i * 3], m.e[i * 3 + 1], m.e[i * 3 + 2]); if (m.w !== "fists") this.fx.tracer(from, to); if (kind) { this.fx.impact(to, from, kind); if (i === 0 && to.distanceTo(this.cam.position) < 40) sfx.impact([to.x, to.y, to.z], kind === 2); } });
     }
     session.shots.length = 0;
@@ -307,9 +316,9 @@ export class Engine {
   }
 
   private camReal = 3;
-  private placeCamera(dt: number, focus: THREE.Vector3, crouch: number, aiming: boolean, mode: number, gone: boolean) {
-    const air = mode !== MODE.GROUND, wantD = air ? 7.5 : gone ? 4.2 : aiming ? 1.35 : 2.75, wantS = air || gone ? 0 : aiming ? 0.46 : 0.58;
-    const r = 1 - Math.exp(-11 * dt);
+  private placeCamera(dt: number, focus: THREE.Vector3, crouch: number, aiming: boolean, mode: number, gone: boolean, scoped: boolean) {
+    const air = mode !== MODE.GROUND, wantD = air ? 7.5 : gone ? 4.2 : scoped ? 0 : aiming ? 1.35 : 2.75, wantS = air || gone || scoped ? 0 : aiming ? 0.46 : 0.58;
+    const r = 1 - Math.exp(-(scoped ? 24 : 11) * dt);
     this.camDist = lerp(this.camDist, wantD, r); this.camSide = lerp(this.camSide, wantS, r);
     const yaw = input.yaw, pitch = clamp(input.pitch + this.recoil, -1.4, 1.4), cp = Math.cos(pitch);
     const dx = -Math.sin(yaw) * cp, dy = Math.sin(pitch), dz = -Math.cos(yaw) * cp, rx = Math.cos(yaw), rz = -Math.sin(yaw);
@@ -326,16 +335,71 @@ export class Engine {
   }
   private setFov(f: number) { this.fov = f; if (Math.abs(this.cam.fov - f) > 0.01) { this.cam.fov = f; this.cam.updateProjectionMatrix(); } }
 
+  private scoped = false;
+  private foe(s: NetState, me: NetPlayer, id: string) {
+    const p = s.players.get(id)!;
+    return id !== net.id && p.alive && !(MODES[s.mode].teams && p.team === me.team);
+  }
+
+  private marks = new Map<string, THREE.Mesh>();
+  /** A small arrow over team mates, visible through walls. */
+  private markAllies(s: NetState, ids: string[], me: NetPlayer) {
+    const teams = MODES[s.mode].teams;
+    if (!teams && !this.marks.size) return;
+    for (const [id, m] of this.marks) if (!teams || !ids.includes(id)) { this.scene.remove(m); m.geometry.dispose(); (m.material as THREE.Material).dispose(); this.marks.delete(id); }
+    if (!teams) return;
+    for (const id of ids) {
+      const p = s.players.get(id)!, show = id !== net.id && p.team === me.team && p.alive;
+      let m = this.marks.get(id);
+      if (!m) {
+        m = new THREE.Mesh(new THREE.CircleGeometry(0.16, 3).rotateZ(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: "#a9d06a", depthTest: false, transparent: true, fog: false }));
+        m.renderOrder = 20; this.marks.set(id, m); this.scene.add(m);
+      }
+      const a = this.actors.get(id)!.group;
+      m.visible = show && a.visible;
+      m.position.copy(a.position); m.position.y += 2.25;
+      m.quaternion.copy(this.cam.quaternion);
+      m.scale.setScalar(Math.max(1, m.position.distanceTo(this.cam.position) / 18));
+    }
+  }
+
+  /**
+   * Light aim assist. While aiming or shooting, the view drifts toward an opponent who is already close to the
+   * crosshair and in plain sight. It never picks targets, never fires, and is weak enough to pull away from.
+   */
+  private assist(dt: number, s: NetState, ids: string[], me: NetPlayer, w: (typeof WEAPONS)[WeaponId], aiming: boolean, full: number) {
+    if (!useSettings.getState().aimAssist || !input.locked || w.id === "fists" || session.cur.mode !== MODE.GROUND || !(aiming || input.fire) || input.onTarget) return;
+    const c = this.cam.position, cone = (this.touch ? 0.1 : 0.055) * (this.fov / full), W = session.world;
+    let best = cone, dy = 0, dp = 0;
+    for (const id of ids) {
+      if (!this.foe(s, me, id)) continue;
+      const q = session.sample(id); if (!q) continue;
+      const x = q.x - c.x, z = q.z - c.z, flat = Math.hypot(x, z);
+      if (flat < 2 || flat > Math.min(w.range, w.scope ? 220 : 90)) continue;
+      const tall = heightOf(q.flags & FLAG.CROUCH ? 1 : 0), lo = Math.atan2(q.y + 0.5 - c.y, flat), hi = Math.atan2(q.y + tall - 0.35 - c.y, flat);
+      const yaw = wrapAngle(Math.atan2(-x, -z) - input.yaw), pitch = clamp(input.pitch, lo, hi) - input.pitch, off = Math.hypot(yaw, pitch);
+      if (off >= best) continue;
+      const y = q.y + tall * 0.7 - c.y, l = Math.hypot(x, y, z);
+      if (W.raycast(c.x, c.y, c.z, x / l, y / l, z / l, l) < l - 0.6) continue;
+      best = off; dy = yaw; dp = pitch;
+    }
+    if (best >= cone) return;
+    // strongest near the target, fading to nothing at the edge of the cone
+    const k = (1 - Math.exp(-(this.touch ? 6 : 3.2) * dt)) * (1 - best / cone);
+    input.yaw += dy * k; input.pitch = clamp(input.pitch + dp * k, -1.35, 1.35);
+  }
+
   /** What is under the crosshair, and whether the shoulder has a clear line to it. */
   private findAim(s: NetState, ids: string[], b: typeof session.cur) {
     this.cam.updateMatrixWorld();
     this.cam.getWorldDirection(tmp);
     const p = this.cam.position, skip = this.camReal + 0.2, W = session.world;
     const ox = p.x + tmp.x * skip, oy = p.y + tmp.y * skip, oz = p.z + tmp.z * skip;
-    let t = W.raycast(ox, oy, oz, tmp.x, tmp.y, tmp.z, 450);
+    let t = W.raycast(ox, oy, oz, tmp.x, tmp.y, tmp.z, 650);
+    const me = s.players.get(net.id)!;
     input.onTarget = false;
     for (const id of ids) {
-      if (id === net.id || !s.players.get(id)!.alive) continue;
+      if (!this.foe(s, me, id)) continue;
       const q = session.sample(id); if (!q) continue;
       const h = rayPlayer({ x: q.x, y: q.y, z: q.z, crouch: q.flags & FLAG.CROUCH ? 1 : 0 }, ox, oy, oz, tmp.x, tmp.y, tmp.z);
       if (h && h.t < t) { t = h.t; input.onTarget = true; }
@@ -373,12 +437,12 @@ export class Engine {
     if (w.id === "fists") return;
     const from = mine && mine.group.visible ? mine.muzzleWorld(new V()) : new V(...o).addScaledVector(d, 0.6);
     from.x += px - b.x - session.err.x; from.y += py - b.y - session.err.y; from.z += pz - b.z - session.err.z;
-    this.fx.flash(from, w.id === "shotgun" ? 0.6 : 0.34);
+    this.fx.flash(from, BIG.has(w.id) ? 0.6 : 0.34);
     const spread = spreadFor(w, !!(this.buttons & BTN.AIM), Math.hypot(b.vx, b.vz), b.crouch > 0.5, !b.grounded);
     for (const [x, y, z] of pelletDirs(w, msg.s, msg.d, spread)) {
       let t = session.world.raycast(o[0], o[1], o[2], x, y, z, w.range), kind = t < w.range ? 1 : 0;
       for (const id of this.actors.keys()) {
-        if (id === net.id) continue;
+        if (id === net.id || !this.foe(net.state!, net.state!.players.get(net.id)!, id)) continue;
         const q = session.sample(id); if (!q?.alive) continue;
         const h = rayPlayer({ x: q.x, y: q.y, z: q.z, crouch: q.flags & FLAG.CROUCH ? 1 : 0 }, o[0], o[1], o[2], x, y, z);
         if (h && h.t < t) { t = h.t; kind = 2; }
@@ -428,7 +492,12 @@ export class Engine {
       });
     }
     const left = Math.max(0, (z.until - sv) / 1000), closed = z.r < 0.5;
+    const mode = MODES[s.mode], ladder = s.mode === "gungame" ? gunLadder(s) : null;
+    const ranks = mode.royale ? [] : [...s.players.values()].filter((p) => p.inMatch).map(({ id, name, slot, team, score, kills, deaths, alive }) => ({ id, name, slot, team, score, kills, deaths, alive, damage: 0 })).sort(byRank);
     const hud: Hud = {
+      mode: s.mode, goal: goalOf(s), ranks, teams: [s.teamA, s.teamB], safe: me.safe && phase === "playing", onTarget: input.onTarget, scoped: this.scoped,
+      timeLeft: !s.endAt ? null : phase === "ended" ? old.timeLeft : Math.max(0, (s.endAt - Math.max(sv, s.startAt)) / 1000),
+      back: !me.alive && me.backAt ? Math.max(0, (me.backAt - sv) / 1000) : 0, nextGun: ladder?.[me.score + 1] ? WEAPONS[ladder[me.score + 1]].name : null,
       hp: (target ?? me).hp, armor: (target ?? me).armor, alive: s.alive, kills: me.kills,
       zoneText: phase === "countdown" ? "Dropping in" : closed ? "Zone closed" : z.shrinking ? "Zone shrinking" : "Zone shrinks in",
       zoneTime: phase === "countdown" ? Math.max(0, (s.startAt - sv) / 1000) : left, shrinking: z.shrinking,
@@ -444,4 +513,5 @@ export class Engine {
   }
 }
 const tmp = new V(), tmp2 = new V(), tmp3 = new V();
+const BIG = new Set<WeaponId>(["shotgun", "auto12", "sniper", "scout", "magnum"]);
 const STILL: Pose = { vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, flags: FLAG.GROUND, crouch: 0, weapon: "rifle", alive: true };

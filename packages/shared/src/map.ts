@@ -53,6 +53,8 @@ const POIS: (Poi & { blend: number; build: (b: Builder, r: Rng) => void })[] = [
   { name: "Radar Hill", x: 28, z: -165, r: 20, blend: 22, build: radar },
   { name: "South Landing", x: -28, z: 172, r: 27, blend: 20, build: landing },
 ];
+/** Names a host can pick an arena from, in the order of `pois`. */
+export const AREAS = POIS.map((p) => p.name);
 const ROADS: [number, number][] = [[0, 1], [0, 2], [0, 3], [0, 4], [0, 5], [1, 6], [2, 6], [2, 3], [1, 4]];
 
 const gi = (ix: number, iz: number) => iz * GRID_N + ix;

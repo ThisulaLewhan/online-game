@@ -2,24 +2,34 @@ import { input } from "@/game/systems/input";
 import { Client, type Room } from "@colyseus/sdk";
 import {
   CODE_ALPHABET, CODE_LENGTH, LEAVE_KICKED, ROOM_NAME, SERVER_ERR,
-  type AckMsg, type DamageMsg, type GameModeId, type HitMsg, type InvMsg, type JoinErrorCode, type KillMsg, type ResultMsg, type RoomInfo, type ShotMsg,
+  type AckMsg, type DamageMsg, type HitMsg, type InvMsg, type MatchSettings, type SpawnMsg, type JoinErrorCode, type KillMsg, type ResultMsg, type RoomInfo, type ShotMsg,
 } from "@dropzone/shared";
 import { useGame, type LobbyInfo } from "@/stores/game";
 import { useSettings } from "@/stores/settings";
 
 // Without the variable, assume the game server runs beside the page. That covers localhost and a phone on the same Wi-Fi.
 const local = typeof window === "undefined" ? "http://localhost:2567" : `http://${window.location.hostname}:2567`;
-export const SERVER_URL = (process.env.NEXT_PUBLIC_GAME_SERVER_URL || local).replace(/^ws/, "http").replace(/\/+$/, "");
+/** Accepts the address with or without a scheme. A value that is no address at all must not take the whole page down. */
+function serverUrl(raw: string | undefined) {
+  const v = (raw ?? "").trim().replace(/^ws/, "http").replace(/\/+$/, "");
+  if (!v) return local;
+  const url = /^https?:\/\//.test(v) ? v : `https://${v}`;
+  if (URL.canParse(url)) return url;
+  console.error("NEXT_PUBLIC_GAME_SERVER_URL is not a valid address:", raw);
+  return local;
+}
+export const SERVER_URL = serverUrl(process.env.NEXT_PUBLIC_GAME_SERVER_URL);
 const TOKEN_KEY = "dropzone-session";
 
 /** The parts of the synced state the client reads. Mirrors apps/server/src/schemas/state.ts. */
 export interface NetPlayer {
   id: string; name: string; slot: number; ready: boolean; connected: boolean; inMatch: boolean; alive: boolean;
   x: number; y: number; z: number; yaw: number; pitch: number; hp: number; armor: number; weapon: string; flags: number; kills: number;
+  deaths: number; score: number; team: number; backAt: number; safe: boolean;
 }
 export interface NetLoot { kind: string; n: number; x: number; y: number; z: number }
-export interface NetState {
-  code: string; phase: LobbyInfo["phase"]; mode: GameModeId; minPlayers: number; hostId: string; time: number; startAt: number; alive: number;
+export interface NetState extends MatchSettings {
+  code: string; phase: LobbyInfo["phase"]; endAt: number; teamA: number; teamB: number; hostId: string; time: number; startAt: number; alive: number;
   zone: { x: number; z: number; r: number; nx: number; nz: number; nr: number; stage: number; shrinking: boolean; until: number };
   players: Map<string, NetPlayer>;
   loot: Map<string, NetLoot>;
@@ -34,6 +44,7 @@ export interface NetEvents {
   hit(m: HitMsg): void;
   damage(m: DamageMsg): void;
   kill(m: KillMsg): void;
+  spawn(m: SpawnMsg): void;
   result(m: ResultMsg): void;
   picked(m: { kind?: string; why?: string }): void;
   reset(): void;
@@ -60,8 +71,8 @@ class Net {
   get isHost() { return !!this.room && this.state?.hostId === this.id; }
   send(type: string, payload?: unknown) { this.room?.send(type, payload as any); }
 
-  async create(mode: GameModeId, minPlayers: number) {
-    await this.enter("Creating room", () => this.client.create(ROOM_NAME, { nickname: useSettings.getState().nickname, mode, minPlayers }));
+  async create(settings: MatchSettings) {
+    await this.enter("Creating room", () => this.client.create(ROOM_NAME, { nickname: useSettings.getState().nickname, ...settings }));
   }
 
   async join(raw: string) {
@@ -141,6 +152,7 @@ class Net {
     room.onMessage("hit", (m: HitMsg) => ev()?.hit(m));
     room.onMessage("damage", (m: DamageMsg) => ev()?.damage(m));
     room.onMessage("kill", (m: KillMsg) => ev()?.kill(m));
+    room.onMessage("spawn", (m: SpawnMsg) => ev()?.spawn(m));
     room.onMessage("result", (m: ResultMsg) => ev()?.result(m));
     room.onMessage("picked", (m: { kind?: string; why?: string }) => ev()?.picked(m));
     room.onMessage("notice", (t: string) => useGame.getState().toast(t, "bad"));
@@ -174,8 +186,9 @@ class Net {
   private syncLobby() {
     const s = this.state;
     if (!s?.players) return;
-    const players = [...s.players.values()].map(({ id, name, slot, ready, connected }) => ({ id, name, slot, ready, connected }));
-    const lobby: LobbyInfo = { code: s.code, phase: s.phase, mode: s.mode, minPlayers: s.minPlayers, hostId: s.hostId, players };
+    const players = [...s.players.values()].map(({ id, name, slot, ready, connected, team }) => ({ id, name, slot, ready, connected, team }));
+    const { mode, minPlayers, duration, target, respawn, area, weapons, shrink } = s;
+    const lobby: LobbyInfo = { code: s.code, phase: s.phase, mode, minPlayers, duration, target, respawn, area, weapons, shrink, hostId: s.hostId, players };
     const k = JSON.stringify(lobby);
     if (k === this.lobbyKey) return;
     this.lobbyKey = k;

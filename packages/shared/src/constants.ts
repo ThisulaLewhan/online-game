@@ -39,30 +39,14 @@ export const WORLD_RADIUS = 288;
 export const DROP_HEIGHT = 170;
 export const COUNTDOWN_MS = 4000;
 
-export type GameModeId = "classic" | "blitz";
-export interface GameMode {
-  id: GameModeId;
-  name: string;
-  summary: string;
-  zoneTime: number;
-  lootFill: number;
-  startPistol: boolean;
-}
-export const MODES: Record<GameModeId, GameMode> = {
-  classic: {
-    id: "classic",
-    name: "Classic",
-    summary: "Land with nothing. About 9 minutes.",
-    zoneTime: 1,
-    lootFill: 0.78,
-    startPistol: false,
-  },
-  blitz: {
-    id: "blitz",
-    name: "Blitz",
-    summary: "Land with a pistol, zone moves twice as fast. About 5 minutes.",
-    zoneTime: 0.5,
-    lootFill: 0.95,
-    startPistol: true,
-  },
-};
+/** Arena modes: radius around the chosen location, and what crossing it costs per second. */
+export const ARENA_PAD = 14;
+export const ARENA_MIN = 50;
+export const ARENA_DPS = 12;
+export const SPAWN_SAFE_MS = 2500;
+/** How often an arena's loot spots are filled again, and how long dropped guns lie around. */
+export const RESTOCK_MS = 30000;
+export const DROPPED_MS = 25000;
+export const CHAMBER_MELEE = 50;
+/** Backstop for matches without a timer. */
+export const LONGEST_MATCH_MS = 60 * 60000;

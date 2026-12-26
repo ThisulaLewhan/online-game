@@ -70,7 +70,11 @@ class Sfx {
     // sound arrives late from far away
     const t = c.currentTime + Math.min(dist, 340) / 340;
     if (w === "fists") { this.burst(this.dest(at, 0.4), t, 0.12, "bandpass", 700, 250, 0.7); return; }
-    const p = { rifle: [1, 2600, 150, 0.34], smg: [0.72, 3300, 210, 0.2], shotgun: [1.25, 1700, 95, 0.5], pistol: [0.78, 2900, 190, 0.22] }[w];
+    // loudness, brightness, thump pitch, length
+    const p = {
+      rifle: [1, 2600, 150, 0.34], ak: [1.08, 2100, 125, 0.38], smg: [0.72, 3300, 210, 0.2], pdw: [0.62, 3900, 250, 0.15], shotgun: [1.25, 1700, 95, 0.5], auto12: [1.05, 1900, 110, 0.36],
+      pistol: [0.78, 2900, 190, 0.22], magnum: [1.1, 2200, 120, 0.4], lmg: [1.02, 2300, 135, 0.3], dmr: [1.12, 2400, 115, 0.46], scout: [1.2, 2700, 105, 0.6], sniper: [1.4, 1900, 80, 0.85],
+    }[w];
     const d = this.dest(at, p[0] * (at ? 1.1 : 0.62), 14, 1.05), far = Math.min(1, dist / 160);
     this.burst(d, t, 0.03, "highpass", 2400, 1500, 0.85 * (1 - far));
     this.burst(d, t, p[3] * 0.45, "lowpass", p[1] * (1 - far * 0.7), 300, 1.15);

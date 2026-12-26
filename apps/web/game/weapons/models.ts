@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { WeaponId } from "@dropzone/shared";
+import type { GunId } from "@dropzone/shared";
 import { Geo } from "../world/geo";
 
 /** Barrel points along -z, right hand sits at the origin. */
@@ -69,8 +69,103 @@ function pistol(): GunModel {
   return { geo: g.build(), muzzle: new THREE.Vector3(0, 0.064, -0.175), fore: new THREE.Vector3(-0.012, -0.03, -0.012), mag: new THREE.Vector3(0, -0.1, 0.02), length: 0.22 };
 }
 
-let cache: Record<Exclude<WeaponId, "fists">, GunModel> | null = null;
-export const guns = () => (cache ??= { rifle: rifle(), smg: smg(), shotgun: shotgun(), pistol: pistol() });
+/** Tube scope on two rings. */
+function scope(g: Geo, z: number, y: number, len: number, r: number) {
+  g.cyl(r, r, len, BLK, 0, y, z, Math.PI / 2, 0, 0, 14);
+  g.cyl(r * 1.45, r, len * 0.28, BLK, 0, y, z - len * 0.55, Math.PI / 2, 0, 0, 14); g.cyl(r * 1.25, r * 1.25, len * 0.2, BLK, 0, y, z + len * 0.5, Math.PI / 2, 0, 0, 14);
+  g.cyl(r * 1.3, r * 1.3, 0.004, "#33434d", 0, y, z - len * 0.695, Math.PI / 2, 0, 0, 14);
+  g.cyl(0.008, 0.008, 0.03, DRK, 0, y + r + 0.008, z, 0, 0, 0, 8);
+  for (const s of [-1, 1]) g.box(0.016, y - 0.1, 0.018, DRK, 0, (y + 0.1) / 2, z + s * len * 0.26);
+}
+function ak(): GunModel {
+  const g = new Geo();
+  g.profile([[-0.07, 0.035], [0.2, 0.03], [0.24, 0.045], [0.24, 0.1], [-0.02, 0.115], [-0.08, 0.09]], 0.042, STL);
+  g.profile([[-0.035, 0.035], [0.02, 0.035], [0.0, -0.085], [-0.055, -0.08]], 0.033, WOOD, 0.007);
+  g.profile([[0.03, 0.03], [0.085, 0.03], [0.075, -0.004], [0.035, -0.004]], 0.008, DRK, 0.001);
+  g.profile([[0.095, 0.03], [0.155, 0.03], [0.175, -0.06], [0.235, -0.15], [0.18, -0.185], [0.115, -0.09]], 0.026, BLK, 0.003);
+  g.profile([[0.24, 0.042], [0.44, 0.05], [0.44, 0.1], [0.24, 0.104]], 0.046, WOOD, 0.01);
+  g.cyl(0.0095, 0.0095, 0.3, BLK, 0, 0.07, -0.58, Math.PI / 2, 0, 0, 10); g.cyl(0.009, 0.009, 0.2, BLK, 0, 0.1, -0.5, Math.PI / 2, 0, 0, 10);
+  g.cyl(0.014, 0.012, 0.05, DRK, 0, 0.07, -0.74, Math.PI / 2, 0, 0, 10); g.box(0.01, 0.055, 0.016, BLK, 0, 0.11, -0.68); g.box(0.02, 0.02, 0.03, DRK, 0, 0.12, -0.2);
+  g.profile([[-0.06, 0.09], [-0.3, 0.075], [-0.31, -0.05], [-0.28, -0.055], [-0.07, 0.035]], 0.036, WOOD, 0.009);
+  g.box(0.038, 0.125, 0.01, DRK, 0, 0.012, 0.312);
+  return { geo: g.build(), muzzle: new THREE.Vector3(0, 0.07, -0.77), fore: new THREE.Vector3(0, 0.032, -0.35), mag: new THREE.Vector3(0, -0.09, -0.15), length: 1.08 };
+}
+function pdw(): GunModel {
+  const g = new Geo();
+  g.profile([[-0.24, 0.02], [-0.24, 0.1], [0.2, 0.1], [0.24, 0.075], [0.22, 0.03], [0.04, 0.03], [-0.02, 0.03]], 0.046, POLY, 0.008);
+  g.profile([[-0.03, 0.035], [0.024, 0.035], [0.012, -0.08], [-0.042, -0.078]], 0.034, DRK, 0.007);
+  g.profile([[0.03, 0.03], [0.09, 0.03], [0.08, -0.03], [0.035, -0.012]], 0.01, DRK, 0.002);
+  g.profile([[0.1, 0.035], [0.16, 0.035], [0.15, -0.055], [0.11, -0.05]], 0.03, POLY, 0.008);
+  g.box(0.034, 0.02, 0.26, "#7d5c33", 0, 0.112, -0.02);
+  g.cyl(0.013, 0.013, 0.09, STL, 0, 0.072, -0.275, Math.PI / 2, 0, 0, 12); g.box(0.03, 0.028, 0.05, BLK, 0, 0.138, -0.09);
+  g.box(0.048, 0.1, 0.012, DRK, 0, 0.055, 0.246);
+  return { geo: g.build(), muzzle: new THREE.Vector3(0, 0.072, -0.32), fore: new THREE.Vector3(0, -0.01, -0.13), mag: new THREE.Vector3(0, 0.1, -0.05), length: 0.56 };
+}
+function auto12(): GunModel {
+  const g = new Geo();
+  g.profile([[-0.07, 0.03], [0.22, 0.03], [0.25, 0.045], [0.25, 0.115], [-0.05, 0.12], [-0.08, 0.09]], 0.052, BLK, 0.006);
+  g.profile([[-0.035, 0.035], [0.022, 0.035], [0.006, -0.085], [-0.05, -0.08]], 0.036, DRK, 0.007);
+  g.profile([[0.03, 0.03], [0.085, 0.03], [0.075, -0.004], [0.035, -0.004]], 0.008, DRK, 0.001);
+  g.cyl(0.072, 0.072, 0.058, STL, 0, -0.05, -0.15, Math.PI / 2, 0, 0, 20); g.cyl(0.02, 0.02, 0.064, DRK, 0, -0.05, -0.15, Math.PI / 2, 0, 0, 12);
+  g.profile([[0.25, 0.04], [0.46, 0.045], [0.46, 0.105], [0.25, 0.112]], 0.054, POLY, 0.009);
+  g.cyl(0.016, 0.016, 0.2, STL, 0, 0.08, -0.55, Math.PI / 2, 0, 0, 12); g.cyl(0.022, 0.022, 0.05, DRK, 0, 0.08, -0.65, Math.PI / 2, 0, 0, 12);
+  g.profile([[-0.07, 0.11], [-0.29, 0.105], [-0.3, -0.035], [-0.27, -0.04], [-0.2, 0.035], [-0.07, 0.045]], 0.038, POLY, 0.007);
+  g.box(0.012, 0.03, 0.02, BLK, 0, 0.13, -0.42);
+  return { geo: g.build(), muzzle: new THREE.Vector3(0, 0.08, -0.69), fore: new THREE.Vector3(0, 0.03, -0.35), mag: new THREE.Vector3(0, -0.08, -0.15), length: 1 };
+}
+function magnum(): GunModel {
+  const g = new Geo();
+  g.profile([[-0.045, 0.05], [0.07, 0.034], [0.075, 0.085], [-0.02, 0.09], [-0.045, 0.075]], 0.024, STL, 0.004);
+  g.cyl(0.021, 0.021, 0.046, BLK, 0, 0.058, -0.035, Math.PI / 2, 0, 0, 12);
+  g.profile([[-0.025, 0.05], [0.02, 0.04], [0.004, -0.02], [-0.012, -0.085], [-0.062, -0.075], [-0.04, 0.02]], 0.027, WOOD, 0.007);
+  g.profile([[0.02, 0.03], [0.065, 0.034], [0.058, 0.002], [0.026, 0.0]], 0.007, DRK, 0.001);
+  g.cyl(0.0095, 0.0095, 0.15, STL, 0, 0.07, -0.145, Math.PI / 2, 0, 0, 12); g.box(0.012, 0.018, 0.13, STL, 0, 0.055, -0.135); g.box(0.008, 0.01, 0.14, BLK, 0, 0.084, -0.14);
+  g.box(0.004, 0.014, 0.01, DRK, 0, 0.094, -0.205); g.box(0.008, 0.02, 0.012, DRK, 0, 0.092, 0.04, 0.5);
+  return { geo: g.build(), muzzle: new THREE.Vector3(0, 0.07, -0.225), fore: new THREE.Vector3(-0.012, -0.03, -0.012), mag: new THREE.Vector3(0, 0.04, -0.03), length: 0.28 };
+}
+function lmg(): GunModel {
+  const g = new Geo();
+  g.profile([[-0.08, 0.03], [0.24, 0.025], [0.27, 0.045], [0.27, 0.115], [-0.05, 0.125], [-0.08, 0.1]], 0.058, BLK, 0.005);
+  g.profile([[-0.035, 0.035], [0.022, 0.035], [0.006, -0.085], [-0.05, -0.08]], 0.036, DRK, 0.007);
+  g.profile([[0.03, 0.03], [0.085, 0.03], [0.075, -0.004], [0.035, -0.004]], 0.008, DRK, 0.001);
+  g.soft(0.11, 0.13, 0.12, "#4d5637", 0, -0.045, -0.165, 0, 0, 0, 0.12); g.box(0.112, 0.012, 0.122, DRK, 0, 0.012, -0.165);
+  g.profile([[0.27, 0.035], [0.45, 0.045], [0.45, 0.085], [0.27, 0.09]], 0.05, POLY, 0.008);
+  g.cyl(0.013, 0.013, 0.42, STL, 0, 0.088, -0.56, Math.PI / 2, 0, 0, 12); g.cyl(0.021, 0.021, 0.12, BLK, 0, 0.088, -0.48, Math.PI / 2, 0, 0, 12); g.cyl(0.018, 0.014, 0.06, DRK, 0, 0.088, -0.79, Math.PI / 2, 0, 0, 12);
+  for (const s of [-1, 1]) g.cyl(0.006, 0.006, 0.25, STL, s * 0.022, 0.045, -0.55, Math.PI / 2, 0, 0, 8);
+  g.box(0.01, 0.03, 0.11, DRK, 0, 0.158, -0.22); for (const z of [-0.17, -0.27]) g.box(0.01, 0.035, 0.01, DRK, 0, 0.138, z);
+  g.profile([[-0.08, 0.11], [-0.31, 0.1], [-0.32, -0.05], [-0.28, -0.055], [-0.19, 0.03], [-0.08, 0.04]], 0.042, POLY, 0.008);
+  g.box(0.012, 0.055, 0.016, BLK, 0, 0.12, -0.72);
+  return { geo: g.build(), muzzle: new THREE.Vector3(0, 0.088, -0.83), fore: new THREE.Vector3(0, 0.025, -0.36), mag: new THREE.Vector3(0, -0.08, -0.16), length: 1.15 };
+}
+function dmr(): GunModel {
+  const g = new Geo();
+  g.profile([[-0.07, 0.035], [0.22, 0.03], [0.25, 0.045], [0.25, 0.1], [-0.05, 0.104], [-0.08, 0.085]], 0.044, BLK);
+  g.profile([[-0.035, 0.035], [0.022, 0.035], [0.006, -0.085], [-0.05, -0.08]], 0.034, DRK, 0.007);
+  g.profile([[0.03, 0.03], [0.085, 0.03], [0.075, -0.004], [0.035, -0.004]], 0.008, DRK, 0.001);
+  g.profile([[0.1, 0.03], [0.17, 0.03], [0.178, -0.085], [0.112, -0.09]], 0.026, STL, 0.003);
+  g.profile([[0.25, 0.042], [0.54, 0.052], [0.54, 0.094], [0.25, 0.1]], 0.046, "#5b5f49", 0.008);
+  g.cyl(0.011, 0.011, 0.3, STL, 0, 0.076, -0.68, Math.PI / 2, 0, 0, 10); g.cyl(0.017, 0.017, 0.09, DRK, 0, 0.076, -0.86, Math.PI / 2, 0, 0, 10);
+  g.profile([[-0.07, 0.1], [-0.3, 0.115], [-0.31, -0.04], [-0.28, -0.045], [-0.2, 0.02], [-0.07, 0.045]], 0.038, "#5b5f49", 0.008); g.box(0.04, 0.15, 0.01, DRK, 0, 0.038, 0.312);
+  scope(g, -0.08, 0.15, 0.2, 0.018);
+  return { geo: g.build(), muzzle: new THREE.Vector3(0, 0.076, -0.91), fore: new THREE.Vector3(0, 0.032, -0.39), mag: new THREE.Vector3(0, -0.05, -0.14), length: 1.22 };
+}
+function bolt(stock: string, barrel: number, heavy: boolean): GunModel {
+  const g = new Geo(), r = heavy ? 0.015 : 0.011, end = -0.36 - barrel;
+  g.profile([[0.42, 0.05], [0.42, 0.075], [-0.02, 0.08], [-0.1, 0.06], [-0.31, 0.085], [-0.32, -0.045], [-0.28, -0.05], [-0.12, 0.0], [-0.055, -0.07], [-0.01, -0.065], [0.02, 0.022], [0.2, 0.015], [0.4, 0.03]], 0.044, stock, 0.009);
+  g.box(0.042, 0.125, 0.014, DRK, 0, 0.02, 0.325); g.cyl(0.019, 0.019, 0.26, BLK, 0, 0.09, -0.07, Math.PI / 2, 0, 0, 14);
+  g.cyl(r, r * 1.2, barrel + 0.16, STL, 0, 0.09, -0.2 - (barrel + 0.16) / 2, Math.PI / 2, 0, 0, 12);
+  if (heavy) { g.box(0.05, 0.03, 0.06, DRK, 0, 0.09, end - 0.02); g.box(0.03, 0.06, 0.09, BLK, 0, 0.0, -0.13); }
+  g.cyl(0.006, 0.006, 0.055, STL, 0.042, 0.082, 0.02, 0, 0, 1.2, 8); g.cyl(0.011, 0.011, 0.018, DRK, 0.068, 0.073, 0.02, 0, 0, 1.2, 10);
+  g.profile([[0.0, 0.024], [0.055, 0.024], [0.05, -0.008], [0.006, -0.008]], 0.008, DRK, 0.001);
+  scope(g, -0.06, 0.15, heavy ? 0.27 : 0.21, heavy ? 0.021 : 0.017);
+  return { geo: g.build(), muzzle: new THREE.Vector3(0, 0.09, end - (heavy ? 0.06 : 0.01)), fore: new THREE.Vector3(0, 0.018, -0.31), mag: new THREE.Vector3(0, 0.0, -0.12), length: 0.7 + barrel };
+}
+
+let cache: Record<GunId, GunModel> | null = null;
+export const guns = () => (cache ??= {
+  rifle: rifle(), ak: ak(), smg: smg(), pdw: pdw(), shotgun: shotgun(), auto12: auto12(), pistol: pistol(), magnum: magnum(), lmg: lmg(), dmr: dmr(),
+  scout: bolt(WOOD, 0.42, false), sniper: bolt("#4b5239", 0.6, true),
+});
 export const gunMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.45, envMapIntensity: 1.2 });
 
 /** Pickups that are not guns. */
@@ -86,9 +181,9 @@ export function itemGeo(kind: string): THREE.BufferGeometry {
     for (const x of [-0.15, 0.15]) g.box(0.07, 0.03, 0.16, c, x, 0.07, -0.3);
     if (kind === "vest2") g.soft(0.3, 0.05, 0.12, "#4d5748", 0, 0.13, -0.08, 0, 0, 0, 0.2);
   } else {
-    const c = kind === "ammo556" ? "#58633a" : kind === "ammo9" ? "#7a6a45" : "#7c3a2a", t = kind === "ammo556" ? "#b6893c" : kind === "ammo9" ? "#c79a4a" : "#c0392b";
+    const c = kind === "ammo556" ? "#58633a" : kind === "ammo762" ? "#4a5560" : kind === "ammo9" ? "#7a6a45" : "#7c3a2a", t = kind === "ammo556" || kind === "ammo762" ? "#b6893c" : kind === "ammo9" ? "#c79a4a" : "#c0392b";
     g.soft(0.24, 0.13, 0.15, c, 0, 0.065, 0, 0, 0, 0, 0.08); g.box(0.246, 0.02, 0.156, "#33372a", 0, 0.12, 0);
-    for (let i = 0; i < 5; i++) { const r = kind === "shells" ? 0.012 : 0.007; g.cyl(r, r, 0.06, t, -0.07 + i * 0.035, 0.15, 0.0, 0, 0, 0, 8); if (kind !== "shells") g.cyl(0.002, r, 0.018, "#8b4a28", -0.07 + i * 0.035, 0.189, 0, 0, 0, 0, 8); }
+    for (let i = 0; i < 5; i++) { const r = kind === "shells" ? 0.012 : kind === "ammo762" ? 0.009 : 0.007; g.cyl(r, r, 0.06, t, -0.07 + i * 0.035, 0.15, 0.0, 0, 0, 0, 8); if (kind !== "shells") g.cyl(0.002, r, 0.018, "#8b4a28", -0.07 + i * 0.035, 0.189, 0, 0, 0, 0, 8); }
   }
   return g.build();
 }

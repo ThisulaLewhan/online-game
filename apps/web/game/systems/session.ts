@@ -1,6 +1,6 @@
 import {
-  INTERP_DELAY_MS, MODE, STEP_DT, World, buildMap, isWeapon, lerp, lootLabel, newMoveState, wrapAngle,
-  type AckMsg, type DamageMsg, type HitMsg, type InvMsg, type InputTuple, type KillMsg, type MoveState, type ResultMsg, type ShotMsg, type WeaponId,
+  INTERP_DELAY_MS, MODE, MODES, STEP_DT, World, buildMap, isWeapon, lerp, lootLabel, newMoveState, wrapAngle,
+  type AckMsg, type DamageMsg, type HitMsg, type InvMsg, type InputTuple, type KillMsg, type MoveState, type ResultMsg, type ShotMsg, type SpawnMsg, type WeaponId,
 } from "@dropzone/shared";
 import { net, type NetEvents, type NetState } from "@/lib/net";
 import { nextKey, useGame } from "@/stores/game";
@@ -50,7 +50,7 @@ class Session implements NetEvents {
       if (!b) this.snaps.set(id, (b = []));
       const last = b[b.length - 1];
       if (last && s.time <= last.t) continue;
-      const dt = last ? (s.time - last.t) / 1000 : 0, jump = !last || Math.hypot(p.x - last.x, p.z - last.z) > 12;
+      const dt = last ? (s.time - last.t) / 1000 : 0, jump = !last || Math.hypot(p.x - last.x, p.z - last.z) > 12 || (p.alive && !last.alive);
       if (jump) b.length = 0;
       b.push({ t: s.time, x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch, flags: p.flags, weapon: p.weapon as WeaponId, alive: p.alive, vx: jump ? 0 : (p.x - last.x) / dt, vy: jump ? 0 : (p.y - last.y) / dt, vz: jump ? 0 : (p.z - last.z) / dt });
       while (b.length > 2 && b[0].t < s.time - BUFFER_MS) b.shift();
@@ -67,13 +67,13 @@ class Session implements NetEvents {
       if (me) {
         this.cur = newMoveState(me.x, me.y, me.z, me.y > this.world.groundAt(me.x, me.z, me.y) + 60 ? MODE.FREEFALL : MODE.GROUND);
         this.prev = { ...this.cur };
-        input.yaw = me.yaw; input.pitch = s.phase === "countdown" ? -0.45 : 0;
+        input.yaw = me.yaw; input.pitch = s.phase === "countdown" && MODES[s.mode].royale ? -0.45 : 0;
       }
       if (this.resultTimer) clearTimeout(this.resultTimer);
       this.pending = []; this.acc = 0; this.deathAt = 0; this.reloadEnd = this.healEnd = 0; this.lastShot = -1e9; this.err = { x: 0, y: 0, z: 0 };
       if (s.phase === "countdown") this.snaps.clear();
       input.engageTouch();
-      g.set({ result: null, dead: null, feed: [], screen: "lobby", mapOpen: false, paused: !input.locked, hurt: null, hit: null });
+      g.set({ result: null, dead: null, feed: [], screen: "lobby", mapOpen: false, board: false, paused: !input.locked, hurt: null, hit: null });
     }
     if (s.phase === "lobby") { g.set({ inv: null }); input.unlock(); }
   }
@@ -136,11 +136,12 @@ class Session implements NetEvents {
   }
 
   inv(m: InvMsg) {
-    const old = useGame.getState().inv, now = performance.now();
+    const old = useGame.getState().inv, now = performance.now(), chamber = net.state?.mode === "chamber";
     m.slots.forEach((s, i) => {
       const n = s?.mag ?? 0, same = old?.slots[i]?.w === s?.w;
       // While firing, the server's count trails ours by a round trip.
-      this.mags[i] = same && now - this.lastShot < 350 && i === m.active ? Math.min(this.mags[i], n) : n;
+      // One in the chamber gives bullets back mid-fight, so there the server is always right.
+      this.mags[i] = same && !chamber && now - this.lastShot < 350 && i === m.active ? Math.min(this.mags[i], n) : n;
     });
     if (m.reload > 0 && this.reloadEnd < now) sfx.reload(m.reload);
     if (m.heal > 0 && this.healEnd < now) sfx.heal();
@@ -166,12 +167,21 @@ class Session implements NetEvents {
     if (m.killerId === net.id) g.toast(`You eliminated ${m.victim}`, "good");
     if (m.victimId === net.id) {
       this.deathAt = performance.now();
-      sfx.defeat();
-      g.set({ dead: { by: m.killer, weapon: m.weapon, place: m.place }, mapOpen: false });
+      if (m.back) sfx.hurt(); else sfx.defeat();
+      g.set({ dead: { by: m.killer, weapon: m.weapon, place: m.place, back: m.back > 0 }, mapOpen: false });
     }
   }
+  /** Back in the match after an elimination. */
+  spawn(m: SpawnMsg) {
+    this.cur = newMoveState(m.x, m.y, m.z);
+    this.prev = { ...this.cur };
+    this.pending = []; this.acc = 0; this.err = { x: 0, y: 0, z: 0 }; this.deathAt = 0; this.reloadEnd = this.healEnd = 0; this.lastShot = -1e9;
+    input.yaw = m.yaw; input.pitch = 0; input.aim = false;
+    useGame.getState().set({ dead: null, hurt: null });
+    sfx.swap();
+  }
   result(m: ResultMsg) {
-    if (m.winnerId === net.id) sfx.victory();
+    if (m.winnerId === net.id || (m.team >= 0 && net.state?.players.get(net.id)?.team === m.team)) sfx.victory();
     // Let the last shot land on screen before the scoreboard covers it.
     this.resultTimer = setTimeout(() => { useGame.getState().set({ result: m, paused: false, mapOpen: false }); input.unlock(); }, 2800);
   }

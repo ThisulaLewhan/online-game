@@ -1,6 +1,6 @@
 # DROPZONE
 
-A private battle royale for up to six friends, played in the browser on a computer, phone or tablet. No accounts and no database.
+A private shooter for up to six friends with nine game modes, played in the browser on a computer, phone or tablet. No accounts and no database.
 
 - `apps/web`: Next.js site and the 3D client
 - `apps/server`: Colyseus game server. It decides movement, hits, loot, the zone and the result
@@ -18,6 +18,27 @@ npm run dev
 Open http://localhost:3000. The game server runs on port 2567.
 
 **On a phone:** connect it to the same Wi-Fi and open `http://<your computer's IP>:3000`. If it cannot connect, allow Node through the computer's firewall on ports 3000 and 2567. Full screen, rotation lock and the share sheet may be unavailable over plain `http`; they work on the deployed `https` site.
+
+## Game modes
+
+The host picks the mode and its rules in the lobby. The server checks and applies them.
+
+| Mode | Wins | Ends |
+| --- | --- | --- |
+| Free for all | Most kills | Timer or kill target |
+| Kill race | First to the kill target | Kill target, optional timer |
+| Gun game | First to get a kill with every gun on the list | List finished, optional timer |
+| Team deathmatch | Higher team score | Timer or team kill target |
+| Snipers only | Most kills | Timer or kill target |
+| One in the chamber | Most kills. One bullet, one more per kill | Timer or kill target |
+| Survival arena | Last one alive. The edge stays put unless the host lets it close in | Last player, optional timer |
+| Classic and Blitz royale | Last one alive on the whole island | Last player |
+
+Everything except the two royale modes is played inside one location of the island, with respawns (not in Survival) and a short spawn protection that ends when you shoot. A tie on kills goes to fewer deaths, then more damage. If those match too, it is a draw.
+
+Rules live in `packages/shared/src/modes.ts`, guns in `packages/shared/src/weapons.ts`.
+
+Aim assist pulls the view slightly toward an opponent who is almost under the crosshair while you aim or shoot. Each player can turn it off in Settings.
 
 ## Phones and tablets
 

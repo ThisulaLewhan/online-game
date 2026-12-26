@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  BTN, MODE, World, ZONE_STAGES, buildMap, dropPoint, makeRng, newMoveState, pelletDirs, planZones, rayPlayer, WEAPONS, zoneAt, PLAYER_RADIUS, CELL, GRID_N, MAP_HALF,
+  BTN, GUNS, MODE, MODES, World, allowedGuns, damageAt, defaultSettings, mergeSettings, ZONE_STAGES, buildMap, dropPoint, makeRng, newMoveState, pelletDirs, planZones, rayPlayer, WEAPONS, zoneAt, PLAYER_RADIUS, CELL, GRID_N, MAP_HALF,
 } from "../src";
 
 const map = buildMap();
@@ -128,3 +128,22 @@ describe("zone", () => {
 });
 
 it("grid covers the map", () => expect(CELL * (GRID_N - 1)).toBe(MAP_HALF * 2));
+
+describe("weapons and modes", () => {
+  const guns = GUNS.map((g) => WEAPONS[g]);
+  const ttk = (w: (typeof guns)[number], dist: number) => (Math.ceil(100 / (damageAt(w, dist) * w.pellets)) - 1) * w.interval;
+  it("gives every class its own range to win at", () => {
+    const best = (dist: number) => [...guns].filter((w) => w.range >= dist).sort((a, b) => ttk(a, dist) - ttk(b, dist))[0].cls;
+    expect(["shotgun", "smg"]).toContain(best(6));
+    for (const s of guns.filter((w) => w.cls === "sniper")) for (const c of guns.filter((w) => w.cls === "smg" || w.cls === "shotgun")) expect(damageAt(s, 150)).toBeGreaterThan(damageAt(c, 150) * c.pellets * 2);
+    for (const w of guns) { expect(w.id in WEAPONS).toBe(true); expect(ttk(w, 5)).toBeLessThan(2000); expect(w.falloffEnd).toBeLessThanOrEqual(w.range); }
+  });
+  it("covers all seven classes", () => expect(new Set(guns.map((w) => w.cls)).size).toBe(7));
+  it("starts every mode from settings that survive validation", () => {
+    for (const m of Object.values(MODES)) { const d = defaultSettings(m.id); expect(mergeSettings(d, d, 7)).toEqual(d); expect(allowedGuns(d).length).toBeGreaterThan(0); }
+  });
+  it("ignores malformed settings", () => {
+    const d = defaultSettings("ffa");
+    for (const bad of [null, 5, "x", [], { mode: "toString" }, { duration: NaN }, { weapons: 1 << 9 }, { area: 7 }]) expect(mergeSettings(d, bad, 7)).toEqual(d);
+  });
+});

@@ -20,6 +20,14 @@ export const PlayerState = schema({
   weapon: t.string().default("fists"),
   flags: t.uint8().default(0),
   kills: t.uint8().default(0),
+  deaths: t.uint8().default(0),
+  /** what the mode ranks by: kills, or guns completed in gun game */
+  score: t.uint8().default(0),
+  team: t.uint8().default(0),
+  /** room time (ms) of the next respawn, 0 when none is due */
+  backAt: t.float64().default(0),
+  /** just respawned and cannot be hurt yet */
+  safe: t.boolean().default(false),
 }, "PlayerState");
 export type PlayerState = SchemaType<typeof PlayerState>;
 
@@ -49,12 +57,22 @@ export const RoomState = schema({
   code: t.string(),
   phase: t.string().default("lobby"),
   mode: t.string().default("classic"),
+  duration: t.uint8().default(0),
+  target: t.uint8().default(0),
+  respawn: t.uint8().default(0),
+  area: t.int8().default(0),
+  weapons: t.uint8().default(127),
+  shrink: t.boolean().default(false),
   minPlayers: t.uint8().default(2),
   hostId: t.string().default(""),
   /** ms since the room opened; clients timestamp snapshots with it */
   time: t.float64().default(0),
   /** room time when the match starts or started */
   startAt: t.float64().default(0),
+  /** room time when the timer runs out, 0 without one */
+  endAt: t.float64().default(0),
+  teamA: t.uint16().default(0),
+  teamB: t.uint16().default(0),
   alive: t.uint8().default(0),
   zone: ZoneState,
   players: t.map(PlayerState),

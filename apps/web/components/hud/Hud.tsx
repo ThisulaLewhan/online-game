@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { AMMO, WEAPONS, isWeapon, lootLabel, type InvMsg } from "@dropzone/shared";
+import { MODES, WEAPONS, isWeapon, lootLabel, type InvMsg } from "@dropzone/shared";
 import { input } from "@/game/systems/input";
 import { session } from "@/game/systems/session";
 import { enterGameView, usePortrait, useTouch } from "@/lib/device";
@@ -11,6 +11,7 @@ import { useSettings } from "@/stores/settings";
 import { SettingsForm } from "../screens/SettingsScreen";
 import { Btn, FullscreenBtn, clock } from "../ui";
 import MapView from "./MapView";
+import { Board, Leaderboard, Progress, Scope } from "./Scores";
 import TouchControls from "./TouchControls";
 
 const POINTS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
@@ -23,27 +24,40 @@ export default function Hud() {
   const mapOpen = useGame((s) => s.mapOpen);
   const showFps = useSettings((s) => s.showFps);
   const touch = useTouch();
-  const alive = !dead;
+  const board = useGame((s) => s.board);
+  const alive = !dead, mode = MODES[hud.mode], royale = mode.royale;
   return (
     <div className="hud-shadow pointer-events-none absolute inset-0 z-10 font-display">
+      {alive && hud.scoped && <Scope hot={hud.onTarget} />}
       {touch && <TouchControls alive={alive} playing={phase === "playing"} />}
       {/* top centre: match */}
       <div className="absolute inset-x-0 top-4 flex flex-col items-center touch:top-[calc(var(--st)+6px)] tall:left-[116px] tall:right-1 tall:top-[calc(var(--st)+62px)]">
         <div className="flex items-center gap-5 bg-ink/60 px-5 py-1.5 text-xl font-semibold tabular-nums touch:gap-3 touch:px-3 touch:py-0.5 touch:text-base tall:gap-2 tall:whitespace-nowrap tall:px-2 tall:text-sm">
-          <span data-testid="alive"><b className="text-2xl touch:text-lg">{hud.alive}</b> alive</span>
-          <span className={hud.shrinking || hud.outside ? "text-ember" : ""}>{hud.zoneText}{hud.zoneText === "Zone closed" ? "" : ` ${clock(Math.ceil(hud.zoneTime))}`}</span>
-          <span className="text-ash">{clock(hud.elapsed)}</span>
+          {royale ? (
+            <>
+              <span data-testid="alive"><b className="text-2xl touch:text-lg">{hud.alive}</b> alive</span>
+              <span className={hud.shrinking || hud.outside ? "text-ember" : ""}>{hud.zoneText}{hud.zoneText === "Zone closed" ? "" : ` ${clock(Math.ceil(hud.zoneTime))}`}</span>
+              <span className="text-ash">{clock(hud.elapsed)}</span>
+            </>
+          ) : (
+            <>
+              <span className="text-ash tall:hidden">{mode.name}</span>
+              <b className={`text-2xl touch:text-lg ${hud.timeLeft !== null && hud.timeLeft < 30 ? "text-ember" : ""}`} data-testid="time">{clock(hud.timeLeft === null ? hud.elapsed : Math.ceil(hud.timeLeft))}</b>
+              <Progress hud={hud} />
+            </>
+          )}
         </div>
         <span className="mt-1 text-lg font-semibold tabular-nums touch:hidden">{POINTS[Math.round(hud.heading / 45) % 8]} {hud.heading}°</span>
-        {hud.outside && alive && <p className="mt-2 bg-blood/85 px-4 py-1 text-xl font-semibold touch:mt-1 touch:px-3 touch:py-0.5 touch:text-base" role="alert">{touch ? "Outside the safe zone. Follow the dotted line." : "You are outside the safe zone. Follow the dotted line on the map."}</p>}
+        {hud.outside && alive && <p className="mt-2 bg-blood/85 px-4 py-1 text-xl font-semibold touch:mt-1 touch:px-3 touch:py-0.5 touch:text-base" role="alert">{!royale ? "You are leaving the arena. Turn back." : touch ? "Outside the safe zone. Follow the dotted line." : "You are outside the safe zone. Follow the dotted line on the map."}</p>}
       </div>
 
       {/* top right: feed, kills */}
       <div className="absolute right-4 top-4 flex flex-col items-end gap-1.5 touch:right-[calc(var(--sr)+64px)] touch:top-[calc(var(--st)+6px)]">
-        <span className="bg-ink/60 px-4 py-1.5 text-xl font-semibold tabular-nums touch:px-3 touch:py-0.5 touch:text-base"><b className="text-2xl touch:text-lg">{hud.kills}</b> {touch ? (hud.kills === 1 ? "kill" : "kills") : hud.kills === 1 ? "elimination" : "eliminations"}</span>
+        {royale && <span className="bg-ink/60 px-4 py-1.5 text-xl font-semibold tabular-nums touch:px-3 touch:py-0.5 touch:text-base"><b className="text-2xl touch:text-lg">{hud.kills}</b> {touch ? (hud.kills === 1 ? "kill" : "kills") : hud.kills === 1 ? "elimination" : "eliminations"}</span>}
         <KillFeed />
       </div>
-      {showFps && <span className="absolute left-4 top-3 text-base text-ash tabular-nums touch:left-[calc(var(--sl)+122px)] touch:top-[calc(var(--st)+30px)] touch:text-sm">{hud.fps} fps, {hud.ping} ms</span>}
+      {!royale && <div className="absolute left-4 top-4 touch:left-[calc(var(--sl)+120px)] touch:top-[calc(var(--st)+6px)] tall:left-[calc(var(--sl)+8px)] tall:top-[calc(var(--st)+118px)]"><Leaderboard hud={hud} touch={touch} /></div>}
+      {showFps && <span className={`absolute left-4 text-base text-ash tabular-nums touch:text-sm ${royale ? "top-3 touch:left-[calc(var(--sl)+122px)] touch:top-[calc(var(--st)+30px)]" : "bottom-3 touch:bottom-auto touch:left-[calc(var(--sl)+10px)] touch:top-[calc(var(--st)+114px)] tall:left-[calc(var(--sl)+122px)] tall:top-[calc(var(--st)+100px)]"}`}>{hud.fps} fps, {hud.ping} ms</span>}
 
       {touch ? (
         <>
@@ -54,16 +68,17 @@ export default function Hud() {
         </>
       ) : <div className="absolute bottom-5 right-5 border border-ink/80"><MapView size={196} span={210} follow /></div>}
 
-      {alive && phase !== "countdown" && hud.altitude === null && <Crosshair spread={hud.spread} aiming={hud.aiming} blocked={hud.blocked} />}
+      {alive && phase !== "countdown" && hud.altitude === null && !hud.scoped && <Crosshair spread={hud.spread} aiming={hud.aiming} blocked={hud.blocked} hot={hud.onTarget} />}
       <HitMark />
       <Hurt />
 
       {phase === "countdown" && (
         <div className="absolute inset-x-0 top-[30%] text-center">
-          <p className="text-2xl font-semibold touch:px-6 touch:text-lg">Steer toward buildings to find weapons</p>
+          <p className="text-2xl font-semibold touch:px-6 touch:text-lg">{royale ? "Steer toward buildings to find weapons" : mode.summary}</p>
           <p className="font-stencil text-[10rem] leading-none touch:text-8xl">{Math.max(1, Math.ceil(hud.zoneTime))}</p>
         </div>
       )}
+      {phase === "playing" && alive && hud.safe && <p className="absolute inset-x-0 top-[60%] text-center text-xl font-semibold touch:text-base" data-testid="safe">Protected until you shoot</p>}
       {phase === "playing" && alive && hud.altitude !== null && <p className="absolute left-1/2 top-[64%] -translate-x-1/2 text-3xl font-semibold tabular-nums">{hud.altitude} m</p>}
 
       {alive && !touch && hud.loot && !hud.heal && (
@@ -82,6 +97,7 @@ export default function Hud() {
       {/* bottom: health and weapons */}
       {(alive || hud.watching) && (
         <div className="absolute bottom-5 left-1/2 w-[26rem] -translate-x-1/2 touch:bottom-[calc(var(--sb)+8px)] touch:w-[13rem] tall:w-[calc(100%-32px)] tall:max-w-sm">
+          {alive && hud.nextGun && <p className="mb-1 text-center text-lg font-medium touch:text-sm">Next: {hud.nextGun}</p>}
           {alive && inv && <Weapons inv={inv} touch={touch} />}
           {hud.armor > 0 && <div className="mb-1 h-1.5 bg-ink/70"><div className="h-full bg-[#8fb2c9]" style={{ width: `${hud.armor}%` }} /></div>}
           <div className="relative h-7 touch:h-5 border border-bone/40 bg-ink/65" role="meter" aria-label="Health" aria-valuenow={hud.hp} aria-valuemin={0} aria-valuemax={100}>
@@ -94,10 +110,12 @@ export default function Hud() {
       {dead && (
         <div className="absolute inset-x-0 top-[16%] px-4 text-center">
           <p className="font-stencil text-7xl leading-none touch:text-5xl">ELIMINATED</p>
-          <p className="mt-2 text-2xl font-semibold touch:text-lg">{dead.weapon === "zone" ? "The zone got you" : dead.weapon === "fall" ? "You fell" : dead.by ? `${dead.by} got you with ${dead.weapon in WEAPONS ? WEAPONS[dead.weapon as "rifle"].name : dead.weapon}` : ""}. You placed {ordinal(dead.place)}.</p>
-          {hud.watching && phase === "playing" && <p className="mt-6 text-xl touch:mt-2 touch:text-lg">Watching <b>{hud.watching}</b>.{!touch && " Press A or D to switch."}</p>}
+          <p className="mt-2 text-2xl font-semibold touch:text-lg">{dead.weapon === "zone" ? "The zone got you" : dead.weapon === "fall" ? "You fell" : dead.by ? `${dead.by} got you with ${dead.weapon in WEAPONS ? WEAPONS[dead.weapon as "rifle"].name : dead.weapon}` : ""}. {dead.place > 0 && <>You placed {ordinal(dead.place)}.</>}</p>
+          {dead.back && phase === "playing" && <p className="mt-6 text-3xl font-semibold tabular-nums touch:mt-2 touch:text-xl" data-testid="back">Back in {Math.max(1, Math.ceil(hud.back))}</p>}
+          {hud.watching && !dead.back && phase === "playing" && <p className="mt-6 text-xl touch:mt-2 touch:text-lg">Watching <b>{hud.watching}</b>.{!touch && " Press A or D to switch."}</p>}
         </div>
       )}
+      {board && !royale && !mapOpen && <Board hud={hud} />}
       {mapOpen && (
         <div className="absolute inset-0 flex items-center justify-center bg-ink/55 touch:pointer-events-auto" onPointerDown={() => touch && useGame.getState().set({ mapOpen: false })}><MapView size={Math.min(window.innerHeight * 0.86, window.innerWidth * (touch ? 0.94 : 0.8))} span={560} className="border-2 border-ink" /></div>
       )}
@@ -129,14 +147,15 @@ function Weapons({ inv, touch }: { inv: InvMsg; touch: boolean }) {
   );
 }
 
-function Crosshair({ spread, aiming, blocked }: { spread: number; aiming: boolean; blocked: boolean }) {
-  const g = Math.max(aiming ? 3 : 5, Math.min(90, spread)), l = aiming ? 6 : 9, col = blocked ? "#c8432f" : "#fff";
+function Crosshair({ spread, aiming, blocked, hot }: { spread: number; aiming: boolean; blocked: boolean; hot: boolean }) {
+  const g = Math.max(aiming ? 3 : 5, Math.min(90, spread)), l = aiming ? 6 : 9, col = hot ? "#e0402a" : "#fff";
   return (
-    <svg className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2" width="240" height="240" viewBox="-120 -120 240 240" aria-hidden>
+    <svg className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2" width="240" height="240" viewBox="-120 -120 240 240" data-testid="crosshair" data-hot={hot} aria-hidden>
       {[["#000", 3.4, 0.45], [col, 1.7, 0.95]].map(([c, w, o]) => (
         <g key={String(c)} stroke={String(c)} strokeWidth={w} opacity={o}><path d={`M0 ${-g - l}V${-g}M0 ${g}V${g + l}M${-g - l} 0H${-g}M${g} 0H${g + l}`} /></g>
       ))}
-      {blocked ? <path d="M-5 -5L5 5M-5 5L5 -5" stroke={col} strokeWidth="2" /> : <circle r="1.3" fill={col} />}
+      {/* something close by is in the way of the shot */}
+      {blocked && !hot ? <path d="M-4 -4L4 4M-4 4L4 -4" stroke={col} strokeWidth="1.5" opacity="0.7" /> : <circle r="1.3" fill={col} />}
     </svg>
   );
 }
@@ -144,7 +163,8 @@ function Crosshair({ spread, aiming, blocked }: { spread: number; aiming: boolea
 function HitMark() {
   const hit = useGame((s) => s.hit);
   if (!hit) return null;
-  const col = hit.killed ? "#c8432f" : hit.head ? "#d9813a" : "#fff";
+  // Never red: red at the crosshair means "you are on a player".
+  const col = hit.killed ? "#ffd24a" : hit.head ? "#ffb45e" : "#fff";
   return (
     <svg key={hit.key} className="hit-pop absolute left-1/2 top-1/2" width="46" height="46" viewBox="-23 -23 46 46" aria-hidden>
       <path d="M0 -20V-8M0 8V20M-20 0H-8M8 0H20" stroke={col} strokeWidth={hit.killed ? 4 : 2.6} />

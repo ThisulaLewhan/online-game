@@ -1,3 +1,4 @@
+import type { GameModeId } from "./modes";
 import type { AmmoId, WeaponId } from "./weapons";
 
 export type Phase = "lobby" | "countdown" | "playing" | "ended";
@@ -52,9 +53,24 @@ export interface ShotMsg {
 }
 export interface HitMsg { dmg: number; head: boolean; killed: boolean; x: number; y: number; z: number }
 export interface DamageMsg { dmg: number; x: number; z: number; src: "gun" | "zone" | "fall" }
-export interface KillMsg { killer: string; victim: string; killerId: string; victimId: string; weapon: WeaponId | "zone" | "fall" | "left"; head: boolean; place: number }
-export interface ResultRow { id: string; name: string; place: number; kills: number; damage: number; survived: number }
-export interface ResultMsg { winner: string; winnerId: string; duration: number; rows: ResultRow[] }
+export interface KillMsg { killer: string; victim: string; killerId: string; victimId: string; weapon: WeaponId | "zone" | "fall" | "left"; head: boolean; place: number; /** ms until the victim returns, 0 when out for good */ back: number }
+export interface ResultRow { id: string; name: string; place: number; kills: number; deaths: number; score: number; team: number; damage: number; survived: number }
+export interface ResultMsg {
+  mode: GameModeId;
+  /** empty when nobody won */
+  winner: string;
+  winnerId: string;
+  /** winning team, or -1 */
+  team: number;
+  teamScores: [number, number];
+  why: "score" | "time" | "last" | "left";
+  /** score that would have ended the match, 0 when there was none */
+  goal: number;
+  duration: number;
+  rows: ResultRow[];
+}
+/** Sent to a player who is back in the match. */
+export interface SpawnMsg { x: number; y: number; z: number; yaw: number }
 
 export const LEAVE_KICKED = 4100;
 

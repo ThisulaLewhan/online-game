@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { MAP_HALF, MAP_SIZE } from "@dropzone/shared";
+import { MAP_HALF, MAP_SIZE, MODES } from "@dropzone/shared";
 import { input } from "@/game/systems/input";
 import { session } from "@/game/systems/session";
 import { isTouch } from "@/lib/device";
@@ -44,6 +44,7 @@ export default function MapView({ size, span, follow, className = "" }: { size: 
         c.textAlign = "center"; c.font = `600 ${17 * dpr}px ${getComputedStyle(document.body).getPropertyValue("--f-display") || "sans-serif"}`; c.lineWidth = 4 * dpr; c.strokeStyle = "rgba(20,23,15,0.8)"; c.fillStyle = "#f1eee2";
         for (const p of map.pois) { c.strokeText(p.name, px(p.x), pz(p.z - p.r * 0.72)); c.fillText(p.name, px(p.x), pz(p.z - p.r * 0.72)); }
       }
+      if (MODES[s.mode].teams) for (const p of s.players.values()) if (p.team === me.team && p.id !== me.id && p.alive) { c.fillStyle = "#a9d06a"; c.beginPath(); c.arc(px(p.x), pz(p.z), 3.5 * dpr, 0, 7); c.fill(); }
       c.save(); c.translate(px(x), pz(z)); c.rotate(-input.yaw);
       const r = (follow ? 7 : 9) * dpr;
       c.beginPath(); c.moveTo(0, -r); c.lineTo(r * 0.72, r * 0.8); c.lineTo(0, r * 0.4); c.lineTo(-r * 0.72, r * 0.8); c.closePath();

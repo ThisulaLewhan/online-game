@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { FLAG, clamp, lerp, smoothstep, wrapAngle, type WeaponId } from "@dropzone/shared";
+import { FLAG, clamp, lerp, smoothstep, wrapAngle, type GunId, type WeaponId } from "@dropzone/shared";
 import { gunMaterial, guns } from "../weapons/models";
 import { roundedBox } from "../world/geo";
 
@@ -203,6 +203,9 @@ export interface Pose {
 const t1 = new V(), t2 = new V(), t3 = new V(), t4 = new V(), mtx = new THREE.Matrix4(), q1 = new Q(), q2 = new Q(), eul = new THREE.Euler();
 const E = (x: number, y: number, z: number, o: THREE.EulerOrder = "YXZ") => q1.setFromEuler(eul.set(x, y, z, o));
 
+/** weapons whose recoil takes a moment to settle */
+const SLOW = new Set<WeaponId>(["fists", "shotgun", "scout", "sniper", "magnum"]);
+
 export class Soldier {
   readonly group = new THREE.Group();
   /** tilts the whole body for falling and dying */
@@ -268,7 +271,7 @@ export class Soldier {
       this.gun.visible = s.weapon !== "fists";
       if (s.weapon !== "fists") this.gun.geometry = guns()[s.weapon].geo;
     }
-    const armed = this.weapon !== "fists", model = armed ? guns()[this.weapon as Exclude<WeaponId, "fists">] : null;
+    const armed = this.weapon !== "fists", model = armed ? guns()[this.weapon as GunId] : null;
     const speed = Math.hypot(s.vx, s.vz), sprint = f & FLAG.SPRINT && speed > 4.8 ? 1 : 0;
     this.busyAim = Math.max(0, this.busyAim - dt);
     this.aim = ease(this.aim, f & FLAG.AIM || this.busyAim > 0 ? 1 : 0, 14);
@@ -276,7 +279,7 @@ export class Soldier {
     this.ground = ease(this.ground, gnd ? 1 : 0, gnd ? 18 : 10);
     this.reload = ease(this.reload, f & FLAG.RELOAD ? 1 : 0, 9);
     this.heal = ease(this.heal, f & FLAG.HEAL ? 1 : 0, 7);
-    this.kick = Math.max(0, this.kick - dt * (this.weapon === "shotgun" || !armed ? 3.4 : 9));
+    this.kick = Math.max(0, this.kick - dt * (SLOW.has(this.weapon) ? 3.4 : 9));
     this.dead = s.alive ? 0 : Math.min(1, this.dead + dt * 1.7);
     this.group.rotation.y = s.yaw;
     if (this.spot) this.spot.visible = gnd;
@@ -337,7 +340,7 @@ export class Soldier {
     const shR = at(0.19, 1.43, 0), shL = at(-0.19, 1.43, 0);
     const handR = new V(), handL = new V(), sw = Math.sin(this.phase * Math.PI * 2) * amp;
     if (armed && model) {
-      const pistol = this.weapon === "pistol";
+      const pistol = this.weapon === "pistol" || this.weapon === "magnum";
       const eye = at(0, 1.64, -0.02);
       const aimQ = new Q().copy(E(s.pitch + this.kick * 0.05, 0, 0));
       const aimP = (pistol ? new V(0.035, -0.085, -0.46) : new V(0.095, -0.135, -0.27)).add(new V(0, 0, this.kick * 0.035)).applyQuaternion(aimQ).add(eye);

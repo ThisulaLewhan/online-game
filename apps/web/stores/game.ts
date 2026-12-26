@@ -1,12 +1,23 @@
 import { create } from "zustand";
-import type { GameModeId, InvMsg, KillMsg, Phase, ResultMsg } from "@dropzone/shared";
+import type { GameModeId, InvMsg, KillMsg, MatchSettings, Phase, ResultMsg } from "@dropzone/shared";
 
 export type Screen = "menu" | "create" | "join" | "howto" | "settings" | "lobby" | "game";
 
-export interface LobbyPlayer { id: string; name: string; slot: number; ready: boolean; connected: boolean }
-export interface LobbyInfo { code: string; phase: Phase; mode: GameModeId; minPlayers: number; hostId: string; players: LobbyPlayer[] }
+export interface LobbyPlayer { id: string; name: string; slot: number; ready: boolean; connected: boolean; team: number }
+export interface LobbyInfo extends MatchSettings { code: string; phase: Phase; hostId: string; players: LobbyPlayer[] }
 
+export interface Rank { id: string; name: string; slot: number; team: number; score: number; kills: number; deaths: number; alive: boolean }
 export interface Hud {
+  mode: GameModeId;
+  /** seconds on the match timer, or null without one */
+  timeLeft: number | null;
+  /** score that ends the match, 0 for none */
+  goal: number;
+  ranks: Rank[]; teams: [number, number];
+  /** seconds until the player returns, 0 when alive or out for good */
+  back: number;
+  safe: boolean; onTarget: boolean; scoped: boolean;
+  nextGun: string | null;
   hp: number; armor: number; alive: number; kills: number;
   zoneText: string; zoneTime: number; shrinking: boolean; outside: boolean;
   elapsed: number; altitude: number | null; heading: number;
@@ -37,7 +48,9 @@ interface GameStore {
   result: ResultMsg | null;
   paused: boolean;
   mapOpen: boolean;
-  dead: { by: string; weapon: string; place: number } | null;
+  /** full scoreboard, held open with Tab */
+  board: boolean;
+  dead: { by: string; weapon: string; place: number; back: boolean } | null;
   hit: { key: number; head: boolean; killed: boolean } | null;
   hurt: { key: number; angle: number | null; dmg: number } | null;
   set: (p: Partial<GameStore>) => void;
@@ -46,6 +59,7 @@ interface GameStore {
 }
 
 export const EMPTY_HUD: Hud = {
+  mode: "classic", timeLeft: null, goal: 0, ranks: [], teams: [0, 0], back: 0, safe: false, onTarget: false, scoped: false, nextGun: null,
   hp: 100, armor: 0, alive: 0, kills: 0, zoneText: "", zoneTime: 0, shrinking: false, outside: false, elapsed: 0, altitude: null, heading: 0,
   loot: null, reload: 0, heal: 0, spread: 0, blocked: false, aiming: false, crouched: false, watching: null, fps: 0, ping: 0,
 };
@@ -54,7 +68,7 @@ export const nextKey = () => key++;
 
 export const useGame = create<GameStore>()((set, get) => ({
   screen: "menu", back: "menu", loaded: 0, worldReady: false, busy: null, error: null, invite: null, me: null, lobby: null, link: "ok",
-  hud: EMPTY_HUD, inv: null, feed: [], toasts: [], result: null, paused: false, mapOpen: false, dead: null, hit: null, hurt: null,
+  hud: EMPTY_HUD, inv: null, feed: [], toasts: [], result: null, paused: false, mapOpen: false, board: false, dead: null, hit: null, hurt: null,
   set: (p) => set(p),
   go: (screen) => {
     const cur = get().screen;

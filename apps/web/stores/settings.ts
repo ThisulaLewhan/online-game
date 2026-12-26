@@ -12,6 +12,8 @@ export interface Settings {
   /** frame limit on touch devices; 30 runs cooler and saves battery */
   mobileFps: 30 | 60;
   invertY: boolean;
+  /** gentle pull toward an opponent who is almost under the crosshair */
+  aimAssist: boolean;
   quality: Quality | null;
   /** lets the game lower render resolution when frames run long */
   adaptive: boolean;
@@ -22,7 +24,7 @@ export interface Settings {
 export const useSettings = create<Settings & { set: (p: Partial<Settings>) => void }>()(
   persist(
     (set) => ({
-      nickname: "", sensitivity: 1, aimSensitivity: 0.7, touchSensitivity: 1, mobileFps: 60, invertY: false, quality: null, adaptive: true, volume: 0.7, muted: false, showFps: false,
+      nickname: "", sensitivity: 1, aimSensitivity: 0.7, touchSensitivity: 1, mobileFps: 60, invertY: false, aimAssist: true, quality: null, adaptive: true, volume: 0.7, muted: false, showFps: false,
       set: (p) => set(p),
     }),
     { name: "dropzone-settings" },

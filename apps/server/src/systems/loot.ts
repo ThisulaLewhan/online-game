@@ -1,4 +1,4 @@
-import { AMMO, ARMOR_VALUE, MAX_MEDKITS, WEAPONS, isAmmo, isWeapon, type LootKind, type Rng, type World } from "@dropzone/shared";
+import { AMMO, ARMOR_VALUE, MAX_MEDKITS, WEAPONS, isAmmo, isWeapon, type GunId, type LootKind, type Rng, type ZoneCircle, type World } from "@dropzone/shared";
 import { LootState, type RoomState } from "../schemas/state";
 import type { Combatant } from "./player";
 
@@ -8,21 +8,29 @@ export function dropLoot(state: RoomState, world: World, kind: LootKind, n: numb
   const l = new LootState();
   l.kind = kind; l.n = n; l.x = x; l.z = z;
   l.y = world.groundAt(x, z, y + 0.7);
-  state.loot.set(String(nextId++), l);
+  const id = String(nextId++);
+  state.loot.set(id, l);
+  return id;
 }
 
 const TABLE: [LootKind, number][] = [
-  ["rifle", 13], ["smg", 13], ["shotgun", 10], ["pistol", 11],
-  ["ammo556", 9], ["ammo9", 9], ["shells", 6], ["medkit", 15], ["vest1", 9], ["vest2", 5],
+  ["rifle", 8], ["ak", 6], ["smg", 7], ["pdw", 6], ["shotgun", 6], ["auto12", 3], ["pistol", 7], ["magnum", 4], ["lmg", 4], ["dmr", 4], ["scout", 3], ["sniper", 2],
+  ["ammo556", 8], ["ammo762", 6], ["ammo9", 8], ["shells", 5], ["medkit", 15], ["vest1", 9], ["vest2", 5],
 ];
-const TOTAL = TABLE.reduce((a, [, w]) => a + w, 0);
+const ARENA_TABLE: [LootKind, number][] = [...TABLE.filter(([k]) => isWeapon(k)), ["medkit", 20], ["vest1", 10], ["vest2", 6]];
+const draw = (rng: Rng, table: [LootKind, number][]) => {
+  let r = rng.next() * table.reduce((a, [, w]) => a + w, 0);
+  for (const [k, w] of table) if ((r -= w) <= 0) return k;
+  return table[table.length - 1][0];
+};
 
-export function scatterLoot(state: RoomState, world: World, rng: Rng, fill: number) {
+export function scatterLoot(state: RoomState, world: World, rng: Rng, fill: number, guns: GunId[]) {
+  const calibres = new Set(guns.map((g) => WEAPONS[g].ammo));
+  const table = TABLE.filter(([k]) => (isWeapon(k) ? guns.includes(k) : !isAmmo(k) || calibres.has(k)));
   state.loot.clear();
   for (const s of world.map.lootSpots) {
     if (!rng.chance(fill)) continue;
-    let r = rng.next() * TOTAL, kind: LootKind = "medkit";
-    for (const [k, w] of TABLE) { if ((r -= w) <= 0) { kind = k; break; } }
+    const kind = draw(rng, table);
     if (isWeapon(kind)) {
       const w = WEAPONS[kind];
       dropLoot(state, world, kind, w.mag, s.x, s.y, s.z);
@@ -30,6 +38,16 @@ export function scatterLoot(state: RoomState, world: World, rng: Rng, fill: numb
       const a = rng.next() * 6.28;
       dropLoot(state, world, w.ammo!, AMMO[w.ammo!].pickup, s.x + Math.cos(a) * 0.55, s.y, s.z + Math.sin(a) * 0.55);
     } else dropLoot(state, world, kind, isAmmo(kind) ? AMMO[kind].pickup : 1, s.x, s.y, s.z);
+  }
+}
+
+/** Fills the empty loot spots of an arena. Reserve ammunition comes with every spawn there, so none is laid out. */
+export function stockArena(state: RoomState, world: World, rng: Rng, fill: number, guns: GunId[], c: ZoneCircle, vests: boolean) {
+  const table = ARENA_TABLE.filter(([k]) => (isWeapon(k) ? guns.includes(k) : vests || k === "medkit")), taken = [...state.loot.values()];
+  for (const s of world.map.lootSpots) {
+    if (Math.hypot(s.x - c.x, s.z - c.z) > c.r - 3 || taken.some((l) => Math.hypot(l.x - s.x, l.z - s.z) < 1 && Math.abs(l.y - s.y) < 1.5) || !rng.chance(fill)) continue;
+    const kind = draw(rng, table);
+    dropLoot(state, world, kind, isWeapon(kind) ? WEAPONS[kind].mag : 1, s.x, s.y, s.z);
   }
 }
 

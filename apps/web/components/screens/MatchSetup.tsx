@@ -1,0 +1,110 @@
+"use client";
+
+import { useState } from "react";
+import {
+  AREAS, CLASS_IDS, CLASS_NAMES, DURATIONS, MAX_PLAYERS, MODES, RANDOM_AREA, RESPAWNS, TARGETS, goalOf, gunLadder,
+  type GameModeId, type MatchSettings,
+} from "@dropzone/shared";
+import { Choice, SLOT_COLORS } from "../ui";
+
+export const TEAM_COLORS = [SLOT_COLORS[0], SLOT_COLORS[1]];
+const GROUPS: [string, GameModeId[]][] = [
+  ["Quick matches, good with three", ["ffa", "killrace", "gungame"]],
+  ["More arena modes", ["sniper", "chamber", "survival", "tdm"]],
+  ["Battle royale, whole island", ["classic", "blitz"]],
+];
+const label = (n: number, none: string) => (n ? String(n) : none);
+
+function ModeList({ value, onPick }: { value: GameModeId; onPick: (m: GameModeId) => void }) {
+  return (
+    <div className="space-y-4" role="radiogroup" aria-label="Game mode">
+      {GROUPS.map(([title, ids]) => (
+        <div key={title}>
+          <p className="mb-2 text-ash">{title}</p>
+          <div className="border-t border-line">
+            {ids.map((id) => (
+              <button key={id} type="button" role="radio" aria-checked={id === value} data-testid={`mode-${id}`} onClick={() => onPick(id)}
+                className={`block w-full border-b border-l-4 border-b-line px-3 py-2 text-left ${id === value ? "border-l-ember bg-steel" : "border-l-transparent hover:bg-steel/60"}`}>
+                <span className="block font-display text-xl font-semibold leading-tight">{MODES[id].name}</span>
+                <span className="block leading-snug text-ash">{MODES[id].summary}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** The rules of the next match. The host edits them; everyone else reads the same values from the server. */
+export default function MatchSetup({ value: s, onChange, disabled, startOpen }: { value: MatchSettings; onChange: (p: Partial<MatchSettings>) => void; disabled?: boolean; startOpen?: boolean }) {
+  const [open, setOpen] = useState(!!startOpen);
+  const m = MODES[s.mode];
+  const pick = (mode: GameModeId) => { setOpen(false); if (mode !== s.mode) onChange({ mode }); };
+  if (open && !disabled) return <ModeList value={s.mode} onPick={pick} />;
+  return (
+    <div className="space-y-5">
+      <div className="flex items-start gap-3 border-l-4 border-ember bg-steel/70 px-4 py-3">
+        <div className="min-w-0 flex-1">
+          <p className="font-display text-2xl font-semibold leading-tight" data-testid="mode-name">{m.name}</p>
+          <p className="leading-snug text-ash">{m.summary}</p>
+        </div>
+        {!disabled && <button type="button" className="min-h-11 shrink-0 px-1 font-display text-lg font-semibold underline underline-offset-4" onClick={() => setOpen(true)}>Change</button>}
+      </div>
+      {disabled ? <Facts s={s} /> : (
+        <>
+          {!m.royale && (
+            <>
+              <Choice label="Match length in minutes" value={s.duration} options={DURATIONS.map((id) => ({ id, name: label(id, "None") }))} onChange={(duration) => onChange({ duration })} />
+              {m.hasTarget && <Choice label={m.teams ? "Team kills to win" : "Kills to win"} value={s.target} options={TARGETS.filter((t) => t || s.mode !== "killrace").map((id) => ({ id, name: label(id, "None") }))} onChange={(target) => onChange({ target })} />}
+              {s.mode === "gungame" && <p className="text-ash">{gunLadder(s).length} weapons to clear. Removing weapon types below makes the list shorter.</p>}
+              {m.respawns && <Choice label="Respawn delay in seconds" value={s.respawn} options={RESPAWNS.map((id) => ({ id, name: String(id) }))} onChange={(respawn) => onChange({ respawn })} />}
+              {s.mode === "survival" && <Choice<number> label="Arena edge" value={s.shrink ? 1 : 0} options={[{ id: 0, name: "Stays put" }, { id: 1, name: "Closes in" }]} onChange={(v) => onChange({ shrink: v === 1 })} />}
+              <label className="block">
+                <span className="mb-2 block text-ash">Location</span>
+                <select className="field" value={s.area} onChange={(e) => onChange({ area: Number(e.target.value) })}>
+                  {AREAS.map((name, i) => <option key={name} value={i}>{name}</option>)}
+                  <option value={RANDOM_AREA}>Random each match</option>
+                </select>
+              </label>
+            </>
+          )}
+          {m.picksWeapons && (
+            <fieldset>
+              <legend className="mb-2 text-ash">Weapons</legend>
+              <div className="flex flex-wrap gap-2">
+                {CLASS_IDS.map((c, i) => {
+                  const on = !!(s.weapons & (1 << i)), last = s.weapons === 1 << i;
+                  return (
+                    <button key={c} type="button" aria-pressed={on} disabled={last} title={last ? "At least one type has to stay" : undefined} onClick={() => onChange({ weapons: s.weapons ^ (1 << i) })}
+                      className={`h-11 border px-3 font-display text-lg font-semibold ${on ? "border-bone bg-bone text-ink" : "border-line bg-steel text-ash line-through hover:bg-line"}`}>{CLASS_NAMES[c]}</button>
+                  );
+                })}
+              </div>
+            </fieldset>
+          )}
+          <Choice label="Players needed to start" value={s.minPlayers} options={Array.from({ length: MAX_PLAYERS }, (_, i) => ({ id: i + 1, name: String(i + 1) }))} onChange={(minPlayers) => onChange({ minPlayers })} />
+        </>
+      )}
+    </div>
+  );
+}
+
+function Facts({ s }: { s: MatchSettings }) {
+  const m = MODES[s.mode], off = CLASS_IDS.filter((_, i) => !(s.weapons & (1 << i)));
+  const rows: [string, string][] = [];
+  if (!m.royale) {
+    rows.push(["Match length", s.duration ? `${s.duration} min` : "No limit"]);
+    if (s.mode === "gungame") rows.push(["Weapons to clear", String(goalOf(s))]);
+    else if (m.hasTarget) rows.push([m.teams ? "Team kills to win" : "Kills to win", label(s.target, "No limit")]);
+    if (m.respawns) rows.push(["Respawn", `${s.respawn} s`]);
+    if (s.mode === "survival") rows.push(["Arena edge", s.shrink ? "Closes in" : "Stays put"]);
+    rows.push(["Location", s.area === RANDOM_AREA ? "Random" : AREAS[s.area]]);
+  }
+  if (m.picksWeapons) rows.push(["Weapons", !off.length ? "All" : `No ${off.map((c) => CLASS_NAMES[c].replace(/^[A-Z](?=[a-z])/, (x) => x.toLowerCase())).join(", ")}`]);
+  return (
+    <dl data-testid="facts">
+      {rows.map(([k, v]) => <div key={k} className="flex justify-between gap-6 border-b border-steel py-1.5"><dt className="shrink-0 text-ash">{k}</dt><dd className="text-right">{v}</dd></div>)}
+    </dl>
+  );
+}

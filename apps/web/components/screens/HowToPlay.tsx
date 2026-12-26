@@ -1,6 +1,6 @@
 "use client";
 
-import { ZONE_STAGES } from "@dropzone/shared";
+import { MODES, ZONE_STAGES } from "@dropzone/shared";
 import { useCanFullscreen, useTouch } from "@/lib/device";
 import { useGame } from "@/stores/game";
 import { Sheet } from "../ui";
@@ -8,7 +8,7 @@ import { Sheet } from "../ui";
 export const KEYS: [string, string][] = [
   ["W A S D", "Move"], ["Shift", "Sprint"], ["Space", "Jump"], ["C", "Crouch"], ["Mouse", "Look"],
   ["Left click", "Shoot"], ["Right click", "Aim"], ["R", "Reload"], ["1 / 2", "Switch weapon"], ["E", "Pick up"],
-  ["H", "Use med kit"], ["M", "Map"], ["Esc", "Menu"],
+  ["H", "Use med kit"], ["M", "Map"], ["Tab", "Scores"], ["Esc", "Menu"],
 ];
 
 const TOUCH: [string, string][] = [
@@ -25,6 +25,11 @@ export default function HowToPlay() {
   return (
     <Sheet title="How to play" onBack={() => go(back)} wide>
       {touch && !full && <p className="mb-5 border-l-4 border-ember pl-4 text-lg">On iPhone, open the Share menu and choose Add to Home Screen. Started from there, the game fills the whole screen.</p>}
+      <h2 className="mb-2 font-display text-2xl font-bold uppercase">Game modes</h2>
+      <dl className="mb-8">
+        {Object.values(MODES).map((m) => <div key={m.id} className="grid gap-x-6 border-b border-steel py-2 text-lg leading-snug sm:grid-cols-[11rem_1fr]"><dt className="font-display font-semibold">{m.name}</dt><dd className="text-ash">{m.summary}</dd></div>)}
+      </dl>
+      <h2 className="mb-3 font-display text-2xl font-bold uppercase">Battle royale and controls</h2>
       <div className="grid gap-10 md:grid-cols-2 touch:gap-6">
         <ol className="space-y-5 text-lg leading-snug">
           <li><b className="font-display text-2xl uppercase text-ember">Drop</b><br />You fall with a parachute. Steer {touch ? "with the left stick" : "with W A S D"} toward buildings: that is where the loot is.</li>

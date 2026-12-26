@@ -20,6 +20,8 @@ class Input {
   touchButtons = 0;
   /** crosshair is on an opponent: touch look slows down slightly so small corrections are possible with a thumb */
   onTarget = false;
+  /** look speed multiplier while looking through a scope */
+  zoom = 1;
   private touch = false;
   private keys = new Set<string>();
   private el: HTMLElement | null = null;
@@ -38,7 +40,7 @@ class Input {
       if (!this.locked || this.touch) return;
       // Some browsers emit a single huge delta right after locking.
       if (Math.abs(e.movementX) > 500 || Math.abs(e.movementY) > 500) return;
-      const s = useSettings.getState(), k = 0.0022 * s.sensitivity * (this.aim ? s.aimSensitivity : 1);
+      const s = useSettings.getState(), k = 0.0022 * s.sensitivity * (this.aim ? s.aimSensitivity : 1) * this.zoom;
       this.yaw -= e.movementX * k;
       this.pitch = clamp(this.pitch - e.movementY * k * (s.invertY ? -1 : 1), -1.35, 1.35);
     };
@@ -52,12 +54,13 @@ class Input {
       if (!this.locked) return;
       if (e.code === "Tab" || e.code === "Space" || e.altKey) e.preventDefault();
       if (e.repeat) return;
+      if (e.code === "Tab") useGame.getState().set({ board: true });
       this.keys.add(e.code);
       const a = ({ KeyR: "reload", Digit1: "slot0", Digit2: "slot1", KeyE: "pickup", KeyF: "pickup", KeyH: "heal", KeyD: "next", KeyA: "prev" } as const)[e.code as "KeyR"];
       if (a) this.onAction?.(a);
       if (e.code === "KeyM") useGame.getState().set({ mapOpen: !useGame.getState().mapOpen });
     };
-    const ku = (e: KeyboardEvent) => this.keys.delete(e.code);
+    const ku = (e: KeyboardEvent) => { this.keys.delete(e.code); if (e.code === "Tab") useGame.getState().set({ board: false }); };
     const blur = () => this.release();
     const menu = (e: Event) => e.preventDefault();
     document.addEventListener("pointerlockchange", lock); document.addEventListener("mousemove", move); document.addEventListener("mousedown", down); document.addEventListener("mouseup", up);
@@ -92,11 +95,11 @@ class Input {
   }
   look(dx: number, dy: number) {
     if (!this.locked) return;
-    const s = useSettings.getState(), k = TOUCH_LOOK * s.touchSensitivity * (this.aim ? s.aimSensitivity : 1) * (this.onTarget ? 0.6 : 1);
+    const s = useSettings.getState(), k = TOUCH_LOOK * s.touchSensitivity * (this.aim ? s.aimSensitivity : 1) * (this.onTarget ? 0.6 : 1) * this.zoom;
     this.yaw -= dx * k;
     this.pitch = clamp(this.pitch - dy * k * 0.8 * (s.invertY ? -1 : 1), -1.35, 1.35);
   }
-  private release() { this.keys.clear(); this.touchButtons = 0; this.fire = this.aim = this.clicked = false; }
+  private release() { this.keys.clear(); useGame.getState().set({ board: false }); this.touchButtons = 0; this.fire = this.aim = this.clicked = false; }
   get buttons() {
     const k = this.keys;
     return (k.has("KeyW") ? BTN.FWD : 0) | (k.has("KeyS") ? BTN.BACK : 0) | (k.has("KeyA") ? BTN.LEFT : 0) | (k.has("KeyD") ? BTN.RIGHT : 0)

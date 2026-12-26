@@ -1,7 +1,7 @@
 import type { Client } from "@colyseus/core";
 import {
   AMMO, BTN, FLAG, MODE, STEP_HZ, TICK_HZ, WEAPONS, heightOf, lerp, newMoveState,
-  type InputTuple, type InvMsg, type MoveState, type WeaponDef, type World,
+  type GunId, type InputTuple, type InvMsg, type MoveState, type WeaponDef, type World,
 } from "@dropzone/shared";
 import type { PlayerState } from "../schemas/state";
 
@@ -22,6 +22,9 @@ export class Combatant {
   reloadUntil = 0;
   healUntil = 0;
   damage = 0;
+  safeUntil = 0;
+  /** main gun of the previous life, so the next one differs */
+  lastGun: GunId | null = null;
   invDirty = true;
   private queue: InputTuple[] = [];
   private budget = 0;
@@ -35,15 +38,17 @@ export class Combatant {
     return WEAPONS[s ? s.w : "fists"];
   }
 
-  spawn(x: number, y: number, z: number, yaw: number) {
-    this.move = newMoveState(x, y, z, MODE.FREEFALL);
+  /** `back` keeps the score: the player is returning to a match that is already running. */
+  spawn(x: number, y: number, z: number, yaw: number, mode: number = MODE.FREEFALL, back = false) {
+    this.move = newMoveState(x, y, z, mode);
     this.inv = emptyInventory();
     this.queue = [];
     this.past = [];
-    this.buttons = this.nextFire = this.reloadUntil = this.healUntil = this.damage = this.budget = 0;
+    this.buttons = this.nextFire = this.reloadUntil = this.healUntil = this.safeUntil = this.budget = 0;
+    if (!back) { this.damage = 0; this.state.kills = this.state.deaths = this.state.score = 0; }
     this.invDirty = true;
     const s = this.state;
-    s.yaw = yaw; s.pitch = 0; s.hp = 100; s.armor = 0; s.kills = 0; s.alive = true; s.inMatch = true; s.weapon = "fists";
+    s.yaw = yaw; s.pitch = 0; s.hp = 100; s.armor = 0; s.backAt = 0; s.safe = false; s.alive = true; s.inMatch = true; s.weapon = "fists";
     this.publish();
   }
 
@@ -142,5 +147,5 @@ export class Combatant {
 }
 
 function emptyInventory(): InvMsg {
-  return { slots: [null, null], active: 0, ammo: { ammo556: 0, ammo9: 0, shells: 0 }, medkits: 0, reload: 0, heal: 0 };
+  return { slots: [null, null], active: 0, ammo: { ammo556: 0, ammo762: 0, ammo9: 0, shells: 0 }, medkits: 0, reload: 0, heal: 0 };
 }

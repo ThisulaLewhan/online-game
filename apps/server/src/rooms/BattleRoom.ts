@@ -1,12 +1,13 @@
 import { Room, ServerError, type Client } from "@colyseus/core";
 import {
-  ARMOR_ABSORB, BTN, COUNTDOWN_MS, FLAG, HEAL_AMOUNT, HEAL_MS, LEAVE_KICKED, LOBBY_RECONNECT_S, MATCH_RECONNECT_S, MAX_HP,
-  MAX_PLAYERS, MAX_REWIND_MS, MODES, PATCH_MS, PICKUP_RANGE, SERVER_ERR, TICK_HZ, World, buildMap, cleanNickname, damageAt,
-  dropPoint, fallDamage, makeRng, pelletDirs, planZones, rayPlayer, shotOrigin, spreadFor, zoneAt,
-  type AckMsg, type FireMsg, type GameModeId, type KillMsg, type Phase, type ResultMsg, type ResultRow, type ShotMsg, type ZoneCircle,
+  AMMO, ARENA_DPS, ARMOR_ABSORB, BTN, CHAMBER_MELEE, COUNTDOWN_MS, DROPPED_MS, FLAG, HEAL_AMOUNT, HEAL_MS, LEAVE_KICKED, LOBBY_RECONNECT_S, LONGEST_MATCH_MS, MATCH_RECONNECT_S, MAX_HP,
+  MAX_PLAYERS, MAX_REWIND_MS, MODE, MODES, PATCH_MS, PICKUP_RANGE, RESTOCK_MS, SERVER_ERR, SPAWN_SAFE_MS, TEAM_NAMES, TICK_HZ, WEAPONS, World, allowedGuns, buildMap, byRank, cleanNickname, damageAt,
+  dropPoint, fallDamage, goalOf, gunLadder, isAmmo, isWeapon, makeRng, mergeSettings, pelletDirs, planZones, rayPlayer, shotOrigin, spreadFor, zoneAt,
+  type AckMsg, type FireMsg, type GameModeId, type GunId, type KillMsg, type MatchSettings, type Phase, type ResultMsg, type ResultRow, type ShotMsg, type SpawnMsg, type ZoneCircle,
 } from "@dropzone/shared";
 import { PlayerState, RoomState, ZoneState } from "../schemas/state";
-import { scatterLoot, spillInventory, takeLoot } from "../systems/loot";
+import { arenaCircle, arenaZone, spawnPoint } from "../systems/arena";
+import { dropLoot, scatterLoot, spillInventory, stockArena, takeLoot } from "../systems/loot";
 import { Combatant } from "../systems/player";
 import { claimCode, releaseCode } from "../utils/codes";
 
@@ -23,11 +24,20 @@ export class BattleRoom extends Room<{ state: RoomState }> {
   private zoneClock = 0;
   private started = 0;
   private solo = false;
+  private rng = makeRng(1);
+  private arena: ZoneCircle = { x: 0, z: 0, r: 0 };
+  /** guns of the current match, and the order gun game hands them out in */
+  private guns: GunId[] = [];
+  private ladder: GunId[] = [];
+  private goal = 0;
+  private restockAt = 0;
+  /** dropped guns that will be cleared away: loot id and time */
+  private litter: [string, number][] = [];
   private endedAt = 0;
   private sinceAck = 0;
   private opened = performance.now();
 
-  onCreate(options: { mode?: string; minPlayers?: number }) {
+  onCreate(options: Partial<MatchSettings>) {
     this.roomId = claimCode();
     // Capacity is enforced in onAuth so that "full" and "already started" give distinct errors.
     this.maxClients = MAX_PLAYERS * 3;
@@ -45,6 +55,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
 
   private get now() { return performance.now() - this.opened; }
   private get phase() { return this.state.phase as Phase; }
+  private get mode() { return MODES[this.state.mode as GameModeId]; }
   private isHost(c: Client) { return c.sessionId === this.state.hostId; }
 
   onAuth() {
@@ -61,6 +72,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     p.name = this.uniqueName(cleanNickname(options?.nickname) || "Recruit");
     const used = new Set([...this.state.players.values()].map((q) => q.slot));
     p.slot = [0, 1, 2, 3, 4, 5].find((i) => !used.has(i)) ?? 0;
+    p.team = this.smallerTeam();
     this.state.players.set(client.sessionId, p);
     this.combatants.set(client.sessionId, new Combatant(client, p));
     if (!this.state.hostId) this.state.hostId = client.sessionId;
@@ -88,10 +100,13 @@ export class BattleRoom extends Room<{ state: RoomState }> {
   onLeave(client: Client) {
     const c = this.combatants.get(client.sessionId);
     if (!c) return;
-    if (c.state.alive && (this.phase === "playing" || this.phase === "countdown")) this.eliminate(c, null, "left", false);
+    const live = this.phase === "playing" || this.phase === "countdown";
+    if (c.state.alive && live) this.eliminate(c, null, "left", false);
+    this.record(c);
     this.combatants.delete(client.sessionId);
     this.state.players.delete(client.sessionId);
     this.passHost(client.sessionId);
+    if (live) this.checkOpponents();
   }
 
   onDispose() { releaseCode(this.roomId); }
@@ -110,9 +125,18 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     return out;
   }
 
-  private applySettings(o: { mode?: unknown; minPlayers?: unknown }) {
-    if (typeof o.mode === "string" && Object.hasOwn(MODES, o.mode)) this.state.mode = o.mode;
-    if (Number.isInteger(o.minPlayers)) this.state.minPlayers = Math.max(1, Math.min(MAX_PLAYERS, o.minPlayers as number));
+  private get settings(): MatchSettings {
+    const { mode, minPlayers, duration, target, respawn, area, weapons, shrink } = this.state;
+    return { mode: mode as GameModeId, minPlayers, duration, target, respawn, area, weapons, shrink };
+  }
+  private applySettings(raw: unknown) {
+    const next = mergeSettings(this.settings, raw, world.map.pois.length);
+    for (const k of Object.keys(next) as (keyof MatchSettings)[]) if (this.state[k] !== next[k]) (this.state as any)[k] = next[k];
+  }
+  private smallerTeam() {
+    const n = [0, 0];
+    for (const p of this.state.players.values()) n[p.team]++;
+    return n[1] < n[0] ? 1 : 0;
   }
 
   private registerMessages() {
@@ -124,6 +148,10 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     this.onMessage("ready", (client, v: boolean) => {
       const p = this.state.players.get(client.sessionId);
       if (p && this.phase === "lobby") p.ready = v === true;
+    });
+    this.onMessage("team", (client, t: number) => {
+      const p = this.state.players.get(client.sessionId);
+      if (p && this.phase === "lobby" && (t === 0 || t === 1)) p.team = t;
     });
     this.onMessage("settings", (client, m) => { if (this.isHost(client) && this.phase === "lobby" && m) this.applySettings(m); });
     this.onMessage("start", (client) => {
@@ -173,29 +201,101 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     if (here.length < this.state.minPlayers) return `Needs ${this.state.minPlayers} players, ${here.length} here`;
     const waiting = here.filter((p) => !p.ready && p.id !== this.state.hostId);
     if (waiting.length) return `Waiting for ${waiting.map((p) => p.name).join(", ")}`;
+    if (this.mode.teams && here.length > 1) for (const t of [0, 1]) if (!here.some((p) => p.team === t)) return `${TEAM_NAMES[t]} team needs a player`;
     return null;
   }
 
   private startMatch() {
-    const s = this.state, mode = MODES[s.mode as GameModeId];
-    const rng = makeRng((Math.random() * 2 ** 32) >>> 0);
+    const s = this.state, mode = this.mode;
+    const rng = (this.rng = makeRng((Math.random() * 2 ** 32) >>> 0));
     s.phase = "countdown";
     s.startAt = this.now + COUNTDOWN_MS;
     this.zones = planZones(rng);
     this.zoneClock = 0;
     this.roster.clear();
-    scatterLoot(s, world, rng, mode.lootFill);
+    this.guns = allowedGuns(s as any);
+    this.ladder = gunLadder(s as any);
+    this.goal = goalOf(s as any);
+    this.litter = [];
+    s.teamA = s.teamB = 0;
+    s.endAt = s.duration ? s.startAt + s.duration * 60000 * TIME_SCALE : 0;
+    if (mode.royale) scatterLoot(s, world, rng, mode.lootFill, this.guns);
+    else { this.arena = arenaCircle(world, s.area, rng); s.loot.clear(); this.restock(); }
     const list = [...this.combatants.values()].filter((c) => c.state.connected);
     const spin = rng.next() * Math.PI * 2;
+    // Everyone starts out dead so that spawn points only avoid players who are already placed.
+    for (const p of s.players.values()) p.alive = p.inMatch = false;
     list.forEach((c, i) => {
+      this.roster.set(c.state.id, { id: c.state.id, name: c.state.name, place: 0, kills: 0, deaths: 0, score: 0, team: c.state.team, damage: 0, survived: 0 });
+      if (!mode.royale) { this.enterArena(c, false); return; }
       const [x, y, z] = dropPoint(i, list.length, spin);
       c.spawn(x, y, z, Math.atan2(x, z));
-      if (mode.startPistol) { c.inv.slots[0] = { w: "pistol", mag: 15 }; c.inv.ammo.ammo9 = 30; c.publish(); }
-      this.roster.set(c.state.id, { id: c.state.id, name: c.state.name, place: 0, kills: 0, damage: 0, survived: 0 });
+      if (mode.startPistol) {
+        const g = this.guns.includes("pistol") ? "pistol" : this.guns[0], w = WEAPONS[g];
+        c.inv.slots[0] = { w: g, mag: w.mag };
+        c.inv.ammo[w.ammo!] = g === "pistol" ? 30 : w.mag;
+        c.publish();
+      }
     });
     this.solo = list.length === 1;
     s.alive = list.length;
     this.publishZone();
+  }
+
+  private foesOf(c: Combatant) {
+    return [...this.combatants.values()].filter((q) => q !== c && q.state.alive && !(this.mode.teams && q.state.team === c.state.team));
+  }
+
+  /** Puts a player into the arena, at the start or after an elimination, with what the mode gives them. */
+  private enterArena(c: Combatant, back: boolean) {
+    const zone = back ? { x: this.state.zone.x, z: this.state.zone.z, r: this.state.zone.r } : this.arena;
+    const [x, y, z] = spawnPoint(world, zone, this.foesOf(c), this.rng), yaw = Math.atan2(x - this.arena.x, z - this.arena.z);
+    c.spawn(x, y, z, yaw, MODE.GROUND, back);
+    c.safeUntil = Math.max(this.now, this.state.startAt) + SPAWN_SAFE_MS;
+    c.state.safe = true;
+    this.equip(c);
+    if (back) c.client.send("spawn", { x, y, z, yaw } satisfies SpawnMsg);
+  }
+
+  private equip(c: Combatant) {
+    const inv = c.inv, give = (slot: 0 | 1, g: GunId) => { inv.slots[slot] = { w: g, mag: WEAPONS[g].mag }; };
+    const mode = this.state.mode as GameModeId;
+    if (mode === "chamber") inv.slots[0] = { w: "pistol", mag: 1 };
+    else {
+      for (const k of Object.keys(AMMO)) if (isAmmo(k)) inv.ammo[k] = AMMO[k].max;
+      if (mode === "gungame") give(0, this.ladder[Math.min(c.state.score, this.ladder.length - 1)]);
+      else if (mode === "sniper") this.guns.forEach((g, i) => i < 2 && give(i as 0 | 1, g));
+      else {
+        // A different main gun every life, with a sidearm when the host allows pistols.
+        const main = this.guns.filter((g) => WEAPONS[g].cls !== "pistol"), side = this.guns.filter((g) => WEAPONS[g].cls === "pistol");
+        const pool = main.length ? main : side, fresh = pool.filter((g) => g !== c.lastGun);
+        const g = this.pick(fresh.length ? fresh : pool);
+        c.lastGun = g;
+        give(0, g);
+        if (main.length && side.length) give(1, this.pick(side));
+      }
+    }
+    c.invDirty = true;
+    c.publish();
+  }
+  private pick<T>(list: T[]) { return list[Math.floor(this.rng.next() * list.length)]; }
+
+  private restock() {
+    const s = this.state, mode = s.mode;
+    this.restockAt = this.now + RESTOCK_MS;
+    if (mode === "chamber") return;
+    const fixed = mode === "gungame" || mode === "sniper";
+    stockArena(s, world, this.rng, fixed ? 0.25 : this.mode.lootFill * 0.6, fixed ? [] : this.guns, this.arena, !fixed);
+  }
+
+  /** Timers of the arena modes: respawns, protection, loot. */
+  private runArena(now: number) {
+    for (const c of this.combatants.values()) {
+      if (c.state.safe && now >= c.safeUntil) c.state.safe = false;
+      if (c.state.backAt && now >= c.state.backAt) this.enterArena(c, true);
+    }
+    while (this.litter.length && this.litter[0][1] <= now) this.state.loot.delete(this.litter.shift()![0]);
+    if (this.mode.respawns && now >= this.restockAt) this.restock();
   }
 
   private tick() {
@@ -215,7 +315,9 @@ export class BattleRoom extends Room<{ state: RoomState }> {
           c.invDirty = true;
         }
       }
+      if (this.phase === "playing" && !this.mode.royale) this.runArena(now);
       if (this.phase === "playing") this.publishZone();
+      if (this.phase === "playing" && ((s.endAt && now >= s.endAt) || now - this.started > LONGEST_MATCH_MS)) this.finish("time");
     }
     if (s.phase === "ended" && now - this.endedAt > ENDED_MS) this.toLobby();
     s.time = now;
@@ -243,9 +345,10 @@ export class BattleRoom extends Room<{ state: RoomState }> {
 
   private publishZone() {
     const s = this.state, now = this.now;
-    const scale = MODES[s.mode as GameModeId].zoneTime * TIME_SCALE;
+    const mode = this.mode, scale = mode.zoneTime * TIME_SCALE;
     const elapsed = s.phase === "playing" ? (now - this.started) / 1000 : 0;
-    const z = zoneAt(this.zones, elapsed, scale);
+    const z = mode.royale ? zoneAt(this.zones, elapsed, scale)
+      : arenaZone(this.arena, s.mode === "survival" && s.shrink, elapsed, TIME_SCALE, (s.duration || 8) * 60, ARENA_DPS);
     const o = s.zone;
     o.x = z.x; o.z = z.z; o.r = z.r;
     o.nx = z.next.x; o.nz = z.next.z; o.nr = z.next.r;
@@ -273,13 +376,15 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     if (w.ammo && (!slot || slot.mag <= 0)) { c.invDirty = true; c.startReload(now); return; }
     c.nextFire = Math.max(c.nextFire, now - 60) + w.interval;
     if (c.healUntil) { c.healUntil = 0; c.invDirty = true; }
+    // Shooting ends spawn protection.
+    if (c.state.safe) { c.state.safe = false; c.safeUntil = 0; }
     if (w.ammo && slot) { slot.mag--; c.invDirty = true; }
 
     const t = Math.max(now - MAX_REWIND_MS, Math.min(now, m.t));
     const o = shotOrigin(c.move, m.yaw);
     const aiming = !!(c.buttons & BTN.AIM), crouched = !!(c.state.flags & FLAG.CROUCH);
     const spread = spreadFor(w, aiming, Math.hypot(c.move.vx, c.move.vz), crouched, !c.move.grounded);
-    const targets = [...this.combatants.values()].filter((q) => q !== c && q.state.alive).map((q) => ({ q, pose: q.poseAt(t) }));
+    const targets = this.foesOf(c).map((q) => ({ q, pose: q.poseAt(t) }));
     const ends: number[] = [], kinds: number[] = [];
     const sum = new Map<Combatant, { dmg: number; head: boolean; at: [number, number, number] }>();
     for (const [dx, dy, dz] of pelletDirs(w, m.s, [d[0] / len, d[1] / len, d[2] / len], spread)) {
@@ -294,7 +399,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
       kinds.push(kind);
       if (hit) {
         const e = sum.get(hit) ?? { dmg: 0, head: false, at };
-        e.dmg += damageAt(w, best) * (head ? w.headMult : 1);
+        e.dmg += this.state.mode === "chamber" ? (w.ammo ? MAX_HP * 3 : CHAMBER_MELEE) : damageAt(w, best) * (head ? w.headMult : 1);
         e.head ||= head;
         sum.set(hit, e);
       }
@@ -304,12 +409,15 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     for (const [q, e] of sum) {
       if (!q.state.alive || this.phase !== "playing") continue;
       const dealt = this.hurt(q, e.dmg, c, w.id, e.head, c.move.x, c.move.z);
-      c.client.send("hit", { dmg: dealt, head: e.head, killed: !q.state.alive, x: e.at[0], y: e.at[1], z: e.at[2] });
+      if (dealt) c.client.send("hit", { dmg: dealt, head: e.head, killed: !q.state.alive, x: e.at[0], y: e.at[1], z: e.at[2] });
     }
+    // Out of bullets with none in reserve: put up the fists.
+    if (this.state.mode === "chamber" && c.inv.active === 0 && c.inv.slots[0]?.mag === 0) { c.inv.active = 1; c.nextFire = now + 250; c.invDirty = true; }
   }
 
   private hurt(c: Combatant, amount: number, by: Combatant | null, src: KillMsg["weapon"], head: boolean, fx: number, fz: number) {
     const s = c.state;
+    if (by && s.safe) return 0;
     if (by && s.armor > 0) {
       const soak = Math.min(s.armor, amount * ARMOR_ABSORB);
       amount -= soak;
@@ -324,47 +432,112 @@ export class BattleRoom extends Room<{ state: RoomState }> {
   }
 
   private eliminate(c: Combatant, by: Combatant | null, weapon: KillMsg["weapon"], head: boolean) {
-    const s = this.state;
+    const s = this.state, mode = this.mode;
     if (!c.state.alive) return;
     c.state.alive = false;
     c.state.hp = 0;
+    c.state.safe = false;
+    c.state.deaths++;
     c.cancelActions();
-    if (by) by.state.kills++;
-    this.settle(c, s.alive);
-    s.alive--;
-    spillInventory(s, world, c);
+    const back = mode.respawns && weapon !== "left" ? s.respawn * 1000 : 0;
+    const place = mode.respawns ? 0 : s.alive;
+    if (by) this.reward(by);
+    if (back) c.state.backAt = this.now + back;
+    if (place) this.settle(c, place);
+    // Returning players stay in the count.
+    if (!back) s.alive--;
+    if (mode.royale || s.mode === "survival") spillInventory(s, world, c);
+    else if (s.mode === "ffa" || s.mode === "killrace" || s.mode === "tdm") {
+      const g = c.inv.slots[c.inv.active] ?? c.inv.slots[0];
+      if (g && isWeapon(g.w)) this.litter.push([dropLoot(s, world, g.w, Math.max(g.mag, 1), c.move.x, c.move.y, c.move.z), this.now + DROPPED_MS]);
+    }
     this.broadcast("kill", {
-      killer: by?.state.name ?? "", killerId: by?.state.id ?? "", victim: c.state.name, victimId: c.state.id, weapon, head, place: s.alive + 1,
+      killer: by?.state.name ?? "", killerId: by?.state.id ?? "", victim: c.state.name, victimId: c.state.id, weapon, head, place, back,
     } satisfies KillMsg);
-    if (s.alive <= (this.solo ? 0 : 1)) this.finish();
+    if (!mode.respawns) { if (s.alive <= (this.solo ? 0 : 1)) this.finish("last"); return; }
+    if (this.goal && by && (mode.teams ? Math.max(s.teamA, s.teamB) : by.state.score) >= this.goal) this.finish("score");
   }
 
-  private settle(c: Combatant, place: number) {
+  /** What an elimination is worth in this mode. */
+  private reward(by: Combatant) {
+    const s = this.state, p = by.state;
+    p.kills++;
+    p.score++;
+    if (this.mode.teams) { if (p.team) s.teamB++; else s.teamA++; }
+    if (!p.alive) return;
+    if (s.mode === "gungame" && p.score < this.ladder.length) {
+      by.cancelActions();
+      const g = this.ladder[p.score];
+      by.inv.slots[0] = { w: g, mag: WEAPONS[g].mag };
+      by.inv.active = 0;
+      by.nextFire = this.now + 250;
+      by.invDirty = true;
+      by.publish();
+    } else if (s.mode === "chamber") {
+      by.inv.slots[0]!.mag++;
+      by.inv.active = 0;
+      by.nextFire = Math.max(by.nextFire, this.now + 250);
+      by.invDirty = true;
+    }
+  }
+
+  /** Someone left for good: a match needs an opponent. */
+  private checkOpponents() {
+    if (this.solo || !this.mode.respawns || (this.phase !== "playing" && this.phase !== "countdown")) return;
+    const here = [...this.combatants.values()].filter((c) => c.state.inMatch);
+    if (new Set(here.map((c) => (this.mode.teams ? c.state.team : c.state.id))).size < 2) this.finish("left");
+  }
+
+  /** Copies the running totals into the row that ends up on the scoreboard. */
+  private record(c: Combatant) {
     const r = this.roster.get(c.state.id);
+    if (!r) return null;
+    r.kills = c.state.kills; r.deaths = c.state.deaths; r.score = c.state.score; r.damage = c.damage;
+    return r;
+  }
+  private settle(c: Combatant, place: number) {
+    const r = this.record(c);
     if (!r) return;
     r.place = place;
-    r.kills = c.state.kills;
-    r.damage = c.damage;
     r.survived = Math.max(0, this.now - this.state.startAt);
   }
 
-  private finish() {
-    const win = [...this.combatants.values()].find((c) => c.state.alive);
-    if (win) this.settle(win, 1);
-    // The killer's last elimination lands after rows were written for earlier victims, so refresh totals.
-    for (const c of this.combatants.values()) { const r = this.roster.get(c.state.id); if (r) { r.kills = c.state.kills; r.damage = c.damage; } }
-    this.state.phase = "ended";
+  private finish(why: ResultMsg["why"]) {
+    const s = this.state, mode = this.mode;
+    for (const c of this.combatants.values()) { const r = this.record(c); if (r && !r.place) r.survived = Math.max(0, this.now - s.startAt); }
+    const rows = [...this.roster.values()];
+    let win: ResultRow | undefined, team = -1;
+    if (!mode.respawns) {
+      // Last one standing. When the timer ends it, survivors are ranked by kills.
+      const left = rows.filter((r) => !r.place).sort(byRank);
+      left.forEach((r, i) => { r.place = i + 1; });
+      rows.sort((a, b) => a.place - b.place);
+      if (left.length === 1 || (left.length > 1 && byRank(left[0], left[1]) !== 0)) win = left[0];
+    } else {
+      rows.sort((a, b) => (mode.teams ? this.teamScore(b.team) - this.teamScore(a.team) || a.team - b.team : 0) || byRank(a, b));
+      rows.forEach((r, i) => { r.place = i + 1; });
+      const present = rows.filter((r) => this.combatants.has(r.id));
+      if (mode.teams) team = why === "left" ? (present[0]?.team ?? -1) : s.teamA === s.teamB ? -1 : s.teamA > s.teamB ? 0 : 1;
+      else if (why === "left") win = present[0];
+      else if (rows[0]?.score && (!rows[1] || byRank(rows[0], rows[1]) !== 0)) win = rows[0];
+    }
+    s.phase = "ended";
     this.endedAt = this.now;
-    const rows = [...this.roster.values()].sort((a, b) => a.place - b.place);
-    const result: ResultMsg = { winner: win?.state.name ?? "", winnerId: win?.state.id ?? "", duration: Math.max(0, this.now - this.state.startAt), rows };
+    for (const p of s.players.values()) p.backAt = 0;
+    const result: ResultMsg = {
+      mode: mode.id, winner: team >= 0 ? TEAM_NAMES[team] : win?.name ?? "", winnerId: win?.id ?? "", team, teamScores: [s.teamA, s.teamB], why, goal: this.goal,
+      duration: Math.max(0, this.now - s.startAt), rows,
+    };
     this.broadcast("result", result);
   }
+  private teamScore(t: number) { return t ? this.state.teamB : this.state.teamA; }
 
   private toLobby() {
     const s = this.state;
     s.phase = "lobby";
     s.alive = 0;
+    s.endAt = 0;
     s.loot.clear();
-    for (const p of s.players.values()) { p.inMatch = false; p.alive = false; p.ready = false; p.hp = MAX_HP; p.armor = 0; p.weapon = "fists"; p.flags = 0; }
+    for (const p of s.players.values()) { p.inMatch = false; p.alive = false; p.ready = false; p.hp = MAX_HP; p.armor = 0; p.weapon = "fists"; p.flags = 0; p.backAt = 0; p.safe = false; }
   }
 }

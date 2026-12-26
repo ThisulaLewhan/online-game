@@ -39,6 +39,7 @@ export function SettingsForm() {
         ? <Slider label="Look sensitivity" value={s.touchSensitivity} min={0.3} max={3} step={0.05} show={(v) => v.toFixed(2)} onChange={(touchSensitivity) => s.set({ touchSensitivity })} />
         : <Slider label="Mouse sensitivity" value={s.sensitivity} min={0.2} max={3} step={0.05} show={(v) => v.toFixed(2)} onChange={(sensitivity) => s.set({ sensitivity })} />}
       <Slider label="Aiming sensitivity" value={s.aimSensitivity} min={0.2} max={2} step={0.05} show={(v) => v.toFixed(2)} onChange={(aimSensitivity) => s.set({ aimSensitivity })} />
+      <Toggle label="Aim assist" on={s.aimAssist} onChange={(aimAssist) => s.set({ aimAssist })} />
       <Toggle label="Invert vertical look" on={s.invertY} onChange={(invertY) => s.set({ invertY })} />
       <Slider label="Volume" value={s.volume} min={0} max={1} step={0.02} show={pct} onChange={(volume) => s.set({ volume })} />
       <Toggle label="Mute all sound" on={s.muted} onChange={(muted) => s.set({ muted })} />
