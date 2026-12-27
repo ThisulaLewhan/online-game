@@ -163,7 +163,7 @@ function pile(b: Builder) {
   const c = (x: number, y: number, z: number, s: number, yaw: number) => {
     b.box(x, y, z, s, s, s, "planks", 0xd8b98a, { yaw });
     for (const e of [-1, 1]) {
-      b.box(x, y + (e > 0 ? s - 0.1 : 0), z, s + 0.05, 0.1, s + 0.05, "planks", 0xa98b62, { yaw, solid: false });
+      b.box(x, y + (e > 0 ? s - 0.085 : 0), z, s + 0.05, 0.1, s + 0.05, "planks", 0xa98b62, { yaw, solid: false });
     }
   };
   c(0, 0, 0, 1.15, 0.1); c(1.3, 0, 0.15, 1.05, -0.2); c(0.55, 1.1, 0.05, 0.95, 0.35);

@@ -97,8 +97,8 @@ export const HoldState = schema({
   team: t.int8().default(-1),
   /** both teams are on it, so nobody scores */
   fight: t.boolean().default(false),
-  /** room time (ms) when it moves */
-  until: t.float64().default(0),
+  /** points it still gives before the next spot opens */
+  left: t.uint8().default(0),
 }, "HoldState");
 
 /** Line of the plane that drops everyone in a royale. */

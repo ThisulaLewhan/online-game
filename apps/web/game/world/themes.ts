@@ -104,7 +104,7 @@ export const THEMES: Record<MapId, Theme> = { ...ROYALE, ...ARENAS };
 
 /** The look of one map at one size: higher snow on higher hills, and positions in the world. */
 export function themeOf(map: GameMap): Theme {
-  const t = THEMES[map.id], large = map.size === "L", p = map.pois[0], y = map.height(p.x, p.z);
+  const t = THEMES[map.id], large = map.size === "L" || map.size === "XL", p = map.pois[0], y = map.height(p.x, p.z);
   return {
     ...t, snow: t.snow < 900 ? t.snow * map.lift : t.snow,
     fog: t.fog * (large ? 0.78 : 1),

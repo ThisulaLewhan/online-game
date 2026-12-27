@@ -37,11 +37,13 @@ export interface Settings {
   volume: number; /** lobby and loading screens, as a part of the volume */ music: number;
   muted: boolean;
   showFps: boolean;
+  /** desktop: the small list of keys in the corner of a match */
+  keyHints: boolean;
 }
 export const useSettings = create<Settings & { set: (p: Partial<Settings>) => void }>()(
   persist(
     (set) => ({
-      nickname: "", woman: false, kit: FIRST_LOADOUT, sensitivity: 1, aimSensitivity: 0.7, scopeSensitivity: 1, sightView: "sight", wheel: "up", aimHold: false, haptics: true, touchSensitivity: 1, mobileFps: 60, invertY: false, aimAssist: true, autoScope: false, quality: null, adaptive: true, volume: 0.7, music: 0.6, muted: false, showFps: false,
+      nickname: "", keyHints: true, woman: false, kit: FIRST_LOADOUT, sensitivity: 1, aimSensitivity: 0.7, scopeSensitivity: 1, sightView: "sight", wheel: "up", aimHold: false, haptics: true, touchSensitivity: 1, mobileFps: 60, invertY: false, aimAssist: true, autoScope: false, quality: null, adaptive: true, volume: 0.7, music: 0.6, muted: false, showFps: false,
       set: (p) => set(p),
     }),
     { name: "dropzone-settings" },

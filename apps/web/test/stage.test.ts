@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { getWorld, type MapId, type MapSize } from "@dropzone/shared";
 import { clearStage, themeOf } from "../game/world/themes";
 
-const ALL: [MapId, MapSize][] = [["island", "L"], ["island", "S"], ["valley", "L"], ["valley", "S"], ["desert", "L"], ["desert", "S"], ["urban", "L"], ["urban", "S"], ["mountain", "L"], ["mountain", "S"], ["depot", "A"], ["ruins", "A"], ["town", "A"], ["range", "A"]] as [MapId, MapSize][];
+const ALL: [MapId, MapSize][] = [["island", "XL"], ["island", "L"], ["island", "S"], ["valley", "L"], ["valley", "S"], ["desert", "L"], ["desert", "S"], ["urban", "L"], ["urban", "S"], ["mountain", "L"], ["mountain", "S"], ["depot", "A"], ["ruins", "A"], ["town", "A"], ["range", "A"]] as [MapId, MapSize][];
 
 it("puts the lobby where no grass and at most one bush is near the players", () => {
   const hidden: string[] = [];

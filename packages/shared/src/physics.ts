@@ -1,5 +1,5 @@
 import {
-  BREATH_S, CROUCH_HEIGHT, DOOR_RANGE, MAX_HP, PICKUP_RANGE, PLAYER_RADIUS, PRONE_HEIGHT, STAND_HEIGHT, STEP_DT, STEP_HEIGHT, SWIM_DEPTH, SWIM_FLOAT, WATER_LEVEL,
+  BREATH_S, CROUCH_HEIGHT, DOOR_RANGE, HARM, MAX_HP, PICKUP_RANGE, PLAYER_RADIUS, PRONE_HEIGHT, STAND_HEIGHT, STEP_DT, STEP_HEIGHT, SWIM_DEPTH, SWIM_FLOAT, WATER_LEVEL,
 } from "./constants";
 import { DOOR, DOOR_SWING, type Box, type Cyl, type Door, type GameMap } from "./map";
 import { BTN } from "./protocol";
@@ -67,7 +67,7 @@ function openLeaf(d: Door, i: number): Box {
 }
 const push: Push = { d: 0, x: 0, z: 0 };
 
-const CELL = 8, SIDE = 204, OFF = (CELL * SIDE) / 2;
+const CELL = 8;
 
 /**
  * Collision world with a uniform grid as broad phase. The map part never changes and is shared between rooms;
@@ -103,7 +103,11 @@ export class World {
   /** what the last ray ended on: an index into `boxes`, or one into `movers`. -1 for neither */
   hitBox = -1; hitMover = -1; private hitCyl = -1;
 
+  /** cells along one side of the lookup grid, and metres from its edge to the middle of the map */
+  private readonly side: number; private readonly edge: number;
+
   constructor(readonly map: GameMap) {
+    this.side = Math.max(204, Math.ceil(map.grid.span / CELL) + 4); this.edge = (CELL * this.side) / 2;
     this.boxes = map.boxes.filter((b) => b.solid); this.leaf0 = this.boxes.length;
     map.doors.forEach((d, i) => this.boxes.push(openLeaf(d, i)));
     this.cyls = map.cyls;
@@ -112,10 +116,10 @@ export class World {
     this.doorBox = new Int32Array(map.doors.length).fill(-1);
     this.boxes.forEach((b, i) => { if (b.door !== undefined) this.doorBox[b.door] = i; if (b.weak) this.weakBoxes.set(b.weak, [...(this.weakBoxes.get(b.weak) ?? []), i]); });
     // Most of a large map is empty, and every empty cell shares one list.
-    const none = new Int32Array(0), bc: (number[] | undefined)[] = new Array(SIDE * SIDE).fill(undefined), cc = [...bc];
+    const none = new Int32Array(0), bc: (number[] | undefined)[] = new Array(this.side * this.side).fill(undefined), cc = [...bc];
     const put = (cells: (number[] | undefined)[], i: number, x: number, z: number, ex: number, ez: number) => {
       const x0 = this.ci(x - ex), x1 = this.ci(x + ex), z0 = this.ci(z - ez), z1 = this.ci(z + ez);
-      for (let cz = z0; cz <= z1; cz++) for (let cx = x0; cx <= x1; cx++) (cells[cz * SIDE + cx] ??= []).push(i);
+      for (let cz = z0; cz <= z1; cz++) for (let cx = x0; cx <= x1; cx++) (cells[cz * this.side + cx] ??= []).push(i);
     };
     // Cells are padded by the player radius so a lookup of one cell is enough when moving.
     this.boxes.forEach((b, i) => {
@@ -185,7 +189,7 @@ export class World {
   /** Light wooden things around a point. */
   weakNear(x: number, z: number, r: number) {
     const out = new Set<number>(), x0 = this.ci(x - r), x1 = this.ci(x + r), z0 = this.ci(z - r), z1 = this.ci(z + r);
-    for (let cz = z0; cz <= z1; cz++) for (let cx = x0; cx <= x1; cx++) for (const i of this.boxCells[cz * SIDE + cx]) { const b = this.boxes[i]; if (b.weak && !this.off[i] && Math.hypot(b.x - x, b.z - z) < r) out.add(b.weak); }
+    for (let cz = z0; cz <= z1; cz++) for (let cx = x0; cx <= x1; cx++) for (const i of this.boxCells[cz * this.side + cx]) { const b = this.boxes[i]; if (b.weak && !this.off[i] && Math.hypot(b.x - x, b.z - z) < r) out.add(b.weak); }
     return out;
   }
   /** A vehicle runs into something: true when it gave way. */
@@ -199,8 +203,8 @@ export class World {
   }
   resetDoors(state: number = 0) { for (let i = 0; i < this.doors.length; i++) this.setDoor(i, state); }
 
-  private ci(v: number) { return clamp(Math.floor((v + OFF) / CELL), 0, SIDE - 1); }
-  private cell(x: number, z: number) { return this.ci(z) * SIDE + this.ci(x); }
+  private ci(v: number) { return clamp(Math.floor((v + this.edge) / CELL), 0, this.side - 1); }
+  private cell(x: number, z: number) { return this.ci(z) * this.side + this.ci(x); }
 
   /** Indices of the boxes that can touch a player standing here. */
   near(x: number, z: number) { return this.boxCells[this.cell(x, z)]; }
@@ -381,7 +385,7 @@ export class World {
       f(ex * b.c + ez * b.s, -ex * b.s + ez * b.c, push, b);
     };
     for (let cz = z0; cz <= z1; cz++) for (let cx = x0; cx <= x1; cx++) {
-      const k = cz * SIDE + cx;
+      const k = cz * this.side + cx;
       for (const i of this.boxCells[k]) { if (this.stampB[i] === st || this.off[i]) continue; this.stampB[i] = st; seen.push(this.boxes[i]); }
       for (const i of this.cylCells[k]) {
         if (this.stampC[i] === st) continue;
@@ -592,11 +596,11 @@ export class World {
     let cx = this.ci(ox), cz = this.ci(oz);
     const sx = dx > 0 ? 1 : -1, sz = dz > 0 ? 1 : -1;
     const ix = Math.abs(dx) < 1e-9 ? Infinity : 1 / Math.abs(dx), iz = Math.abs(dz) < 1e-9 ? Infinity : 1 / Math.abs(dz);
-    const bx = (cx + (dx > 0 ? 1 : 0)) * CELL - OFF, bz = (cz + (dz > 0 ? 1 : 0)) * CELL - OFF;
+    const bx = (cx + (dx > 0 ? 1 : 0)) * CELL - this.edge, bz = (cz + (dz > 0 ? 1 : 0)) * CELL - this.edge;
     let tx = ix === Infinity ? Infinity : Math.abs(bx - ox) * ix, tz = iz === Infinity ? Infinity : Math.abs(bz - oz) * iz;
     let t = 0;
-    while (t <= best && cx >= 0 && cz >= 0 && cx < SIDE && cz < SIDE) {
-      const k = cz * SIDE + cx;
+    while (t <= best && cx >= 0 && cz >= 0 && cx < this.side && cz < this.side) {
+      const k = cz * this.side + cx;
       for (const i of this.boxCells[k]) {
         if (this.stampB[i] === st) continue;
         this.stampB[i] = st;
@@ -727,7 +731,7 @@ export function shotOrigin(p: { x: number; y: number; z: number; stance: number 
   return [p.x + Math.cos(yaw) * 0.18, p.y + heightOf(p.stance) - 0.28, p.z - Math.sin(yaw) * 0.18];
 }
 
-export const fallDamage = (impact: number) => (impact > 13.6 ? Math.min(MAX_HP, (impact - 13.6) * 13) : 0);
+export const fallDamage = (impact: number) => (impact > 13.6 ? Math.min(MAX_HP, (impact - 13.6) * 13 * HARM) : 0);
 
 /**
  * Whether someone standing at `p` can put their hand on an item: near enough, on the same storey, and with

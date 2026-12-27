@@ -1,15 +1,16 @@
+import { HARM } from "./constants";
 import { clamp, lerp, type Rng } from "./rng";
 
 export interface ZoneStage { wait: number; shrink: number; radius: number; dps: number }
 
 /** Seconds and metres. Totals about 10 minutes; the last circle closes fully so a match always ends. */
 export const ZONE_STAGES: ZoneStage[] = [
-  { wait: 110, shrink: 65, radius: 155, dps: 1.5 },
-  { wait: 65, shrink: 50, radius: 92, dps: 3 },
-  { wait: 50, shrink: 40, radius: 50, dps: 6 },
-  { wait: 40, shrink: 30, radius: 24, dps: 10 },
-  { wait: 30, shrink: 25, radius: 9, dps: 16 },
-  { wait: 20, shrink: 25, radius: 0, dps: 24 },
+  { wait: 110, shrink: 65, radius: 155, dps: 1.5 * HARM },
+  { wait: 65, shrink: 50, radius: 92, dps: 3 * HARM },
+  { wait: 50, shrink: 40, radius: 50, dps: 6 * HARM },
+  { wait: 40, shrink: 30, radius: 24, dps: 10 * HARM },
+  { wait: 30, shrink: 25, radius: 9, dps: 16 * HARM },
+  { wait: 20, shrink: 25, radius: 0, dps: 24 * HARM },
 ];
 /** How long the whole schedule takes at its normal pace. */
 export const ZONE_SECONDS = ZONE_STAGES.reduce((a, s) => a + s.wait + s.shrink, 0);

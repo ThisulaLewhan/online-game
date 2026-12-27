@@ -175,7 +175,8 @@ export class Builder {
           if (axis === "x") this.box(m, y + y0, at, a1 - a0, y1 - y0, d, "planks", 0xb9b2a4, { solid: false });
           else this.box(at, y + y0, m, d, y1 - y0, a1 - a0, "planks", 0xb9b2a4, { solid: false });
         };
-        if (!door) fr(c - w / 2 - f, c + w / 2 + f, b - f, b);
+        // The sill lies on the wall, a finger higher, or the two would flicker through each other.
+        if (!door) fr(c - w / 2 - f, c + w / 2 + f, b - f, b + 0.015);
         fr(c - w / 2 - f, c + w / 2 + f, top, top + f);
         fr(c - w / 2 - f, c - w / 2, b, top);
         fr(c + w / 2, c + w / 2 + f, b, top);

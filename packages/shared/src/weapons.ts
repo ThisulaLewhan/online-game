@@ -121,7 +121,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     mag: 10, reloadMs: 2700, ammo: "ammo762", range: 500, hipSpread: 1.7 * deg, aimSpread: 0.12 * deg,
     falloffStart: 160, falloffEnd: 400, falloffMin: 0.75, kick: 0.023, sight: "x4" },
   scout: {
-    id: "scout", name: "Kar98k", kind: "Bolt-action rifle", cls: "sniper", damage: 84, pellets: 1, headMult: 2.2, interval: 1350, auto: false,
+    id: "scout", name: "Kar98k", kind: "Bolt-action rifle", cls: "sniper", damage: 84, pellets: 1, headMult: 3, interval: 1350, auto: false,
     mag: 5, reloadMs: 3100, ammo: "ammo762", range: 560, hipSpread: 2.4 * deg, aimSpread: 0.05 * deg,
     falloffStart: 250, falloffEnd: 520, falloffMin: 0.8, kick: 0.036, sight: "vario",
   },

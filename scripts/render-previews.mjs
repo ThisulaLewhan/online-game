@@ -2,7 +2,7 @@
 // Run it again after changing a map, a theme or a weapon model:
 //   1. start the game server and the web app
 //   2. npm install --no-save playwright-core
-//   3. node scripts/render-previews.mjs http://localhost:3000 [maps|modes|items] [map or mode id ...]
+//   3. node scripts/render-previews.mjs http://localhost:3000 [maps|minimaps|modes|items] [map or mode id ...]
 import { mkdir } from "node:fs/promises";
 import { createRequire } from "node:module";
 import sharp from "sharp";
@@ -50,11 +50,11 @@ await page.waitForFunction(() => window.__dz.game.getState().worldReady, null, {
 const save = async (data, path, size, opts) => { await sharp(Buffer.from(data.split(",")[1], "base64")).resize(size).webp(opts).toFile(file(path)); console.log(path); };
 
 const room = () => page.evaluate(async () => { const d = window.__dz; if (!d.net.state?.players) await d.net.create({ map: "island", size: "L", mode: "classic" }); });
-const goTo = async (id) => {
+const goTo = async (id, size) => {
   // The room has to be on a mode that is played there.
   const mode = { depot: "tdm", ruins: "tdm", library: "gungame", town: "hold", range: "sniper" }[id] ?? "classic";
-  await page.evaluate(([mode, map]) => { window.__dz.net.send("settings", { mode }); window.__dz.net.send("settings", { map, size: "L" }); }, [mode, id]);
-  await page.waitForFunction((map) => window.__dz.game.getState().mapReady?.startsWith(`${map}-`) && !window.__dz.game.getState().mapLoading, id, { timeout: 60000 });
+  await page.evaluate(([mode, map, size]) => { window.__dz.net.send("settings", { mode }); window.__dz.net.send("settings", { map, size: size ?? (map === "island" ? "XL" : "L") }); }, [mode, id, size]);
+  await page.waitForFunction(([map, size]) => window.__dz.game.getState().mapReady?.startsWith(`${map}-${size ?? ""}`) && !window.__dz.game.getState().mapLoading, [id, size], { timeout: 60000 });
 };
 
 if (!what || what === "maps") {
@@ -76,6 +76,26 @@ if (!what || what === "maps") {
       return data;
     }, [eye, look]);
     await save(data, `maps/${id}.webp`, { width: 1280, height: 720 }, { quality: 74 });
+  }
+}
+
+// The small maps of the map selection, one for every size: a square around the middle that just holds the land.
+if (!what || what === "minimaps") {
+  await mkdir(file("minimaps"), { recursive: true });
+  await room();
+  await page.waitForFunction(() => window.__dz.net.state?.players);
+  for (const id of Object.keys(VIEWS)) {
+    if (only.length && !only.includes(id)) continue;
+    for (const size of ["depot", "ruins", "library", "town", "range"].includes(id) ? ["A"] : id === "island" ? ["S", "L", "XL"] : ["S", "L"]) {
+      await goTo(id, size);
+      const data = await page.evaluate(() => {
+        const d = window.__dz, map = d.session.world.map, from = d.mapImage(map)[0], k = from.width / map.grid.span, r = d.reach(map.id, map.size), c = document.createElement("canvas");
+        c.width = c.height = 1024; const x = c.getContext("2d"); x.fillStyle = "rgb(36,72,92)"; x.fillRect(0, 0, 1024, 1024); x.imageSmoothingQuality = "high";
+        x.drawImage(from, (map.grid.half - r) * k, (map.grid.half - r) * k, 2 * r * k, 2 * r * k, 0, 0, 1024, 1024);
+        return c.toDataURL("image/png");
+      });
+      await save(data, `minimaps/${id}-${size}.webp`, { width: 560, height: 560 }, { quality: 72 });
+    }
   }
 }
 
@@ -105,7 +125,7 @@ if (!what || what === "modes") {
       eye[1] = Math.max(eye[1], w.map.height(eye[0], eye[2]) + 0.4);
       const real = [e.lobby, e.setFov, e.hold.update]; let n = 0, data;
       const ring = S.ring && place(S.ring[0], base, S.ring[1]);
-      e.hold.update = (h, c) => real[2](ring ? { x: ring[0], y: base, z: ring[2], r: S.ring[2], team: S.ring[3], fight: false, until: 0 } : null, c);
+      e.hold.update = (h, c) => real[2](ring ? { x: ring[0], y: base, z: ring[2], r: S.ring[2], team: S.ring[3], fight: false, left: 0 } : null, c);
       e.lobby = (dt) => { e.clearActors(); for (const c of cast) c.a.update(Math.min(dt, 0.03), c.pose); d.camera.position.set(...eye); real[1].call(e, 42); d.camera.lookAt(...look); };
       await new Promise((done) => { const f = () => {
         if (++n < 70) return requestAnimationFrame(f);

@@ -21,7 +21,7 @@ export interface Flying { id: number; k: NadeMsg["k"]; n: Nade; until: number; o
 /** Everything about the running match that changes too often for React. */
 class Session implements NetEvents {
   /** The map on screen. The engine changes it once the next one is ready. */
-  mapId: MapId = "island"; size: MapSize = "L";
+  mapId: MapId = "island"; size: MapSize = "XL";
   private own: World | null = null; private of: World | null = null;
   /** This player's copy of the map, with doors and vehicles as they stand now. */
   get world(): World {

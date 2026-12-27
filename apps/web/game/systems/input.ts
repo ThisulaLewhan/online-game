@@ -111,6 +111,7 @@ class Input {
       if (a) this.onAction?.(a);
       if (e.code === "KeyG") this.ready("frag");
       if (e.code === "KeyT") this.ready("smoke");
+      if (e.code === "KeyK") { const s = useSettings.getState(); s.set({ keyHints: !s.keyHints }); }
       if (e.code === "KeyI") g.set({ bag: !g.bag });
       if (e.code === "KeyC") this.toggle(1);
       if (e.code === "KeyZ") this.toggle(2);

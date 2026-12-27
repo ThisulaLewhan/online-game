@@ -17,15 +17,20 @@ export const LOBBY_RECONNECT_S = 20;
 export const MATCH_RECONNECT_S = 45;
 
 /** Bumped whenever client and server must be deployed together. */
-export const PROTOCOL = 10;
+export const PROTOCOL = 11;
 
-export const MAX_HP = 150;
+export const MAX_HP = 250;
+/**
+ * Falls, crashes, the zone, water and explosions were weighed against 150 health. They grow with it and cost the same share as
+ * ever; only guns and fists need more hits.
+ */
+export const HARM = MAX_HP / 150;
 /** Health and damage as players read them: full health is shown as 100, and anyone alive has at least 1. */
 export const shown = (hp: number) => (hp > 0 ? Math.max(1, Math.round((hp / MAX_HP) * 100)) : 0);
 /** Share of a body hit a vest takes, and of a head hit a helmet takes, until it is used up. */
 export const ARMOR_ABSORB = 0.4;
 export const HELMET_ABSORB = 0.45;
-export const HEAL_AMOUNT = 90;
+export const HEAL_AMOUNT = 150;
 export const HEAL_MS = 4000;
 export const PICKUP_RANGE = 2.8;
 /** Useful things this close are picked up without asking. */
@@ -39,14 +44,14 @@ export const PRONE_HEIGHT = 0.7;
 export const STEP_HEIGHT = 0.45;
 
 /** Ground of each map size: metres from edge to edge, and height samples along it. */
-export const GRID = { S: { span: 600, n: 241 }, L: { span: 1600, n: 501 }, A: { span: 320, n: 161 } } as const;
+export const GRID = { S: { span: 600, n: 241 }, L: { span: 1600, n: 501 }, XL: { span: 2240, n: 701 }, A: { span: 320, n: 161 } } as const;
 export const WATER_LEVEL = 0;
 /** A swimmer's feet hang this far below the surface. Shallower water is waded through. */
 export const SWIM_FLOAT = 1.45;
 export const SWIM_DEPTH = 1.25;
 /** Seconds without air before drowning starts, and what it then costs per second. */
 export const BREATH_S = 20;
-export const DROWN_DPS = 14;
+export const DROWN_DPS = 14 * HARM;
 /** Royale modes: share of the first wait that passes before the next safe zone is shown. */
 export const ZONE_REVEAL = 0.5;
 
@@ -56,9 +61,9 @@ export const LOADOUT_MS = 20000;
 export const READY_MS = 3000;
 
 export const SPAWN_SAFE_MS = 2500;
-/** Hold the zone: size of the spot, and how long it stays in one place. */
+/** Hold the zone: size of the spot, and how many points it gives before the next spot opens. */
 export const HOLD_RADIUS = 8;
-export const HOLD_MS = 60000;
+export const HOLD_WORTH = 25;
 /** How often an arena's loot spots are filled again, and how long dropped guns lie around. */
 export const RESTOCK_MS = 30000;
 export const DROPPED_MS = 25000;
@@ -71,7 +76,7 @@ export const LONGEST_MATCH_MS = 60 * 60000;
 export const DOWN_HP = 100;
 export const BLEED_PER_S = 3.5;
 export const REVIVE_MS = 5000;
-export const REVIVE_HP = 45;
+export const REVIVE_HP = 75;
 export const REVIVE_RANGE = 2.2;
 
 export const DOOR_HP = 110;

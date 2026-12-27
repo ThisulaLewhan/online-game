@@ -46,11 +46,11 @@ function cave(b: Builder, look: Look) {
   /** Wall between two corners, in slabs of uneven depth that lean out of line. */
   const side = (x0: number, z0: number, x1: number, z1: number) => {
     const l = Math.hypot(x1 - x0, z1 - z0), n = Math.max(1, Math.round(l / 2)), yaw = Math.atan2(-(z1 - z0), x1 - x0);
-    for (let i = 0; i < n; i++) { const t = (i + 0.5) / n; b.box(x0 + (x1 - x0) * t, -1, z0 + (z1 - z0) * t, l / n + 0.5, H + 1.2, 1.2 + r.range(0, 0.5), "stone", shade(), { yaw: yaw + r.range(-0.07, 0.07) }); }
+    for (let i = 0; i < n; i++) { const t = (i + 0.5) / n; b.box(x0 + (x1 - x0) * t, -1, z0 + (z1 - z0) * t, l / n + 0.5, H + 1.17 + (i % 3) * 0.03, 1.2 + r.range(0, 0.5), "stone", shade(), { yaw: yaw + r.range(-0.07, 0.07) }); }
   };
   // passage from -x, past the chamber on +z, then out through -z at the far end
   side(-8, -2.7, 2.6, -2.7); side(-8, 2.7, -3, 2.7); side(-3.4, 2.6, -3.4, 8); side(-3.4, 8.2, 6, 8.2); side(6.4, 8, 6.4, -7.5); side(2.4, -2.9, 2.4, -7.5);
-  for (const [x, z, w, d] of [[-5.7, 0, 5.4, 6.4], [-0.4, -0.4, 5.8, 6], [4.6, -0.2, 5, 6.2], [4.4, -5.2, 5, 5], [0, 5.4, 7.6, 6.6], [5, 5.4, 4, 6.6]]) b.box(x, H + r.range(-0.06, 0.06), z, w, 1, d, "stone", shade());
+  for (const [x, z, w, d, i] of [[-5.7, 0, 5.4, 6.4], [-0.4, -0.4, 5.8, 6], [4.6, -0.2, 5, 6.2], [4.4, -5.2, 5, 5], [0, 5.4, 7.6, 6.6], [5, 5.4, 4, 6.6]].map((q, i) => [...q, i])) b.box(x, H + r.range(-0.004, 0.004) + (i - 2.5) * 0.022, z, w, 1, d, "stone", shade());
   // fallen stone to hide behind
   b.rock(-1.6, 5.8, 0.8); b.rock(4.9, 1.2, 0.7); b.rock(-4.6, -1.5, 0.5); B.crates(b.at(3.4, 6.2, 0.2));
   b.loot(-0.4, 0, 3.6); b.loot(1.4, 0, 6.4); b.loot(3.2, 0, 0); b.loot(-3, 0, 0.6); b.loot(4.2, 0, 3.6);
@@ -72,8 +72,9 @@ function temple(b: Builder, k: Look) {
   const st = k.stone, dark = 0x8f8a7c, r = b.rng, H = 2.75, L1 = 3.6;
   b.box(0, -1.4, 0, 22, 1.5, 22, "stone", dark);
   for (const [x0, x1, z0, z1] of [[-11, 11, -11, -4], [-11, -4, -4, -1.3], [4, 11, -4, -1.3], [-11, -4, 1.3, 4], [4, 11, 1.3, 4], [-11, -2.4, 4, 6], [-1.2, 11, 4, 6], [-11, -2.6, 6, 9.4], [2.6, 11, 6, 9.4], [-11, 11, 9.4, 11]]) b.box((x0 + x1) / 2, -1, (z0 + z1) / 2, x1 - x0, H + 1.01, z1 - z0, "stone", st);
-  b.box(0, H, 0, 22, L1 - H, 22, "stone", st); b.box(0, L1 - 0.3, 0, 22.5, 0.3, 22.5, "brick", dark);
-  b.box(0, L1, 0, 15, 2.4, 15, "stone", st); b.box(0, 5.75, 0, 15.4, 0.25, 15.4, "brick", dark); b.box(0, 6, 0, 9, 2.2, 9, "stone", st); b.box(0, 7.95, 0, 9.4, 0.25, 9.4, "brick", dark);
+  // Every tier ends under its slab. Two tops at one height would flicker through each other.
+  b.box(0, H, 0, 22, L1 - 0.3 - H, 22, "stone", st); b.box(0, L1 - 0.3, 0, 22.5, 0.3, 22.5, "brick", dark);
+  b.box(0, L1, 0, 15, 2.15, 15, "stone", st); b.box(0, 5.75, 0, 15.4, 0.25, 15.4, "brick", dark); b.box(0, 6, 0, 9, 1.95, 9, "stone", st); b.box(0, 7.95, 0, 9.4, 0.25, 9.4, "brick", dark);
   for (const x of [-2, 2]) for (const z of [-2, 2]) b.box(x, 8.2, z, 0.7, 2.3, 0.7, "stone", st);
   b.box(0, 10.5, 0, 5.6, 0.5, 5.6, "stone", st); b.box(0, 11, 0, 3.4, 0.6, 3.4, "stone", st);
   // the great stair up the front

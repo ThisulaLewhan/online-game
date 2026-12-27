@@ -8,6 +8,7 @@ import { BAG, BAG_KEYS, input } from "@/game/systems/input";
 import { PIN_COLOR, PIN_TEAM } from "@/game/systems/pins";
 import { session } from "@/game/systems/session";
 import { usePortrait, useTouch } from "@/lib/device";
+import { HINTS } from "@/lib/controlsHelp";
 import { net } from "@/lib/net";
 import { useGame, type Feed, type Hud as HudState } from "@/stores/game";
 import { useSettings } from "@/stores/settings";
@@ -22,6 +23,18 @@ import { Board, Leaderboard, Progress } from "./Scores";
 import { Dot, Scope } from "./Scope";
 import TouchControls from "./TouchControls";
 
+/** What the keys do, small in the corner, for people who are new to the game. */
+function Keys({ of, loadout }: { of: keyof typeof HINTS; loadout?: boolean }) {
+  const rows = loadout && of === "foot" ? [...HINTS.foot.slice(0, -1), ["L", "Next guns"], HINTS.foot[HINTS.foot.length - 1]] : HINTS[of], half = rows.length > 8 ? Math.ceil(rows.length / 2) : rows.length;
+  return (
+    <dl className="absolute bottom-4 right-4 grid grid-flow-col gap-x-4 bg-ink/35 px-2.5 py-2 text-sm font-medium leading-none opacity-80" style={{ gridTemplateRows: `repeat(${half}, auto)` }} data-testid="keys">
+      {rows.map(([key, does]) => (
+        <div key={key} className="flex items-center gap-2 py-[2.5px]"><dt className="min-w-[1.6rem] bg-bone/15 px-1 py-0.5 text-center text-[0.8125rem]">{key}</dt><dd className="whitespace-nowrap">{does}</dd></div>
+      ))}
+    </dl>
+  );
+}
+
 const POINTS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
 
 export default function Hud() {
@@ -30,7 +43,7 @@ export default function Hud() {
   const phase = useGame((s) => s.lobby?.phase);
   const dead = useGame((s) => s.dead);
   const mapOpen = useGame((s) => s.mapOpen), kitOpen = useGame((s) => s.kitOpen), crew = useGame((s) => s.lobby?.players);
-  const showFps = useSettings((s) => s.showFps);
+  const showFps = useSettings((s) => s.showFps), keyHints = useSettings((s) => s.keyHints);
   const touch = useTouch(), portrait = usePortrait();
   const board = useGame((s) => s.board), bag = useGame((s) => s.bag);
   const alive = !dead, mode = rulesOf(hud), royale = mode.royale;
@@ -56,7 +69,7 @@ export default function Hud() {
           ) : (
             <>
               <span className="text-ash">{mode.name}</span>
-              <b className={`text-2xl touch:text-lg ${hud.timeLeft !== null && hud.timeLeft < 30 ? "text-ember" : ""}`} data-testid="time">{clock(hud.timeLeft === null ? hud.elapsed : Math.ceil(hud.timeLeft))}</b>
+              {hud.mode !== "hold" && <b className={`text-2xl touch:text-lg ${hud.timeLeft !== null && hud.timeLeft < 30 ? "text-ember" : ""}`} data-testid="time">{clock(hud.timeLeft === null ? hud.elapsed : Math.ceil(hud.timeLeft))}</b>}
               <Progress hud={hud} />
             </>
           )}
@@ -66,7 +79,7 @@ export default function Hud() {
             <i className="h-5 w-2 touch:h-4" style={{ background: hud.hold.fight ? "#fff" : hud.hold.team >= 0 ? TEAM_COLORS[hud.hold.team] : "#6b705f" }} />
             {hud.hold.fight ? "Contested" : hud.hold.team >= 0 ? `${TEAM_NAMES[hud.hold.team]} holds it` : "Nobody holds it"}
             {hud.hold.far > 0 && <span className="flex items-center gap-1"><svg viewBox="0 0 12 12" className="size-3.5" style={{ rotate: `${-hud.hold.turn}rad` }} aria-hidden><path d="M6 0l4.500 11L6 8.500 1.500 11z" fill="currentColor" /></svg>{hud.hold.far} m</span>}
-            <span className="font-medium text-ash">moves in {clock(Math.ceil(hud.hold.left))}</span>
+            <span className="font-medium text-ash">moves in {hud.hold.left} {hud.hold.left === 1 ? "point" : "points"}</span>
           </p>
         )}
         <span className="mt-1 text-lg font-semibold tabular-nums touch:hidden">{POINTS[Math.round(hud.heading / 45) % 8]} {hud.heading}°</span>
@@ -85,6 +98,8 @@ export default function Hud() {
         <Leaderboard hud={hud} touch={touch} />
       </div>
       {showFps && <span className="absolute bottom-3 left-4 text-base text-ash tabular-nums touch:bottom-auto touch:left-[calc(var(--sl)+124px)] touch:top-[calc(var(--st)+6px)] touch:text-sm">{hud.fps} fps, {hud.ping} ms</span>}
+
+      {!touch && keyHints && alive && !hud.down && !bag && !board && !kitOpen && !hud.plane && !hud.falling && <Keys of={hud.ride ? (driving ? "driver" : "rider") : "foot"} loadout={mode.loadout} />}
 
       {touch && (
         <>

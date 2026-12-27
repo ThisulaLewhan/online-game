@@ -1,6 +1,6 @@
 import type { ChildProcess } from "node:child_process";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { AMMO, CRATE, crateBox, ARMOR_VALUE, BOOMS, BTN, DOWN_HP, FLAG, HOLD_RADIUS, MAX_HP, MAX_MEDKITS, REVIVE_HP, VEHICLES, GUNS, MAP_IDS, RARE, getWorld, makeRng, planDrops } from "@dropzone/shared";
+import { AMMO, CRATE, crateBox, ARMOR_VALUE, BOOMS, BTN, DOWN_HP, FLAG, HOLD_RADIUS, MAX_HP, MAX_MEDKITS, REVIVE_HP, VEHICLES, GUNS, royaleMaps, RARE, getWorld, makeRng, planDrops } from "@dropzone/shared";
 import { Bot, sleep, startServer, until } from "./harness";
 import { RoomState } from "../src/schemas/state";
 import { dropSpot, fillDrop, hideaways, scatterLoot } from "../src/systems/loot";
@@ -164,7 +164,7 @@ it.concurrent("knocks, bleeds, revives and finally eliminates in team modes", as
   a.test({ at }); mate.test({ at: yard(a, 1.4) }); foe2.test({ at: yard(a, -30, 0) });
   foe.test({ at: yard(a, 0, -12), inv: { slots: [{ w: "sniper", mag: 5 }, null], active: 0 } }); await sleep(250);
   const seen = () => foe2.state.players.get(id), shoot = async (h: number) => { await snipe(foe, at[0], at[1] + h, at[2]); await sleep(1650); };
-  await shoot(1.2); await shoot(1.2);
+  await shoot(1.2); await shoot(1.2); await shoot(1.2);
   await until(() => seen().flags & FLAG.DOWN, 3000, "knocked"); expect(seen().alive).toBe(true); expect(foe.kills[0]).toMatchObject({ down: true, victimId: id, killerId: foe.room.sessionId });
   expect(foe.state.players.get(foe.room.sessionId).kills).toBe(0);
   const hp = seen().hp; expect(hp).toBeLessThanOrEqual(DOWN_HP); await sleep(2600); expect(seen().hp).toBeLessThan(hp);
@@ -226,13 +226,17 @@ it.concurrent("hands bullets to a teammate through the bag", async () => {
   await leave(all);
 }, 30000);
 
-it.concurrent("pays a point a second for holding the zone alone, and moves it", async () => {
+it.concurrent("pays a point a second for holding the zone alone, takes one from the other team, and moves on points instead of time", async () => {
   const all = await match(4, "hold", [0, 0, 1, 1]), [a, , c] = all, s = a.state, h = () => s.hold, on = (b: Bot) => b.test({ at: [h().x, a.world.map.height(h().x, h().z), h().z] }), away = (b: Bot) => b.test({ at: yard(b, -30, 0) });
   expect(h().r).toBe(HOLD_RADIUS); expect(s.target).toBe(100);
   for (const b of all) away(b); await sleep(300); expect(h().team).toBe(-1);
   on(a); await until(() => h().team === 0, 2000, "orange holds"); const t0 = s.teamA; await sleep(3100); expect(s.teamA - t0).toBeGreaterThanOrEqual(2); expect(s.teamA - t0).toBeLessThanOrEqual(4); expect(s.teamB).toBe(0); expect(a.me.score).toBe(s.teamA);
   on(c); await until(() => h().fight && h().team === -1, 2000, "contested"); const t1 = s.teamA; await sleep(1500); expect(s.teamA).toBe(t1); expect(s.teamB).toBe(0);
   away(a); await until(() => h().team === 1 && s.teamB > 0, 4000, "blue scores");
+  // blue holding costs orange what it earned
+  const [a1, b1] = [s.teamA, s.teamB]; await until(() => s.teamB >= b1 + 2, 5000, "blue goes on"); expect(a1 - s.teamA).toBe(Math.min(a1, s.teamB - b1)); expect(s.duration).toBe(0);
+  // every point brings the next spot closer, and an empty zone stays where it is
+  away(c); await until(() => h().team === -1, 2000, "empty"); const left = h().left; expect(left).toBeGreaterThan(0); await sleep(1500); expect(h().left).toBe(left); on(c); await until(() => h().left < left, 4000, "counts down");
   const was = [h().x, h().z]; c.test({ moveHold: 1 }); await until(() => h().x !== was[0] || h().z !== was[1], 2000, "moved"); expect(Math.hypot(h().x - s.zone.x, h().z - s.zone.z)).toBeLessThan(s.zone.r);
   // a kill is worth nothing here
   c.test({ points: [3, 98], at: [h().x, a.world.map.height(h().x, h().z), h().z] }); await until(() => c.results.length, 6000, "won on points");
@@ -319,14 +323,14 @@ it.concurrent("keeps duo teams to two players and moves people who no longer fit
 }, 20000);
 
 it("hides rare things away from the usual finds, where people can get to them", async () => {
-  for (const id of MAP_IDS) for (const size of ["S", "L"] as const) {
-    const w = getWorld(id, size), spots = hideaways(w, makeRng(7), size === "L" ? 16 : 8);
-    expect(spots.length, `${id} ${size}`).toBeGreaterThanOrEqual(size === "L" ? 12 : 5);
+  for (const [id, size] of royaleMaps()) {
+    const w = getWorld(id, size), spots = hideaways(w, makeRng(7), size === "S" ? 8 : 16);
+    expect(spots.length, `${id} ${size}`).toBeGreaterThanOrEqual(size === "S" ? 5 : 12);
     for (const s of spots) expect(w.clear(s.x, s.z, 0.25, s.y + 0.15, s.y + 1.2), `${id} ${size}`).toBe(true);
     const st = new RoomState(); scatterLoot(st, w, makeRng(3), 1, [...GUNS]);
     const n = (k: string) => [...st.loot.values()].filter((l) => l.kind === k).length;
     expect(n("ghillie")).toBe(0); // by air only
-    for (const k of RARE.filter((k) => k !== "ghillie")) { expect(n(k), `${k} on ${id} ${size}`).toBeGreaterThan(0); expect(n(k)).toBeLessThan(8); }
+    for (const k of RARE.filter((k) => k !== "ghillie")) { expect(n(k), `${k} on ${id} ${size}`).toBeGreaterThan(0); expect(n(k)).toBeLessThan(size === "XL" ? 11 : 8); }
   }
 }, 60000);
 
@@ -373,7 +377,7 @@ it.concurrent("everybody sees emotes after a match, and only then", async () => 
 
 it("air drops land on open ground of every map and never hold the same twice", () => {
   const sets = new Set<string>();
-  for (const id of MAP_IDS) for (const size of ["L", "S"] as const) {
+  for (const [id, size] of royaleMaps()) {
     const w = getWorld(id, size), rng = makeRng(id.length * 31 + size.charCodeAt(0));
     for (let i = 0; i < 12; i++) {
       const s = dropSpot(w, rng, { x: 0, z: 0, r: w.map.radius * 0.7 })!; expect(s, `${id} ${size}`).toBeTruthy();
@@ -388,7 +392,7 @@ it("air drops land on open ground of every map and never hold the same twice", (
     sets.add(kinds.join());
   }
   expect(sets.size).toBeGreaterThan(20);
-  for (let i = 0; i < 300; i++) for (const size of ["L", "S"] as const) { const n = planDrops(rng, size).length; expect(n).toBeGreaterThan(0); expect(n).toBeLessThanOrEqual(2); }
+  for (let i = 0; i < 300; i++) for (const size of ["L", "S", "XL"] as const) { const n = planDrops(rng, size).length; expect(n).toBeGreaterThan(0); expect(n).toBeLessThanOrEqual(2); }
 });
 
 it.concurrent("arenas: health comes back out of a fight, and a dropped thing lies there for others", async () => {

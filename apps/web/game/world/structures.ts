@@ -168,7 +168,7 @@ const SMALL = new Set(["bed", "table", "shelf", "sofa", "barrel"]);
  * live in separate meshes that `update` switches off with distance.
  */
 export function* makeStructures(map: GameMap, tex: Textures, detailRange: number) {
-  const AREA = map.size === "L" ? 116 : 88, HALF = map.grid.half + 20;
+  const AREA = map.size === "L" || map.size === "XL" ? 116 : 88, HALF = map.grid.half + 20;
   const group = new THREE.Group(), details: { mesh: THREE.Mesh; x: number; z: number; r: number }[] = [];
   const area = (x: number, z: number) => `${Math.floor((x + HALF) / AREA)},${Math.floor((z + HALF) / AREA)}`;
   const bufs = new Map<string, Buf>(), names = tex.walls.names, layer = (m: MatId) => names.indexOf(skin(m));

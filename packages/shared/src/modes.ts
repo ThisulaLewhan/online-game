@@ -1,4 +1,4 @@
-import { MAPS, MAP_IDS, type MapId, type MapSize } from "./maps";
+import { MAP_IDS, sizesOf, type MapId, type MapSize } from "./maps";
 import { ZONE_SECONDS } from "./zone";
 import { GUNS, WEAPONS, type GunId } from "./weapons";
 
@@ -33,7 +33,7 @@ const arena = { royale: false, respawns: true, teams: false, sides: 2, crew: 0, 
 export const MODES: Record<GameModeId, GameMode> = {
   classic: { ...arena, royale: true, respawns: false, hasTarget: false, endless: true, teams: true, id: "classic", name: "Classic royale", summary: "Jump from the plane, find weapons and stay inside the closing zone. Alone, in pairs or as a squad. The last team standing wins.", duration: 25, target: 0 },
   tdm: { ...arena, teams: true, loadout: true, id: "tdm", name: "Team deathmatch", summary: "Two teams, each with a base. Choose your weapons before it starts, and again after any death. The higher score wins.", target: 30 },
-  hold: { ...arena, teams: true, id: "hold", name: "Hold the zone", summary: "Two teams fight over a marked spot in a small town. It moves every minute. Every second your team holds it alone is a point.", duration: 15, target: 100 },
+  hold: { ...arena, teams: true, id: "hold", name: "Hold the zone", summary: "Two teams fight over a marked spot in a small town. Every second one team holds it alone, that team wins a point and the other loses one. No clock: the match runs until a team has the points.", endless: true, duration: 0, target: 100 },
   gungame: { ...arena, id: "gungame", name: "Gun game", summary: "Every kill hands you the next weapon. The first player to finish the list wins.", hasTarget: false, endless: true, duration: 0, target: 0 },
   sniper: { ...arena, id: "sniper", name: "Snipers only", summary: "Sniper rifles and nothing else, on a long map with lookouts, ruins and tall grass to hide in. Most kills wins.", target: 15 },
   survival: { ...arena, id: "survival", name: "Survival", summary: "Everyone alone on a small map. You come straight back after every death with a new weapon. Most kills when time runs out wins.", target: 0 },
@@ -55,9 +55,13 @@ export const DURATIONS = [5, 10, 15, 20, 30, 0] as const;
 export const TARGETS = [5, 10, 15, 20, 30, 0] as const;
 /** Classic royale: minutes until the zone has closed completely, which ends every match. */
 export const ROYALE_MINUTES = [15, 20, 25] as const;
+/** The same on the extra large map, which takes longer to cross. */
+const GRAND_MINUTES = [20, 25, 30] as const;
+/** Hold the zone ends on points and nothing else. */
+const NO_CLOCK = [0] as const;
 /** Hold the zone: points to win. */
 export const HOLD_TARGETS = [50, 100, 150, 200] as const;
-export const durationsOf = (mode: GameModeId): readonly number[] => (MODES[mode].royale ? ROYALE_MINUTES : DURATIONS);
+export const durationsOf = (mode: GameModeId, size: MapSize = "L"): readonly number[] => (MODES[mode].royale ? (size === "XL" ? GRAND_MINUTES : ROYALE_MINUTES) : mode === "hold" ? NO_CLOCK : DURATIONS);
 export const targetsOf = (mode: GameModeId): readonly number[] => (mode === "hold" ? HOLD_TARGETS : MODES[mode].hasTarget ? TARGETS : []);
 /** How much the zone's schedule is stretched or squeezed. */
 export const zonePace = (s: { duration: number }) => (s.duration * 60) / ZONE_SECONDS;
@@ -77,7 +81,8 @@ export interface MatchSettings {
 
 export const defaultSettings = (mode: GameModeId): MatchSettings => {
   const m = MODES[mode], map = mapsOf(mode)[0];
-  return { map, size: MAPS[map].arena ? "A" : "L", mode, duration: m.duration, target: m.target, squad: 4 };
+  const size = sizesOf(map).at(-1)!;
+  return { map, size, mode, duration: size === "XL" ? 30 : m.duration, target: m.target, squad: 4 };
 };
 
 /** Applies a request from the network to valid settings. Anything malformed or not allowed in the mode is ignored. */
@@ -89,13 +94,17 @@ export function mergeSettings(cur: MatchSettings, raw: unknown): MatchSettings {
     const d = defaultSettings(o.mode as GameModeId);
     s = { ...s, mode: d.mode, duration: d.duration, target: d.target };
   }
-  const maps = mapsOf(s.mode), arena = !MODES[s.mode].royale;
+  const maps = mapsOf(s.mode), was = s.size;
   if (typeof o.map === "string" && maps.includes(o.map as MapId)) s.map = o.map as MapId;
   if (!maps.includes(s.map)) s.map = maps[0];
-  if (arena) s.size = "A"; else if (o.size === "S" || o.size === "L") s.size = o.size; else if (s.size === "A") s.size = "L";
+  // Not every map comes in every size: a large one stays the largest there is.
+  const sizes = sizesOf(s.map);
+  if (sizes.includes(o.size as MapSize)) s.size = o.size as MapSize; else if (!sizes.includes(s.size)) s.size = sizes.at(-1)!;
+  // The extra large map brings its half hour along, and takes it away again.
+  if (MODES[s.mode].royale && s.size !== was) { if (s.size === "XL") s.duration = 30; else if (!durationsOf(s.mode, s.size).includes(s.duration)) s.duration = MODES[s.mode].duration; }
   const m = MODES[s.mode], one = (list: readonly number[], v: unknown): v is number => list.includes(v as number);
   if (one(SQUADS, o.squad)) s.squad = o.squad;
-  if (one(durationsOf(s.mode), o.duration)) s.duration = o.duration;
+  if (one(durationsOf(s.mode, s.size), o.duration)) s.duration = o.duration;
   if (m.royale) return s;
   if (one(targetsOf(s.mode), o.target)) s.target = o.target;
   // A match with no way to end is not allowed.

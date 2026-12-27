@@ -149,7 +149,7 @@ export class Engine {
       const tex = await loadTextures((f) => g.set({ loaded: 0.3 + f * 0.3 }), q.tex, q.normals, q.terrainNormals, surfacesOf(map));
       own.push(tex.walls.d); if (tex.walls.n) own.push(tex.walls.n);
       if (await step(0.6)) return drop();
-      const hTex = heightTexture(map, map.grid.n), mask = groundMask(map, map.grid.span, (this.touch ? 1024 : 2048) * (size === "L" ? 2 : 1));
+      const hTex = heightTexture(map, map.grid.n), mask = groundMask(map, map.grid.span, (this.touch ? 1024 : 2048) * (size === "L" || size === "XL" ? 2 : 1));
       own.push(hTex, mask);
       group.add(makeTerrain(map, tex, mask, q, theme));
       group.add(makeWater(hTex, map.grid.span, 5000));
@@ -670,8 +670,9 @@ export class Engine {
   private warnHold(s: NetState, me: NetPlayer, play: boolean) {
     const h = s.hold, g = useGame.getState();
     if (!play || !h?.r) { this.heldBy = -1; this.holdAt = 0; return; }
-    if (h.until !== this.holdAt) { if (this.holdAt) { sfx.zone(); g.toast("The zone has moved"); } this.holdAt = h.until; }
-    if (h.team !== this.heldBy) { this.heldBy = h.team; if (h.team >= 0) { sfx.zone(h.team !== me.team); g.toast(h.team === me.team ? "Your team holds the zone" : `${TEAM_NAMES[h.team]} team holds the zone`, h.team === me.team ? "good" : "bad"); } }
+    const at = h.x * 1000 + h.z || 1;
+    if (at !== this.holdAt) { if (this.holdAt) { sfx.zone(); g.toast("The zone has moved"); } this.holdAt = at; }
+    if (h.team !== this.heldBy) { this.heldBy = h.team; if (h.team >= 0) { sfx.zone(h.team !== me.team); g.toast(h.team === me.team ? "Your team holds the zone" : `${TEAM_NAMES[h.team]} team holds the zone. You are losing points`, h.team === me.team ? "good" : "bad"); } }
   }
 
   /** Arenas: who has just gone ahead, and that time is running out. */
@@ -1012,7 +1013,7 @@ export class Engine {
       zoneTime: phase === "countdown" ? Math.max(0, (s.startAt - sv) / 1000) : left, shrinking: z.shrinking,
       outside: mode.royale && phase === "playing" && me.alive && b.mode === MODE.GROUND && Math.hypot(x - z.x, zz - z.z) > z.r,
       way: { far: Math.max(1, Math.round(Math.hypot(x - z.x, zz - z.z) - z.r)), turn: Math.atan2(-(z.x - x), -(z.z - zz)) - input.yaw },
-      hold: s.hold?.r > 0 ? { team: s.hold.team, fight: s.hold.fight, left: Math.max(0, (s.hold.until - sv) / 1000), far: Math.max(0, Math.round(Math.hypot(x - s.hold.x, zz - s.hold.z) - s.hold.r)), turn: Math.atan2(-(s.hold.x - x), -(s.hold.z - zz)) - input.yaw } : null,
+      hold: s.hold?.r > 0 ? { team: s.hold.team, fight: s.hold.fight, left: s.hold.left, far: Math.max(0, Math.round(Math.hypot(x - s.hold.x, zz - s.hold.z) - s.hold.r)), turn: Math.atan2(-(s.hold.x - x), -(s.hold.z - zz)) - input.yaw } : null,
       elapsed: phase === "countdown" ? 0 : phase === "ended" ? old.elapsed : Math.max(0, (sv - s.startAt) / 1000),
       plane: me.alive && b.mode === MODE.PLANE ? { left: Math.max(0, (s.flight.from + s.flight.ms - sv) / 1000), aboard: [...s.players.values()].filter((p) => p.alive && p.flags & FLAG.PLANE).length } : null, falling: me.alive && b.mode === MODE.FREEFALL,
       altitude: me.alive && b.mode !== MODE.GROUND ? Math.round(b.y - session.world.map.height(b.x, b.z)) : null,

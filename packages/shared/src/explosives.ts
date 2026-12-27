@@ -1,4 +1,4 @@
-import { STEP_DT } from "./constants";
+import { HARM, STEP_DT } from "./constants";
 import type { World } from "./physics";
 import type { ThrowKind } from "./protocol";
 import { clamp } from "./rng";
@@ -6,7 +6,7 @@ import { heightOf } from "./physics";
 
 export const THROWS: Record<ThrowKind, { name: string; fuse: number }> = { frag: { name: "Frag grenade", fuse: 3600 }, smoke: { name: "Smoke grenade", fuse: 1900 } };
 /** Radius in metres and damage right next to it. */
-export const BOOMS = { frag: { r: 8.5, dmg: 175 }, fuelcan: { r: 7, dmg: 150 }, vehicle: { r: 9, dmg: 220 } } as const;
+export const BOOMS = { frag: { r: 8.5, dmg: 175 * HARM }, fuelcan: { r: 7, dmg: 150 * HARM }, vehicle: { r: 9, dmg: 220 * HARM } } as const;
 export const SMOKE_R = 6.2, SMOKE_MS = 24000, SMOKE_GROW_MS = 1800;
 const SPEED: [number, number] = [6, 21], R = 0.07;
 

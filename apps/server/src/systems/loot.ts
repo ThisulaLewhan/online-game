@@ -44,13 +44,13 @@ export function strew(w: World, rng: Rng, s: Spot): Spot {
   return s;
 }
 /** Hidden finds in a full royale match, and how far apart they are at least. */
-const HIDDEN: Record<MapSize, number> = { S: 8, L: 16, A: 0 };
+const HIDDEN: Record<MapSize, number> = { S: 8, L: 16, XL: 24, A: 0 };
 /**
  * Places people walk past: patches of tall grass, the roofs that ladders lead to, and the tightest corners indoors. Worked out from
  * the map itself and different every match. Everybody can get to them, but nothing shows them from afar.
  */
 export function hideaways(w: World, rng: Rng, n: number): Spot[] {
-  const m = w.map, out: Spot[] = [], gap = m.size === "L" ? 90 : 45, dirs = Array.from({ length: 12 }, (_, i) => [Math.sin((i * Math.PI) / 6), Math.cos((i * Math.PI) / 6)]);
+  const m = w.map, out: Spot[] = [], gap = m.size === "S" ? 45 : 90, dirs = Array.from({ length: 12 }, (_, i) => [Math.sin((i * Math.PI) / 6), Math.cos((i * Math.PI) / 6)]);
   const open = (s: Spot) => dirs.reduce((a, [x, z]) => a + w.raycast(s.x, s.y + 0.5, s.z, x, 0, z, 8), 0) / dirs.length;
   const pick = <T>(list: T[]) => list[Math.floor(rng.next() * list.length)];
   const grass = () => { const t = pick(m.tall); if (!t) return null; const y = m.height(t.x, t.z); return y > WATER_LEVEL + 0.4 && Math.hypot(t.x, t.z) < m.radius * 0.85 && lies(w, t.x, t.z, y) ? { x: t.x, y, z: t.z } : null; };
@@ -72,7 +72,7 @@ export function hideaways(w: World, rng: Rng, n: number): Spot[] {
 }
 
 /** Finds laid out in a full royale match; guns bring ammunition on top. */
-const ROLLS: Record<MapSize, number> = { S: 270, L: 520, A: 0 };
+const ROLLS: Record<MapSize, number> = { S: 270, L: 520, XL: 760, A: 0 };
 export function scatterLoot(state: RoomState, world: World, rng: Rng, fill: number, guns: GunId[]) {
   const calibres = new Set(guns.map((g) => WEAPONS[g].ammo));
   const table = TABLE.filter(([k]) => !RARE.includes(k)).filter(([k]) => (isWeapon(k) ? guns.includes(k) : !isAmmo(k) || calibres.has(k)));

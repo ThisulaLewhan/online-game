@@ -48,7 +48,7 @@ it.concurrent("only the host changes settings, and only to valid values", async 
   await until(() => guest.state.target !== 0 || guest.state.duration !== 15); expect(guest.state.duration + guest.state.target).toBeGreaterThan(0);
   // A royale has no use for an arena, and an arena none for an island.
   host.room.send("settings", { mode: "classic", squad: 2 }); await until(() => guest.state.mode === "classic");
-  expect(now()).toMatchObject({ map: "island", size: "L", duration: 25, squad: 2 });
+  expect(now()).toMatchObject({ map: "island", size: "XL", duration: 30, squad: 2 });
   await leave([host, guest]);
 }, 15000);
 

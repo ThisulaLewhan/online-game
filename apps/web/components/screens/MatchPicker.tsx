@@ -2,13 +2,13 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import {
-  LADDER, MAPS, MAP_SIZES, MODES, RESPAWN_S, SQUADS, SQUAD_NAMES, acrossOf, durationsOf, mapsOf, mergeSettings, rulesOf, sidesLabel, targetsOf,
-  type GameModeId, type MatchSettings, type RoyaleId,
+  LADDER, MAPS, MAP_SIZES, MODES, RESPAWN_S, SQUADS, SQUAD_NAMES, aboutMap, acrossOf, durationsOf, mapsOf, mergeSettings, rulesOf, sidesLabel, sizesOf, targetsOf,
+  type GameModeId, type MatchSettings, type RoyaleSize,
 } from "@dropzone/shared";
 import { sfx } from "@/game/audio";
 import { useTouch } from "@/lib/device";
 import { useGame } from "@/stores/game";
-import { MapImage } from "../MapPicker";
+import { MapImage, MiniMap } from "../MapPicker";
 import { Btn } from "../ui";
 import { Facts, ModeImage, targetLabel } from "./MatchSetup";
 
@@ -77,7 +77,7 @@ const num = (list: readonly number[], none = "None") => list.map((id) => ({ id, 
 /** Mode with its rules, and map, on a screen of their own. Nothing changes for the room until it is confirmed. */
 export default function MatchPicker({ value, canEdit, onDone, onClose }: { value: MatchSettings; canEdit: boolean; onDone: (s: MatchSettings) => void; onClose: () => void }) {
   const touch = useTouch(), [s, setS] = useState(value), [tab, setTab] = useState<Tab>("mode");
-  const set = (p: Partial<MatchSettings>) => setS((q) => mergeSettings(q, p)), m = MODES[s.mode], map = MAPS[s.map], maps = mapsOf(s.mode);
+  const set = (p: Partial<MatchSettings>) => setS((q) => mergeSettings(q, p)), m = MODES[s.mode], map = MAPS[s.map], maps = mapsOf(s.mode), about = aboutMap(s.map, s.size);
   useEffect(() => {
     const k = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } };
     window.addEventListener("keydown", k, true);
@@ -111,7 +111,7 @@ export default function MatchPicker({ value, canEdit, onDone, onClose }: { value
               <ModeImage id={s.mode} className="aspect-[5/2] w-full" /><h2 className="mt-2 font-display text-2xl font-bold leading-tight">{m.name}</h2><p className="leading-snug text-ash">{m.summary}</p>
             </div>
             <div>
-              <MapImage id={s.map} className="aspect-[5/2] w-full" /><h2 className="mt-2 font-display text-2xl font-bold leading-tight">{map.name}</h2><p className="leading-snug text-ash">{map.environment}. {acrossOf(s.map, s.size)}.</p>
+              <div className="flex gap-2"><MapImage id={s.map} className="min-h-0 w-0 min-w-0 flex-1 self-stretch" /><MiniMap id={s.map} size={s.size} plain className="w-[45%]" /></div><h2 className="mt-2 font-display text-2xl font-bold leading-tight">{map.name}</h2><p className="leading-snug text-ash">{map.environment}. {acrossOf(s.map, s.size)}.</p>
             </div>
             <div className="col-span-2 tall:col-span-1"><Facts s={s} /></div>
           </div>
@@ -123,27 +123,30 @@ export default function MatchPicker({ value, canEdit, onDone, onClose }: { value
             <p className="leading-snug desk:text-lg" data-testid="mode-about">{m.summary}</p>
             <section aria-label="Rules" className="border-t border-steel" data-testid="rules">
               {m.royale && <Rule<number> label="Team size" value={s.squad} options={SQUADS.map((id) => ({ id, name: SQUAD_NAMES[id] }))} onChange={(squad) => set({ squad })} />}
-              <Rule label="Match length in minutes" value={s.duration} options={num(durationsOf(s.mode))} onChange={(duration) => set({ duration })} />
+              {durationsOf(s.mode, s.size).length > 1 && <Rule label="Match length in minutes" value={s.duration} options={num(durationsOf(s.mode, s.size))} onChange={(duration) => set({ duration })} />}
               {m.hasTarget && <Rule label={targetLabel(s)} value={s.target} options={num(targetsOf(s.mode))} onChange={(target) => set({ target })} />}
               {!m.royale && <p className="py-2 text-ash">{s.mode === "gungame" ? `${LADDER.length} weapons to clear. ` : ""}Back in the fight {RESPAWN_S} seconds after every death.</p>}
             </section>
           </div>
         ) : (
-          <div>
-            <div className="grid grid-cols-3 gap-2 tall:grid-cols-2 desk:gap-3">
-              <div role="radiogroup" aria-label="Map" className="contents">
+          <div className="grid grid-cols-[minmax(0,1fr)_min(13.500rem,28vw)] items-start gap-3 tall:grid-cols-1 desk:grid-cols-[minmax(0,1fr)_23rem] desk:gap-6">
+            <div className="tall:contents">
+              <div role="radiogroup" aria-label="Map" className="grid grid-cols-3 gap-2 max-[740px]:grid-cols-2 tall:grid-cols-2 desk:gap-3">
                 {maps.map((id) => <Tile key={id} testid={`map-${id}`} on={id === s.map} name={MAPS[id].name} note={MAPS[id].arena ? acrossOf(id, "A") : MAPS[id].environment} onPick={() => set({ map: id })}><MapImage id={id} className="aspect-[8/5] w-full" /></Tile>)}
               </div>
-              {s.size !== "A" && <div role="radiogroup" aria-label="Map size" className="flex flex-col gap-2" data-testid="map-size">
-                {(["S", "L"] as const).map((id) => (
-                  <button key={id} type="button" role="radio" aria-checked={id === s.size} onClick={() => { sfx.ui(); set({ size: id }); }} className={`min-h-11 flex-1 px-3 text-left leading-tight ${id === s.size ? "bg-ember text-[#1a130b]" : "bg-steel hover:bg-line active:bg-line"}`}>
-                    <b className="block font-display text-lg font-semibold leading-tight">{MAP_SIZES[id].name}</b><span className="block truncate text-[0.8125rem]">{acrossOf(s.map as RoyaleId, id)}</span>
+              <p className="mt-3 leading-snug tall:order-last tall:mt-0"><b className="font-display text-lg font-semibold">{map.name}.</b> {about.blurb}</p>
+              {!touch && <ul className="mt-3 grid grid-cols-2 gap-x-8">{about.features.map((x) => <li key={x} className="border-b border-steel py-1.5 text-ash">{x}</li>)}</ul>}
+            </div>
+            <div className="tall:flex tall:gap-2">
+              <MiniMap id={s.map} size={s.size} className="w-full tall:w-1/2" />
+              {s.size !== "A" && <div role="radiogroup" aria-label="Map size" className="mt-2 flex gap-2 tall:mt-0 tall:flex-1 tall:flex-col" data-testid="map-size">
+                {(sizesOf(s.map) as RoyaleSize[]).map((id) => (
+                  <button key={id} type="button" role="radio" aria-checked={id === s.size} onClick={() => { sfx.ui(); set({ size: id }); }} className={`min-h-11 min-w-0 flex-auto px-1.5 text-center leading-tight desk:min-h-14 ${id === s.size ? "bg-ember text-[#1a130b]" : "bg-steel hover:bg-line active:bg-line"}`}>
+                    <b className="block whitespace-nowrap font-display text-lg font-semibold leading-tight">{MAP_SIZES[id].name}</b>
                   </button>
                 ))}
               </div>}
             </div>
-            <p className="mt-3 leading-snug"><b className="font-display text-lg font-semibold">{map.name}.</b> {map.blurb}</p>
-            {!touch && <ul className="mt-3 grid grid-cols-2 gap-x-8">{map.features.map((x) => <li key={x} className="border-b border-steel py-1.5 text-ash">{x}</li>)}</ul>}
           </div>
         )}
       </div>

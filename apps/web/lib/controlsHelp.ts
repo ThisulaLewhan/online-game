@@ -3,10 +3,20 @@ export const KEYS: [string, Row[]][] = [
   ["On foot", [
     ["W A S D", "Move"], ["Shift", "Sprint, up from a crouch too. In a scope: hold breath"], ["Space", "Jump, climb over, swim up"], ["C", "Crouch on or off, dive in water"], ["Z", "Lie down or get up"],
     ["Left click", "Shoot"], ["Right click", "Aim"], ["Wheel or Q", "Zoom a sniper scope, 2x to 8x"], ["R", "Reload"], ["1 / 2", "Switch weapon"],
-    ["E", "Pick up"], ["F", "Doors, vehicles, revive, call for help"], ["Hold G", "Frag grenade, let go to throw"], ["Hold T", "Smoke grenade, let go to throw"], ["H", "Use med kit"], ["I", "Bag, to drop things or share bullets"], ["M", "Map: drag to move it, wheel to zoom"], ["Tab", "Scores"], ["L", "Team deathmatch: change weapons for your next life"], ["Esc", "Menu"],
+    ["E", "Pick up"], ["F", "Doors, vehicles, revive, call for help"], ["Hold G", "Frag grenade, let go to throw"], ["Hold T", "Smoke grenade, let go to throw"], ["H", "Use med kit"], ["I", "Bag, to drop things or share bullets"], ["M", "Map: drag to move it, wheel to zoom"], ["Tab", "Scores"], ["K", "Show or hide the list of keys"], ["L", "Team deathmatch: change weapons for your next life"], ["Esc", "Menu"],
   ]],
   ["In a vehicle", [["W / S", "Accelerate, brake and reverse"], ["A / D", "Steer"], ["Space", "Handbrake"], ["X", "Change seat"], ["F", "Get out"], ["B", "Refuel, standing next to it with a fuel can"]]],
 ];
+
+/** The same in a word or two, for the corner of the screen. */
+export const HINTS: Record<"foot" | "driver" | "rider", Row[]> = {
+  foot: [
+    ["W A S D", "Move"], ["Shift", "Sprint"], ["Space", "Jump"], ["C", "Crouch"], ["Z", "Lie down"], ["R", "Reload"], ["1 / 2", "Switch gun"], ["Q", "Scope zoom"], ["E", "Pick up"],
+    ["F", "Use, doors"], ["H", "Heal"], ["G", "Frag, hold"], ["T", "Smoke, hold"], ["I", "Open bag"], ["M", "Map"], ["Tab", "Scores"], ["Esc", "Menu"], ["K", "Hide keys"],
+  ],
+  driver: [["W / S", "Drive, brake"], ["A / D", "Steer"], ["Space", "Handbrake"], ["X", "Change seat"], ["F", "Get out"], ["K", "Hide keys"]],
+  rider: [["X", "Change seat"], ["F", "Get out"], ["M", "Map"], ["K", "Hide keys"]],
+};
 
 export const TOUCH: [string, Row[]][] = [
   ["On foot", [

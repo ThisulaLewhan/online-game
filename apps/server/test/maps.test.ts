@@ -1,6 +1,6 @@
 import type { ChildProcess } from "node:child_process";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { edgeOf, insideOf, mapsOf, type ArenaId, BTN, FLAG, MAP_IDS, layoutOf, type MapSize, MAX_HP, WEAPONS, heightOf, stanceOf, getWorld, type GameModeId, type MapId, type MatchSettings } from "@dropzone/shared";
+import { edgeOf, insideOf, mapsOf, type ArenaId, BTN, FLAG, MAP_IDS, royaleMaps, layoutOf, type MapSize, MAX_HP, WEAPONS, heightOf, stanceOf, getWorld, type GameModeId, type MapId, type MatchSettings } from "@dropzone/shared";
 import { Combatant, soak } from "../src/systems/player";
 import { Bot, sleep, startServer, until } from "./harness";
 
@@ -58,7 +58,7 @@ it.concurrent.each(PLAN)("%s plays %s", async (map, mode) => {
   await leave(all);
 }, 250000);
 
-it.concurrent.each(MAP_IDS.flatMap((id) => [[id, "L"], [id, "S"]] as [MapId, MapSize][]))("battle royale lands everyone and lays out loot on %s %s", async (map, size) => {
+it.concurrent.each(royaleMaps())("battle royale lands everyone and lays out loot on %s %s", async (map, size) => {
   const all = await start(3, { map, size, mode: "classic", squad: 1 });
   expect(all[0].state.loot.size).toBeGreaterThan(100);
   expect(all[0].state.zone.r).toBe(layoutOf(map, size).radius);

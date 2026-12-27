@@ -9,7 +9,7 @@ import { type Theme } from "./themes";
 export const zoneRing = { now: { value: new THREE.Vector4() } };
 
 export function makeTerrain(map: GameMap, tex: Textures, mask: THREE.Texture, q: QualitySpec, theme: Theme) {
-  const { n: N, cell: CELL, half: MAP_HALF, span } = map.grid, CHUNKS = map.size === "L" ? 10 : 8, H = map.heights, group = new THREE.Group();
+  const { n: N, cell: CELL, half: MAP_HALF, span } = map.grid, CHUNKS = { S: 8, L: 10, XL: 14, A: 8 }[map.size], H = map.heights, group = new THREE.Group();
   const at = (x: number, z: number) => H[Math.min(N - 1, Math.max(0, z)) * N + Math.min(N - 1, Math.max(0, x))];
   const mat = new THREE.MeshStandardMaterial({ roughness: 0.96, metalness: 0 });
   mat.onBeforeCompile = (s) => {

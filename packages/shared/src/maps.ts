@@ -1,12 +1,21 @@
 export type Place = [name: string, x: number, z: number, radius: number, blend: number];
-/** Royale maps come small and large. An arena map (A) has one size. */
-export type MapSize = "S" | "L" | "A";
-export const MAP_SIZES: Record<"S" | "L", { name: string; note: string }> = {
+/** Royale maps come small and large, one of them extra large instead. An arena map (A) has one size. */
+export type MapSize = "S" | "L" | "XL" | "A";
+export type RoyaleSize = Exclude<MapSize, "A">;
+export const MAP_SIZES: Record<RoyaleSize, { name: string; note: string }> = {
+  XL: { name: "Extra large", note: "More than 2000 m from north to south. Three islands with bridges between them. Bring a car." },
   L: { name: "Large", note: "About 1500 m across. Rivers, long bridges and more places. Bring a car." },
   S: { name: "Small", note: "About 500 m across. Everything is a short run away." },
 };
-export const isMapSize = (v: unknown): v is MapSize => v === "S" || v === "L" || v === "A";
+export const isMapSize = (v: unknown): v is MapSize => v === "S" || v === "L" || v === "XL" || v === "A";
 
+/** An island that joins a large map, drawn in metres round its own middle. */
+export interface Isle extends Pick<MapInfo, "land" | "bays" | "places" | "roads" | "trails" | "seed" | "blurb" | "features"> {
+  /** its middle, seen from the middle of the large map */
+  at: [x: number, z: number];
+  /** metres of water between the two; its coast follows that of the large map */
+  gap: number;
+}
 /** What a lobby needs to know about every map. The ground and buildings themselves come from worldgen.ts. */
 export interface MapInfo {
   name: string;
@@ -31,6 +40,8 @@ export interface MapInfo {
   lift: number;
   /** a small walled map for the modes with respawns, and how large it is inside */
   arena?: { w: number; d: number };
+  /** one more island beside the large map. Together they are the extra large one. */
+  isle?: Isle;
 }
 export const LARGE_RADIUS = 750;
 
@@ -46,6 +57,17 @@ const ROYALES = {
     ],
     roads: [[0, 1], [0, 2], [0, 3], [0, 4], [0, 5], [1, 6], [2, 6], [2, 3], [1, 4], [0, 7], [8, 4], [8, 5], [9, 4], [10, 2], [11, 5], [11, 3], [12, 6], [12, 1]], trails: [[3, 5], [0, 6], [7, 3], [9, 8]],
     river: { line: [[-330, -14], [-240, -16], [-170, -10], [-105, 2], [-62, 42], [-24, 86], [28, 104], [84, 88], [132, 50], [180, 22], [240, 14], [330, 10]], half: { L: 52 }, deep: { L: 8 }, bank: 40 },
+    // North of the two halves, across a strait with two bridges of its own.
+    isle: {
+      at: [0, -864], gap: 40, seed: 8413,
+      blurb: "Three big islands. The fort and the river lie in the south, and two long bridges lead north to an island with an airfield, a depot and farms.",
+      features: ["Three islands with two bridges over the river and two over the strait", "Fort with hangars and watchtowers", "Airfield and depot on the north island", "Radar station, container port and beaches"],
+      land: [[-100, 20, 345], [-430, 110, 340], [-640, 170, 230], [280, -110, 340], [590, 60, 250]], bays: [[80, -520, 110], [-760, -190, 130]],
+      places: [
+        ["Harrier Field", 10, -50, 48, 26], ["Skerry Point", 280, -340, 32, 24], ["Cape Merrow", 600, 70, 40, 26], ["Ferrow Depot", -300, -70, 38, 24], ["Thornfield", -90, 210, 34, 24], ["Bracken", -570, 190, 42, 26], ["Lowmoor", 330, -70, 32, 24],
+      ],
+      roads: [[0, 1], [0, 3], [0, 4], [6, 2], [0, 6], [3, 5], [4, 5], [1, 6]], trails: [[1, 2], [3, 4]],
+    },
   },
   valley: {
     name: "Green Valley", environment: "Farmland and forest",
@@ -129,6 +151,12 @@ const ARENAS = {
 export type RoyaleId = keyof typeof ROYALES;
 export type ArenaId = keyof typeof ARENAS;
 export type MapId = RoyaleId | ArenaId;
+/** Sizes a map comes in, the larger one last. */
+export const sizesOf = (id: MapId): MapSize[] => { const m: MapInfo = MAPS[id]; return m.arena ? ["A"] : m.isle ? ["S", "L", "XL"] : ["S", "L"]; };
+/** Every royale map in every size it comes in. */
+export const royaleMaps = () => MAP_IDS.flatMap((id) => sizesOf(id).map((size): [RoyaleId, RoyaleSize] => [id, size as RoyaleSize]));
+/** What is said about a map at one size. */
+export const aboutMap = (id: MapId, size: MapSize): Pick<MapInfo, "blurb" | "features"> => { const m: MapInfo = MAPS[id]; return (size === "XL" && m.isle) || m; };
 export const MAPS: Record<MapId, MapInfo> = { ...ROYALES, ...ARENAS };
 /** The islands a royale is played on, and the small maps of the other modes. */
 export const MAP_IDS = Object.keys(ROYALES) as RoyaleId[];
@@ -154,12 +182,43 @@ export interface Layout {
   river: { line: [number, number][]; half: number; deep: number; bank: number } | null;
 }
 const layouts = new Map<string, Layout>();
+/** How far south the large map moves to make room for its new island. A whole number of height samples. */
+export const ISLE_SHIFT = 310.4;
+/** The new island by itself, round its own middle. */
+export function isleLayout(id: MapId, m: Isle): Layout {
+  const main = layoutOf(id, "L"), inland = (x: number, z: number) => {
+    let d = -Infinity; const soft = 100;
+    for (const [lx, lz, lr] of m.land) { const e = lr - Math.hypot(x - lx, z - lz), k = Math.max(0, soft - Math.abs(d - e)) / soft; d = Math.max(d, e) + (k * k * soft) / 4; }
+    for (const [lx, lz, lr] of m.bays) d = Math.min(d, Math.hypot(x - lx, z - lz) - lr);
+    return Math.min(d, -main.inland(x + m.at[0], z + m.at[1]) - m.gap);
+  };
+  return { id, size: "L", ...reach(inland, 940), inland, scale: 1, lift: MAPS[id].lift, places: m.places, areas: m.places.map((p) => p[0]), roads: m.roads, trails: m.trails, river: null };
+}
+/** The furthest land in every direction, and how wide and deep it is. */
+function reach(inland: (x: number, z: number) => number, most: number) {
+  let radius = 0, x0 = 0, x1 = 0, z0 = 0, z1 = 0;
+  for (let i = 0; i < 180; i++) {
+    const cx = Math.cos((i * Math.PI) / 90), cz = Math.sin((i * Math.PI) / 90);
+    let far = most; while (far > 0 && inland(cx * far, cz * far) < 0) far -= 4;
+    radius = Math.max(radius, far); x0 = Math.min(x0, cx * far); x1 = Math.max(x1, cx * far); z0 = Math.min(z0, cz * far); z1 = Math.max(z1, cz * far);
+  }
+  return { radius: Math.round(radius), w: x1 - x0, d: z1 - z0 };
+}
+/** The large map as it always was, further south, with the new island north of it. */
+function joined(id: MapId, m: Isle): Layout {
+  const a = layoutOf(id, "L"), b = isleLayout(id, m), [bx, bz] = [m.at[0], m.at[1] + ISLE_SHIFT];
+  const inland = (x: number, z: number) => Math.max(a.inland(x, z - ISLE_SHIFT), b.inland(x - bx, z - bz));
+  const places = [...a.places.map(([n, x, z, r, e]): Place => [n, x, z + ISLE_SHIFT, r, e]), ...b.places.map(([n, x, z, r, e]): Place => [n, x + bx, z + bz, r, e])];
+  return { ...a, size: "XL", ...reach(inland, 1400), inland, places, areas: places.map((p) => p[0]), river: a.river && { ...a.river, line: a.river.line.map(([x, z]) => [x, z + ISLE_SHIFT]) } };
+}
 /** Tells two built maps apart. */
 export const mapKey = (id: MapId, size: MapSize) => `${id}-${size}`;
 export function layoutOf(id: MapId, size: MapSize = "L"): Layout {
   const key = mapKey(id, size), have = layouts.get(key);
   if (have) return have;
-  const m: MapInfo = MAPS[id], big = size === "L", n = big ? m.places.length : m.small, grown = (big ? LARGE_RADIUS : m.radius) / m.radius;
+  const m: MapInfo = MAPS[id];
+  if (size === "XL" && m.isle) { const both = joined(id, m.isle); layouts.set(key, both); return both; }
+  const big = size === "L", n = big ? m.places.length : m.small, grown = (big ? LARGE_RADIUS : m.radius) / m.radius;
   // City blocks have one size, so a larger city has more of them instead.
   const scale = id !== "urban" ? grown : 1, places = m.places.slice(0, n).map(([name, x, z, r, blend]): Place => [name, x * scale, z * scale, r, blend]);
   const both = (l: [number, number][]) => l.filter(([a, b]) => a < n && b < n), r = m.river, half = r?.half[size === "A" ? "S" : size];

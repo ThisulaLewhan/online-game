@@ -40,7 +40,7 @@ export interface NetLoot { kind: string; n: number; x: number; y: number; z: num
 export interface NetState extends MatchSettings {
   code: string; phase: LobbyInfo["phase"]; endAt: number; teamA: number; teamB: number; hostId: string; time: number; startAt: number; alive: number;
   zone: { x: number; z: number; r: number; nx: number; nz: number; nr: number; stage: number; shrinking: boolean; until: number };
-  hold: { x: number; y: number; z: number; r: number; team: number; fight: boolean; until: number };
+  hold: { x: number; y: number; z: number; r: number; team: number; fight: boolean; left: number };
   flight: Flight;
   players: Map<string, NetPlayer>;
   loot: Map<string, NetLoot>;

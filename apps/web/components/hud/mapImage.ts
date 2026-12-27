@@ -15,7 +15,7 @@ const hex = (tint: number, k: number, grey = 0) => { const m = ((tint >> 16) + (
 export function mapImage(map: GameMap): HTMLCanvasElement[] {
   const have = cache.get(map.key);
   if (have) return have;
-  const { chart, beach } = themeOf(map), { span, half, cell, n: N } = map.grid, touch = isTouch(), large = map.size === "L";
+  const { chart, beach } = themeOf(map), { span, half, cell, n: N } = map.grid, touch = isTouch(), large = map.size === "L" || map.size === "XL";
   const S = large ? (touch ? 2048 : 3072) : touch ? 1400 : 2048, k = S / span, p = (v: number) => (v + half) * k;
 
   // The ground is worked out on a coarser picture and stretched; everything with an edge is drawn at full size.

@@ -1,6 +1,6 @@
 import { Room, ServerError, type Client } from "@colyseus/core";
 import {
-  AMMO, BLEED_PER_S, BOOMS, BTN, CAN_FUEL, CAN_HP, COUNTDOWN_MS, DOOR, DOOR_HP, DOWN_HP, DROPPED_MS, HEAL_AMOUNT, HEAL_MS, HOLD_MS, HOLD_RADIUS, LEAVE_KICKED, LOADOUT_MS, LOAD_GRACE_MS, LOBBY_RECONNECT_S, LONGEST_MATCH_MS, MATCH_RECONNECT_S, MAX_HP,
+  AMMO, BLEED_PER_S, BOOMS, BTN, CAN_FUEL, CAN_HP, COUNTDOWN_MS, DOOR, DOOR_HP, DOWN_HP, DROPPED_MS, HEAL_AMOUNT, HEAL_MS, HARM, HOLD_RADIUS, HOLD_WORTH, LEAVE_KICKED, LOADOUT_MS, LOAD_GRACE_MS, LOBBY_RECONNECT_S, LONGEST_MATCH_MS, MATCH_RECONNECT_S, MAX_HP,
   MAX_PLAYERS, MAX_REWIND_MS, MODE, MODES, PATCH_MS, READY_MS, REFUEL_MS, RESTOCK_MS, REVIVE_HP, REVIVE_MS, REVIVE_RANGE, RIDE_RANGE, SERVER_ERR, SMOKE_MS, SPAWN_SAFE_MS, STEP_DT, SUNK, THROWS, TEAM_NAMES, TICK_HZ, WEAPONS, ZONE_STAGES, allowedGuns, blastAt, byRank, canReach, canUseDoor, cleanLoadout, cleanNickname, damageAt, driveSpeed, exposure, heightOf, nadeStep, throwFrom, zonePace,
   CRATE, DROP_FALL_MS, DROP_LEAD_MS, DROWN_DPS, EMOTES, ZONE_REVEAL, crateBox, dropSeconds, planDrops, flightAt, heatNow, heatUp, nextTeam, planFlight, seatTeam, teamGap, fallDamage, goalOf, getWorld, mapKey, LADDER, RESPAWN_S, mayDrop, rulesOf, isAmmo, isWeapon, makeRng, mergeSettings, pelletDirs, planZones, shotOrigin, spreadFor, zoneAt,
   type AckMsg, type BoomKind, type BoomMsg, type DropWhat, type FireMsg, type KillCause, type Nade, type NadeMsg, type ThrowMsg, type UseMsg, type GameModeId, type GunId, type KillMsg, type MapId, type MapSize, type MatchSettings, type Phase, type ResultMsg, type ResultRow, type ShotMsg, type SpawnMsg, type World, type ZoneCircle,
@@ -289,7 +289,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
       if (m.inv) Object.assign(c.inv, m.inv);
       if (m.state) Object.assign(c.state, m.state);
       if (m.points) [this.state.teamA, this.state.teamB] = m.points;
-      if (m.moveHold) this.state.hold.until = this.now;
+      if (m.moveHold) this.moveHold();
       if (m.crate) this.sendDrop(this.now);
       if (m.loot) dropLoot(this.state, this.world, m.loot[0], m.loot[1], m.loot[2], m.loot[3], m.loot[4]);
       if (m.car) this.garage.add(m.car[0], m.car[1], m.car[2], m.car[3], m.car[4] ?? 0, m.car[5] ?? 80);
@@ -363,7 +363,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     this.garage.leave(c);
     c.publish();
     // Jumping out at speed hurts.
-    if (speed > 8 && c.state.alive) this.hurt(c, (speed - 8) * 5, null, "fall", c.move.x, c.move.z);
+    if (speed > 8 && c.state.alive) this.hurt(c, (speed - 8) * 5 * HARM, null, "fall", c.move.x, c.move.z);
   }
 
   /** Reviving and refuelling go on for as long as the player stays where they are. */
@@ -439,7 +439,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     const doors: number[] = [];
     world.map.doors.forEach((d, i) => {
       if (world.doors[i] === DOOR.GONE || Math.abs(d.x - x) > r || Math.abs(d.z - z) > r) return;
-      const dist = Math.hypot(d.x - x, d.y + 1 - oy, d.z - z), dmg = blastAt(k, dist) * 1.6;
+      const dist = Math.hypot(d.x - x, d.y + 1 - oy, d.z - z), dmg = (blastAt(k, dist) / HARM) * 1.6;
       if (dmg < 20) return;
       const l = dist || 1, t = world.raycast(x, oy, z, (d.x - x) / l, (d.y + 1 - oy) / l, (d.z - z) / l, l);
       if (t >= l - 0.5 || world.hitDoor() === i) { this.doorHp.set(i, (this.doorHp.get(i) ?? DOOR_HP) - dmg); if (this.doorHp.get(i)! <= 0) doors.push(i); }
@@ -450,7 +450,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     for (const i of world.weakNear(x, z, r * 0.5)) { const w = world.weakAt(i)!; if (Math.abs(w.y - y) < r * 0.5 && world.setWeak(i, true)) s.broken.set(String(i), 1); }
     for (const v of this.garage.all.values()) {
       if (v === own || v.hp <= 0) continue;
-      const d = Math.max(0, Math.hypot(v.drive.x - x, v.drive.y + 0.5 - oy, v.drive.z - z) - v.def.half[0]), dmg = blastAt(k, d) * 2.4;
+      const d = Math.max(0, Math.hypot(v.drive.x - x, v.drive.y + 0.5 - oy, v.drive.z - z) - v.def.half[0]), dmg = (blastAt(k, d) / HARM) * 2.4;
       if (dmg > 0) this.hurtVehicle(v, dmg, by);
     }
     s.loot.forEach((l, lid) => { if (l.kind === "fuelcan" && Math.hypot(l.x - x, l.y - y, l.z - z) < r * 0.75) this.popCan(lid, by, 120 + this.rng.next() * 160); });
@@ -496,7 +496,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
           if (dx * d.vx + dz * d.vz <= 0 || (driver && driver !== q && this.friends(driver, q))) continue;
           q.bumped = now + 700;
           q.move.vx += d.vx * 0.7; q.move.vz += d.vz * 0.7; q.move.vy = 2.5; q.move.grounded = false;
-          const dealt = this.hurt(q, (speed - RUN_OVER) * 8 + 12, driver, "crash", d.x, d.z);
+          const dealt = this.hurt(q, ((speed - RUN_OVER) * 8 + 12) * HARM, driver, "crash", d.x, d.z);
           if (driver && dealt) driver.client.send("hit", { dmg: dealt, head: false, killed: !q.state.alive, down: q.move.down, x: q.move.x, y: q.move.y + 1, z: q.move.z });
         }
       }
@@ -507,7 +507,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
   private crash(v: Vehicle, hit: number) {
     if (hit < CRASH) return;
     this.hurtVehicle(v, (hit - CRASH) * 16 + 10, null);
-    if (hit > 11) for (const id of v.seats()) { const c = this.combatants.get(id); if (c?.state.alive && this.phase === "playing") this.hurt(c, (hit - 11) * 5, null, "crash", v.drive.x, v.drive.z); }
+    if (hit > 11) for (const id of v.seats()) { const c = this.combatants.get(id); if (c?.state.alive && this.phase === "playing") this.hurt(c, (hit - 11) * 5 * HARM, null, "crash", v.drive.x, v.drive.z); }
   }
 
   private startBlocker(): string | null {
@@ -542,7 +542,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     this.litter = [];
     s.teamA = s.teamB = 0;
     s.endAt = s.duration && !mode.royale ? s.startAt + s.duration * 60000 * TIME_SCALE : 0;
-    if (mode.royale) { this.garage.scatter(rng, Math.round(world.map.size === "L" ? 18 : 8)); scatterLoot(s, world, rng, mode.lootFill, this.guns); }
+    if (mode.royale) { this.garage.scatter(rng, { S: 8, L: 18, XL: 28, A: 0 }[world.map.size]); scatterLoot(s, world, rng, mode.lootFill, this.guns); }
     else {
       // The wall holds everybody in, so this only has to be larger than the map.
       this.arena = { x: 0, z: 0, r: world.map.radius + 20 }; s.loot.clear();
@@ -550,7 +550,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     }
     const list = [...this.combatants.values()].filter((c) => c.state.connected);
     this.holdFor = 0; s.hold.r = 0; s.hold.team = -1; s.hold.fight = false;
-    if (s.mode === "hold") this.moveHold(s.startAt);
+    if (s.mode === "hold") this.moveHold();
     Object.assign(s.flight, mode.royale ? planFlight(rng, world.map.radius, s.startAt, TIME_SCALE) : { ms: 0 });
     const seat = flightAt(s.flight, s.startAt);
     // Everyone starts out dead so that spawn points only avoid players who are already placed.
@@ -630,15 +630,14 @@ export class BattleRoom extends Room<{ state: RoomState }> {
   private pick<T>(list: T[]) { return list[Math.floor(this.rng.next() * list.length)]; }
 
   /** Moves the zone of Hold the zone to another of the map's spots. The first one is in the middle. */
-  private moveHold(now: number) {
+  private moveHold() {
     const h = this.state.hold, all = this.world.map.holds!, at = h.r ? this.pick(all.filter((p) => Math.hypot(p[0] - h.x, p[2] - h.z) > 1)) : all[0];
-    h.x = at[0]; h.y = at[1]; h.z = at[2]; h.r = HOLD_RADIUS; h.team = -1; h.fight = false; h.until = now + HOLD_MS;
+    h.x = at[0]; h.y = at[1]; h.z = at[2]; h.r = HOLD_RADIUS; h.team = -1; h.fight = false; h.left = HOLD_WORTH;
     this.holdFor = 0;
   }
-  /** A point for every full second one team has the spot to itself. */
-  private runHold(now: number, ms: number) {
+  /** Every full second one team has the spot to itself is a point for it, and one less for the other team. */
+  private runHold(ms: number) {
     const s = this.state, h = s.hold;
-    if (now >= h.until) this.moveHold(now);
     const on = [...this.combatants.values()].filter((c) => c.state.alive && !c.move.down && !c.state.ride && Math.hypot(c.move.x - h.x, c.move.z - h.z) < h.r && Math.abs(c.move.y - h.y) < 7);
     const fight = new Set(on.map((c) => c.state.team)).size > 1, team = on.length && !fight ? on[0].state.team : -1;
     if (h.fight !== fight) h.fight = fight;
@@ -647,9 +646,10 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     this.holdFor += ms;
     if (this.holdFor < 1000) return;
     this.holdFor -= 1000;
-    if (team) s.teamB++; else s.teamA++;
+    if (team) { s.teamB++; s.teamA = Math.max(0, s.teamA - 1); } else { s.teamA++; s.teamB = Math.max(0, s.teamB - 1); }
     for (const c of on) c.state.score = Math.min(255, c.state.score + 1);
     if (this.goal && Math.max(s.teamA, s.teamB) >= this.goal) this.finish("score");
+    else if (--h.left <= 0) this.moveHold();
   }
 
   private restock() {
@@ -665,7 +665,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
       if (c.state.safe && now >= c.safeUntil) c.state.safe = false;
       if (c.state.backAt && now >= c.state.backAt) this.enterArena(c, true);
       // Out of trouble for a while, health comes back by itself.
-      if (c.state.alive && c.state.hp < MAX_HP && now >= c.hurtAt + MEND_AFTER_MS && now >= c.mendAt) { c.state.hp = Math.min(MAX_HP, c.state.hp + 3); c.mendAt = now + 250; }
+      if (c.state.alive && c.state.hp < MAX_HP && now >= c.hurtAt + MEND_AFTER_MS && now >= c.mendAt) { c.state.hp = Math.min(MAX_HP, c.state.hp + 5); c.mendAt = now + 250; }
     }
     while (this.litter.length && this.litter[0][1] <= now) this.state.loot.delete(this.litter.shift()![0]);
     if (this.mode.respawns && now >= this.restockAt) this.restock();
@@ -710,7 +710,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
       if (this.phase === "playing") this.runNades(now, ms);
       if (this.phase === "playing" && this.mode.teams) this.sweepTeams();
       if (this.phase === "playing" && !this.mode.royale) this.runArena(now);
-      if (this.phase === "playing" && s.mode === "hold") this.runHold(now, ms);
+      if (this.phase === "playing" && s.mode === "hold") this.runHold(ms);
       if (this.phase === "playing" && now >= this.gatherAt) {
         this.gatherAt = now + 150;
         for (const c of this.combatants.values()) {
