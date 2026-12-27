@@ -73,10 +73,11 @@ export function block(b: Builder, mat: MatId, tint: number) {
   const w = 11, d = 8.4, y = 0.3, h = 3, t = 0.26;
   b.box(0, -1.5, 0, w + 0.4, 1.5 + y, d + 0.4, "concrete", 0xc2beb5);
   const win = (at: number): [number, number, number, number] => [at, 1.4, 0.95, 2.3];
-  b.wall("x", -d / 2, -w / 2, w / 2, y, h, t, mat, tint, [win(-3.4), [0, 1.5, 0, 2.3], win(3.4)]);
-  b.wall("x", d / 2, -w / 2, w / 2, y, h, t, mat, tint, [win(-3.4), win(0)]);
-  b.wall("z", -w / 2, -d / 2 + t / 2, d / 2 - t / 2, y, h, t, mat, tint, [win(0)]);
-  b.wall("z", w / 2, -d / 2 + t / 2, d / 2 - t / 2, y, h, t, mat, tint, [[-1.8, 1.4, 0, 2.3]]);
+  // the walls reach up to the next storey, or daylight comes in where the stairs leave the floor open
+  b.wall("x", -d / 2, -w / 2, w / 2, y, h + 0.19, t, mat, tint, [win(-3.4), [0, 1.5, 0, 2.3], win(3.4)]);
+  b.wall("x", d / 2, -w / 2, w / 2, y, h + 0.19, t, mat, tint, [win(-3.4), win(0)]);
+  b.wall("z", -w / 2, -d / 2 + t / 2, d / 2 - t / 2, y, h + 0.19, t, mat, tint, [win(0)]);
+  b.wall("z", w / 2, -d / 2 + t / 2, d / 2 - t / 2, y, h + 0.19, t, mat, tint, [[-1.8, 1.4, 0, 2.3]]);
   // stairs hug the back wall, climbing toward +x
   const sz = d / 2 - t / 2 - 0.75, sx = -0.9;
   const f2 = y + h + 0.2;
@@ -102,7 +103,7 @@ export function block(b: Builder, mat: MatId, tint: number) {
   }
   b.prop("table", -3.6, y, 1.2); b.box(-3.6, y, 1.2, 1.4, 0.78, 0.8, "planks", 0xffffff, { vis: false });
   b.prop("shelf", 4.7, y, 1.4, Math.PI / 2); b.box(4.7, y, 1.4, 0.5, 1.9, 1.6, "planks", 0xffffff, { vis: false });
-  sofa(b, -4.2, -2.2, f2, Math.PI / 2, 0x5a6474); closet(b, -4.7, 1.6, f2, Math.PI / 2); desk(b, 3.4, -2.6, f2, 0); chair(b, 3.4, -1.7, f2, 0); locker(b, 4.9, 0, f2, -Math.PI / 2); chair(b, -2.5, 1.2, y, 1.6);
+  sofa(b, -4.2, -2.2, f2, Math.PI / 2, 0x5a6474); closet(b, -2.35, -2.7, f2, -Math.PI / 2); desk(b, 3.4, -2.6, f2, 0); chair(b, 3.4, -1.7, f2, 0); locker(b, 4.9, 1.9, f2, -Math.PI / 2); chair(b, -2.5, 1.2, y, 1.6);
   b.loot(-3.4, y, -1.8); b.loot(2.4, y, -1.2); b.loot(4.2, y, 3);
   b.loot(-3.6, f2, 0); b.loot(2.6, f2, -1.6); b.loot(4.4, f2, 2.8); b.loot(0, top + 0.25, 0);
 }
@@ -121,7 +122,7 @@ export function barracks(b: Builder) {
   for (const x of [-7, -4.4, -1.4]) {
     b.prop("bed", x, y, 2.6); b.box(x, y, 2.6, 2.0, 0.55, 1.05, "planks", 0xffffff, { vis: false });
   }
-  locker(b, 3.2, 2.9, y, Math.PI); locker(b, 4.3, 2.9, y, Math.PI); desk(b, 5.4, -2.6, y, 0); chair(b, 5.4, -1.7, y, 0.2);
+  locker(b, 4.5, 2.9, y, Math.PI); locker(b, 8, -2.2, y, -Math.PI / 2); desk(b, 5.4, -2.6, y, 0); chair(b, 5.4, -1.7, y, 0.2);
   b.prop("shelf", 7.6, y, 2.9); b.box(7.6, y, 2.9, 1.6, 1.9, 0.5, "planks", 0xffffff, { vis: false });
   b.loot(-6, y, -1.6); b.loot(-2.6, y, 0.4); b.loot(4.4, y, 1.6); b.loot(6.6, y, -1.8);
 }
@@ -157,7 +158,8 @@ export function container(b: Builder, tint: number) {
   for (const sz of [-1, 1]) for (const y of [0, 2.5]) b.box(0, y, sz * 1.18, 6.1, 0.16, 0.14, "metal", tint, { solid: false });
 }
 
-export function crates(b: Builder) {
+export function crates(b: Builder) { b.weak(() => pile(b)); }
+function pile(b: Builder) {
   const c = (x: number, y: number, z: number, s: number, yaw: number) => {
     b.box(x, y, z, s, s, s, "planks", 0xd8b98a, { yaw });
     for (const e of [-1, 1]) {
@@ -387,7 +389,7 @@ export function tent(b: Builder) {
 export function shed(b: Builder, w = 10, d = 6) {
   for (const x of [-w / 2 + 0.2, 0, w / 2 - 0.2]) for (const z of [-d / 2 + 0.2, d / 2 - 0.2]) b.box(x, -0.5, z, 0.24, 3.7, 0.24, "planks", 0x9c8563);
   b.gable(w + 0.8, 3.2, 1.3, d + 1, "corrugated", 0x9c9a90, "planks", 0xb09a7c);
-  b.box(0, 0, d / 2 - 0.1, w - 0.4, 1.3, 0.1, "planks", 0xb09a7c);
+  b.weak(() => b.box(0, 0, d / 2 - 0.1, w - 0.4, 1.3, 0.1, "planks", 0xb09a7c));
   logs(b, -w / 4, 0.6, 0); crates(b.at(w / 4, 0.4)); b.loot(0, 0, -0.6); b.loot(w / 2 - 1.2, 0, -1.4);
 }
 
@@ -406,10 +408,10 @@ export function tenement(b: Builder, n: number, mat: MatId, tint: number) {
   const win = (at: number): Hole => [at, 1.4, 0.95, 2.3];
   for (let f = 0; f < n; f++) {
     const y = y0 + f * H, side = f % 2 ? 1 : -1;
-    b.wall("x", -d / 2, -w / 2, w / 2, y, 3, t, mat, tint, f === 0 ? [win(-5), win(-2.4), [0, 1.5, 0, 2.3], win(2.4), win(5)] : [win(-5), win(-2.4), f % 2 ? [0, 1.2, 0, 2.25] : win(0), win(2.4), win(5)]);
+    b.wall("x", -d / 2, -w / 2, w / 2, y, 3.19, t, mat, tint, f === 0 ? [win(-5), win(-2.4), [0, 1.5, 0, 2.3], win(2.4), win(5)] : [win(-5), win(-2.4), f % 2 ? [0, 1.2, 0, 2.25] : win(0), win(2.4), win(5)]);
     if (f % 2) balcony(b, 0, -d / 2 - t / 2, y, 4.2);
-    b.wall("x", d / 2, -w / 2, w / 2, y, 3, t, mat, tint, f === 0 ? [[3.6, 1.4, 0, 2.3]] : [win(-side * 4), win(-side * 1.4)]);
-    for (const s of [-1, 1]) b.wall("z", (s * w) / 2, -d / 2 + t / 2, d / 2 - t / 2, y, 3, t, mat, tint, [win(-2.2)]);
+    b.wall("x", d / 2, -w / 2, w / 2, y, 3.19, t, mat, tint, f === 0 ? [[3.6, 1.4, 0, 2.3]] : [win(-side * 4), win(-side * 1.4)]);
+    for (const s of [-1, 1]) b.wall("z", (s * w) / 2, -d / 2 + t / 2, d / 2 - t / 2, y, 3.19, t, mat, tint, [win(-2.2)]);
     b.wall("z", 0.8 * side, -d / 2 + t / 2, 0.9, y, 3, 0.16, "plaster", 0xdcd8cc, [[-0.6, 1.3, 0, 2.2]]);
     b.wall("x", 1.4, -w / 2 + t / 2, w / 2 - t / 2, y, 3, 0.16, "plaster", 0xdcd8cc, [[-3.4, 1.4, 0, 2.2], [3.4, 1.4, 0, 2.2]]);
     // stairs to the next level
@@ -458,7 +460,7 @@ export function mudhouse(b: Builder, w: number, d: number) {
   const r = b.rng, y = 0.25, h = 2.95, t = 0.4, tint = r.pick([0xe8cfa6, 0xdfc094, 0xf0dcb8]), win = (at: number): Hole => [at, 1.35, 0.95, 2.3];
   b.box(0, -1.5, 0, w + 0.2, 1.5 + y, d + 0.2, "concrete", 0xc9ab7e);
   b.wall("x", -d / 2, -w / 2, w / 2, y, h, t, "concrete", tint, [win(-w / 4), [w / 5, 1.35, 0, 2.25]]);
-  b.wall("x", d / 2, -w / 2, w / 2, y, h, t, "concrete", tint, [[-w / 5, 1.35, 0, 2.25], win(w / 4)]);
+  b.wall("x", d / 2, -w / 2, w / 2, y, h, t, "concrete", tint, [[-w / 5, 1.35, 0, 2.25]]);
   b.wall("z", -w / 2, -d / 2 + t / 2, d / 2 - t / 2, y, h, t, "concrete", tint, [win(0)]); b.wall("z", w / 2, -d / 2 + t / 2, d / 2 - t / 2, y, h, t, "concrete", tint, [win(0.4)]);
   b.wall("z", 0, -d / 2 + t / 2, d / 2 - t / 2, y, h, 0.2, "concrete", 0xead9b8, [[-0.4, 1.3, 0, 2.2]]);
   const top = y + h + 0.2;

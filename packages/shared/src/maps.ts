@@ -1,10 +1,11 @@
 export type Place = [name: string, x: number, z: number, radius: number, blend: number];
-export type MapSize = "S" | "L";
-export const MAP_SIZES: Record<MapSize, { name: string; note: string }> = {
-  L: { name: "Large", note: "1500 m across. Rivers, long bridges and more places. Bring a car." },
+/** Royale maps come small and large. An arena map (A) has one size. */
+export type MapSize = "S" | "L" | "A";
+export const MAP_SIZES: Record<"S" | "L", { name: string; note: string }> = {
+  L: { name: "Large", note: "About 1500 m across. Rivers, long bridges and more places. Bring a car." },
   S: { name: "Small", note: "About 500 m across. Everything is a short run away." },
 };
-export const isMapSize = (v: unknown): v is MapSize => v === "S" || v === "L";
+export const isMapSize = (v: unknown): v is MapSize => v === "S" || v === "L" || v === "A";
 
 /** What a lobby needs to know about every map. The ground and buildings themselves come from worldgen.ts. */
 export interface MapInfo {
@@ -13,8 +14,11 @@ export interface MapInfo {
   blurb: string;
   features: string[];
   seed: number;
-  /** playable radius in metres of the small map. Places, rivers and ground shapes are drawn for this size. */
+  /** half the width of the small map in metres. Places, rivers and ground shapes are drawn for this size. */
   radius: number;
+  /** outline of the island at that size: circles of land that melt into one, and circles of sea bitten out of it */
+  land: [x: number, z: number, r: number][];
+  bays: [x: number, z: number, r: number][];
   /** [name, x, z, radius, blend]. The first `small` of them are on the small map. */
   places: Place[];
   small: number;
@@ -25,15 +29,17 @@ export interface MapInfo {
   river?: { line: [number, number][]; half: Partial<Record<MapSize, number>>; deep: Partial<Record<MapSize, number>>; bank: number };
   /** hills of the large map are this many times higher */
   lift: number;
+  /** a small walled map for the modes with respawns, and how large it is inside */
+  arena?: { w: number; d: number };
 }
 export const LARGE_RADIUS = 750;
 
-export const MAPS = {
+const ROYALES = {
   island: {
     name: "Military Island", environment: "Coastal military",
     blurb: "A walled fort in the middle, villages along the coast and a river that cuts the island in two.",
     features: ["Fort with hangars and watchtowers", "Bunkers and an abandoned garrison", "Radar station on the north hill", "Beaches, pine forest and a container port"],
-    seed: 7741, radius: 288, small: 7, lift: 1.5,
+    seed: 7741, radius: 288, land: [[0, 0, 200], [112, -160, 108], [-186, -70, 102], [178, 92, 104], [-58, 172, 100], [0, 90, 150]], bays: [[-84, -290, 66], [272, -10, 58], [78, 262, 66], [-272, 84, 54]], small: 7, lift: 1.5,
     places: [
       ["Fort Kestrel", 5, -15, 58, 34], ["Marrow", -130, 68, 42, 26], ["Saltby", 98, 122, 38, 26], ["Dunmoor Farm", 142, -62, 34, 24], ["Old Garrison", -128, -88, 32, 24], ["Radar Hill", 28, -165, 20, 22], ["South Landing", -28, 172, 27, 20],
       ["Halden", 62, 35, 34, 24], ["Quarry Camp", -54, -156, 27, 22], ["Westhaven", -196, -62, 36, 26], ["Eastwick", 186, 80, 40, 26], ["Port Farrow", 104, -160, 40, 26], ["Fisher's Row", -98, 158, 32, 24],
@@ -45,7 +51,7 @@ export const MAPS = {
     name: "Green Valley", environment: "Farmland and forest",
     blurb: "A deep river between wooded hills, crossed by long bridges. Tall grass and hedgerows hide anyone willing to crawl.",
     features: ["Fields of tall grass", "A river you have to swim or cross by bridge", "Villages, a chapel and a mill", "Dense forest on both slopes"],
-    seed: 5210, radius: 250, small: 7, lift: 1.35,
+    seed: 5210, radius: 250, land: [[0, 0, 185], [-90, -140, 108], [80, -130, 118], [-135, 20, 114], [135, 60, 116], [0, 140, 110], [90, 130, 100]], bays: [[-210, 166, 74], [222, 222, 66], [-240, -92, 52], [246, -60, 50]], small: 7, lift: 1.35,
     places: [
       ["Ashford", -70, 10, 42, 24], ["Mill Crossing", 10, -95, 30, 22], ["Cooper's Farm", 86, 70, 34, 24], ["Chapel Hill", -120, -110, 26, 24], ["Timber Yard", 130, -24, 30, 24], ["Long Meadow", -64, 130, 34, 24], ["South Ford", -30, 184, 26, 20],
       ["Riverside", 58, 2, 34, 22], ["Eastfield", 66, -158, 28, 24], ["Westmoor", -176, 16, 34, 26], ["Hollow Farm", 172, 78, 34, 24], ["Northgate", -96, -188, 34, 24], ["Kiln Works", 132, -108, 36, 26], ["Southbank", 82, 162, 36, 24],
@@ -57,7 +63,7 @@ export const MAPS = {
     name: "Desert Outpost", environment: "Desert",
     blurb: "Open sand between compounds, so crossing takes timing. Long shots pay off here.",
     features: ["Khadra, a mud-brick town with roof access", "Airstrip and warehouse depot", "Ruined fort", "Mesas, boulders and a wide river lined with palms"],
-    seed: 3307, radius: 240, small: 6, lift: 1.4,
+    seed: 3307, radius: 240, land: [[0, 0, 180], [144, -144, 98], [154, 20, 96], [-146, 80, 100], [60, 160, 88], [-90, -136, 102]], bays: [[-244, -12, 48], [36, -282, 64], [-64, 262, 58], [256, 118, 54]], small: 6, lift: 1.4,
     places: [
       ["Khadra", 0, 10, 46, 26], ["Depot 9", 125, -60, 38, 24], ["Qasr Ruins", -130, -70, 34, 24], ["Airstrip", -95, 108, 48, 26], ["Fuel Stop", 110, 92, 28, 22], ["Rock Gate", 15, -152, 28, 24],
       ["Wadi Camp", -74, -150, 27, 24], ["Tarif", 22, 132, 34, 24], ["Salt Works", -178, 66, 38, 26], ["Bir Nakhla", 158, 18, 34, 24], ["Refinery", 140, -142, 40, 26], ["Caravan Halt", 56, 194, 34, 24],
@@ -69,7 +75,7 @@ export const MAPS = {
     name: "Urban Warfare", environment: "Abandoned city",
     blurb: "City blocks at close range. Clear flats room by room or cross between roofs on plank bridges.",
     features: ["Flats with stairs up to every roof", "Plank bridges between rooftops", "Hospital, market hall and rail yard", "On the large map, a river through the city and open outskirts"],
-    seed: 9120, radius: 240, small: 6, lift: 1,
+    seed: 9120, radius: 252, land: [[0, 0, 220], [128, 104, 118], [-128, 104, 118], [128, -104, 118], [-128, -104, 118]], bays: [], small: 6, lift: 1,
     places: [
       ["Central Square", 0, 0, 36, 0], ["Station Road", 92, -46, 36, 0], ["Old Quarter", -92, 46, 36, 0], ["Market Hall", 0, 92, 36, 0], ["Hospital", -46, -92, 36, 0], ["Rail Yard", 92, 92, 36, 0],
       ["Docks", 46, 276, 36, 0], ["Power Station", -276, -92, 36, 0], ["Northfield", 138, -322, 36, 0], ["East Heights", 322, 46, 36, 0], ["Southbank", -184, 322, 36, 0],
@@ -81,7 +87,7 @@ export const MAPS = {
     name: "Mountain Base", environment: "Alpine",
     blurb: "A base on a snow-capped summit with roads winding up to it. Whoever holds the top sees everything below.",
     features: ["Summit station with sniper lookouts", "Concrete tunnel hall", "Cliff barracks and cable depot", "Pine forest below the snow line, and a cold river round the summit"],
-    seed: 1864, radius: 240, small: 6, lift: 1.5,
+    seed: 1864, radius: 240, land: [[0, 0, 180], [160, 24, 92], [-30, -150, 96], [60, 146, 100], [-136, 0, 98], [114, -104, 104]], bays: [[-150, 210, 76], [212, 188, 62], [126, -276, 72], [-226, -172, 60]], small: 6, lift: 1.5,
     places: [
       ["Summit Station", 10, -20, 30, 30], ["Cliff Barracks", -118, 44, 36, 26], ["Tunnel Gate", 108, 78, 32, 26], ["Pine Camp", -72, -136, 28, 24], ["Cable Depot", 122, -98, 34, 24], ["Signal Ridge", -14, 146, 24, 24],
       ["Lowerfell", 28, -158, 34, 26], ["Lodge", -146, -62, 27, 24], ["Quarry", 186, 34, 34, 26], ["Frostholm", -62, -62, 34, 26], ["Hangar North", -30, -196, 34, 24], ["South Pass", 62, 172, 32, 24],
@@ -90,14 +96,53 @@ export const MAPS = {
     river: { line: [[-330, -10], [-240, -14], [-170, -8], [-110, -2], [-70, 20], [-42, 66], [6, 92], [50, 82], [76, 36], [104, -14], [160, -34], [240, -26], [330, -20]], half: { L: 46 }, deep: { L: 8 }, bank: 80 },
   },
 } satisfies Record<string, MapInfo>;
-export type MapId = keyof typeof MAPS;
-export const MAP_IDS = Object.keys(MAPS) as MapId[];
+
+const small = (w: number, d: number, radius: number, name: string) => ({ radius, land: [], bays: [], small: 1, places: [[name, 0, 0, Math.round(Math.max(w, d) / 2), 0] as Place], roads: [], trails: [], lift: 1, arena: { w, d } });
+/** Small maps, built for one kind of fight each. Their buildings are laid out in arenas.ts. */
+const ARENAS = {
+  depot: {
+    ...small(80, 52, 52, "Freight Yard"), name: "Freight Yard", environment: "Container yard", seed: 311,
+    blurb: "A loading hall between two rows of containers. Go through the hall or round it on either side.",
+    features: ["Three ways across", "A base at each end", "Two offices with roofs to climb", "Stacked containers"],
+  },
+  ruins: {
+    ...small(92, 68, 56, "Temple Ruins"), name: "Temple Ruins", environment: "Jungle ruins", seed: 523,
+    blurb: "A stepped temple with a passage right through it, and fallen walls in tall grass on every side.",
+    features: ["Stairs to the top of the temple", "A passage under it", "Broken walls and arches", "Tall grass to crawl through"],
+  },
+  library: {
+    ...small(52, 34, 42, "Old Library"), name: "Old Library", environment: "Indoors", seed: 877,
+    blurb: "One great hall under a broken roof. Rows of shelves below, a gallery all the way round above.",
+    features: ["Left, middle and right aisle", "Four stairs up to the gallery", "Close range everywhere"],
+  },
+  town: {
+    ...small(100, 72, 66, "Market Town"), name: "Market Town", environment: "Small town", seed: 640,
+    blurb: "Streets, shops and flats round a market square. Five spots worth holding.",
+    features: ["Market square in the middle", "Flats with balconies and roofs", "Two back yards", "Every building can be entered"],
+  },
+  range: {
+    ...small(168, 104, 96, "Dry Gulch"), name: "Dry Gulch", environment: "Desert canyon", seed: 952,
+    blurb: "A long hollow with lookouts on the slopes around it. Little cover in the middle and long shots everywhere.",
+    features: ["Watchtowers and hides on the rim", "Ruins and wrecks down in the hollow", "Shots of up to 160 m"],
+  },
+} satisfies Record<string, MapInfo>;
+export type RoyaleId = keyof typeof ROYALES;
+export type ArenaId = keyof typeof ARENAS;
+export type MapId = RoyaleId | ArenaId;
+export const MAPS: Record<MapId, MapInfo> = { ...ROYALES, ...ARENAS };
+/** The islands a royale is played on, and the small maps of the other modes. */
+export const MAP_IDS = Object.keys(ROYALES) as RoyaleId[];
+export const ARENA_IDS = Object.keys(ARENAS) as ArenaId[];
 
 /** One map at one size, in metres. */
 export interface Layout {
   id: MapId; size: MapSize;
-  /** playable radius */
+  /** nothing goes further from the middle than this. All land is inside. */
   radius: number;
+  /** size of the island from west to east and from north to south */
+  w: number; d: number;
+  /** how far inland a point lies before the waves shape the shore, negative at sea */
+  inland(x: number, z: number): number;
   /** ground shapes, places and roads are laid out this many times larger than drawn; buildings are not */
   scale: number;
   lift: number;
@@ -114,15 +159,31 @@ export const mapKey = (id: MapId, size: MapSize) => `${id}-${size}`;
 export function layoutOf(id: MapId, size: MapSize = "L"): Layout {
   const key = mapKey(id, size), have = layouts.get(key);
   if (have) return have;
-  const m: MapInfo = MAPS[id], big = size === "L", n = big ? m.places.length : m.small, radius = big ? LARGE_RADIUS : m.radius;
+  const m: MapInfo = MAPS[id], big = size === "L", n = big ? m.places.length : m.small, grown = (big ? LARGE_RADIUS : m.radius) / m.radius;
   // City blocks have one size, so a larger city has more of them instead.
-  const scale = big && id !== "urban" ? radius / m.radius : 1, places = m.places.slice(0, n).map(([name, x, z, r, blend]): Place => [name, x * scale, z * scale, r, blend]);
-  const both = (l: [number, number][]) => l.filter(([a, b]) => a < n && b < n), r = m.river, half = r?.half[size];
+  const scale = id !== "urban" ? grown : 1, places = m.places.slice(0, n).map(([name, x, z, r, blend]): Place => [name, x * scale, z * scale, r, blend]);
+  const both = (l: [number, number][]) => l.filter(([a, b]) => a < n && b < n), r = m.river, half = r?.half[size === "A" ? "S" : size];
+  const inland = (x: number, z: number) => {
+    const px = x / grown, pz = z / grown, soft = 34;
+    let d = -Infinity;
+    for (const [lx, lz, lr] of m.land) { const e = lr - Math.hypot(px - lx, pz - lz), k = Math.max(0, soft - Math.abs(d - e)) / soft; d = Math.max(d, e) + (k * k * soft) / 4; }
+    for (const [lx, lz, lr] of m.bays) d = Math.min(d, Math.hypot(px - lx, pz - lz) - lr);
+    return d * grown;
+  };
+  // The furthest land there is, in every direction.
+  let radius = m.arena ? m.radius : 0, w = m.arena?.w ?? 0, d = m.arena?.d ?? 0;
+  if (!m.arena) for (let i = 0; i < 180; i++) {
+    const cx = Math.cos((i * Math.PI) / 90), cz = Math.sin((i * Math.PI) / 90);
+    let far = m.radius * 1.5 * grown; while (far > 0 && inland(cx * far, cz * far) < 0) far -= 2 * grown;
+    radius = Math.max(radius, far); w = Math.max(w, Math.abs(cx * far) * 2); d = Math.max(d, Math.abs(cz * far) * 2);
+  }
+  radius = Math.round(radius);
   const out: Layout = {
-    id, size, radius, scale, lift: big ? m.lift : 1, places, areas: places.map((p) => p[0]), roads: both(m.roads), trails: both(m.trails),
-    river: r && half ? { line: r.line.map(([x, z]) => [x * scale, z * scale]), half, deep: r.deep[size]!, bank: r.bank } : null,
+    id, size, radius, w, d, inland, scale, lift: big ? m.lift : 1, places, areas: places.map((p) => p[0]), roads: both(m.roads), trails: both(m.trails),
+    river: r && half ? { line: r.line.map(([x, z]) => [x * scale, z * scale]), half, deep: r.deep[size === "A" ? "S" : size]!, bank: r.bank } : null,
   };
   layouts.set(key, out);
   return out;
 }
-export const acrossOf = (id: MapId, size: MapSize) => `${layoutOf(id, size).radius * 2} m across`;
+/** Its size in words, to the nearest ten metres for the islands. */
+export function acrossOf(id: MapId, size: MapSize) { const { w, d } = layoutOf(id, size), to = MAPS[id].arena ? 1 : 10; return `${Math.round(w / to) * to} by ${Math.round(d / to) * to} m`; }

@@ -7,6 +7,7 @@ export * from "./protocol";
 export * from "./map";
 export * from "./maps";
 export * from "./worldgen";
+export { edgeOf, insideOf } from "./arenas";
 export * from "./physics";
 export * from "./flight";
 export * from "./drops";

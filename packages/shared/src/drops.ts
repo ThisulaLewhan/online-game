@@ -20,8 +20,7 @@ export const DROP_LEAD_MS = 9000, DROP_FALL_MS = 24000;
 const PLANE_SPEED = 42;
 
 /** Shares of the zone's whole schedule at which crates come: not at the start, and never when the zone is almost closed. */
-export function planDrops(rng: Rng, size: MapSize, short: boolean): number[] {
-  if (short) return [rng.range(0.28, 0.4)];
+export function planDrops(rng: Rng, size: MapSize): number[] {
   const first = rng.range(0.2, 0.3);
   return size === "L" || rng.chance(0.5) ? [first, rng.range(0.42, 0.52)] : [first + 0.1];
 }

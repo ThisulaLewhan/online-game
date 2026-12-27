@@ -58,7 +58,7 @@ export function SettingsForm() {
       <Toggle label="Aim assist" on={s.aimAssist} onChange={(aimAssist) => s.set({ aimAssist })} />
       <div>
         <Toggle label="Auto scope" on={s.autoScope} onChange={(autoScope) => s.set({ autoScope })} />
-        <p className="text-ash">Shooting with a scoped weapon looks through the scope first. Rifles then fire while you hold; single-shot weapons fire when you let go.</p>
+        <p className="text-ash">Shooting with a red dot, holographic or 2x sight looks through it first. Rifles then fire while you hold; single-shot weapons fire when you let go. Sniper scopes stay up to you.</p>
       </div>
       <Toggle label="Invert vertical look" on={s.invertY} onChange={(invertY) => s.set({ invertY })} />
       <Slider label="Volume" value={s.volume} min={0} max={1} step={0.02} show={pct} onChange={(volume) => s.set({ volume })} />

@@ -22,6 +22,11 @@ class Input {
   /** set on press, cleared by whoever consumes it */
   clicked = false;
   locked = false;
+  /**
+   * The match has begun but the browser has not handed over the pointer yet, which it only does after a click or key.
+   * Until then the mouse steers as it is and the first press takes the pointer.
+   */
+  private loose = false;
   /** the full map is open on a desktop: the mouse belongs to the map, the keys still move the player */
   mapping = false;
   /** 0 standing, 1 crouched, 2 lying down. Each control press switches it; nothing has to be held. */
@@ -54,14 +59,14 @@ class Input {
     this.el = el;
     const lock = () => {
       if (this.touch) return;
-      this.locked = document.pointerLockElement === el;
+      this.locked = document.pointerLockElement === el; this.settle(false);
       const g = useGame.getState();
       if (this.mapping && !this.locked) { this.fire = this.aim = this.clicked = false; this.cook = this.hurl = null; return; }
       if (!this.locked) this.release(); else if (g.mapOpen) g.set({ mapOpen: false });
       if (g.screen === "lobby" && g.lobby && g.lobby.phase !== "lobby" && !g.result) g.set({ paused: !this.locked });
     };
     const move = (e: MouseEvent) => {
-      if (!this.locked || this.touch) return;
+      if (!this.locked || this.touch || this.mapping) return;
       // Some browsers emit a single huge delta right after locking.
       if (Math.abs(e.movementX) > 500 || Math.abs(e.movementY) > 500) return;
       const s = useSettings.getState(), k = 0.0022 * s.sensitivity * (this.aim ? s.aimSensitivity : 1) * this.zoom;
@@ -71,6 +76,7 @@ class Input {
     };
     const down = (e: MouseEvent) => {
       if (!this.locked || this.touch) return;
+      if (this.loose && !this.mapping) this.grab();
       if (e.button === 0) { this.fire = true; this.clicked = true; }
       if (e.button === 2) this.aim = true;
     };
@@ -93,6 +99,7 @@ class Input {
         return;
       }
       if (!this.locked) return;
+      if (this.loose) { if (e.code === "Escape") { this.locked = false; this.settle(false); this.release(); useGame.getState().set({ paused: true }); return; } if (e.code !== "KeyM") this.grab(); }
       if (e.code === "Tab" || e.code === "Space" || e.altKey) e.preventDefault();
       if (e.repeat) return;
       if (e.code === "Tab") useGame.getState().set({ board: true });
@@ -130,14 +137,22 @@ class Input {
     this.mapping = false;
     const g = useGame.getState();
     if (this.locked || g.result || g.screen !== "lobby" || !g.lobby || g.lobby.phase === "lobby") return;
-    // If the browser will not give the pointer back, the menu asks for a click.
-    const fail = () => { if (!this.locked) { this.release(); useGame.getState().set({ paused: true }); } };
-    try { const p = this.el?.requestPointerLock() as unknown as Promise<void> | undefined; if (p?.catch) p.catch(fail); } catch { fail(); }
+    // If the browser will not give the pointer back yet, the next press asks again.
+    this.begin();
+  }
+  private grab() { try { const p = this.el?.requestPointerLock() as unknown as Promise<void> | undefined; p?.catch?.(() => {}); } catch { /* the next press tries again */ } }
+  private settle(loose: boolean) { this.loose = loose; if (this.el) this.el.style.cursor = loose ? "none" : ""; }
+  /** Hands over control the moment a match starts, without asking for a click first. */
+  begin() {
+    if (isTouch()) { this.engageTouch(); return; }
+    if (this.locked) return;
+    this.locked = true; this.settle(true); useGame.getState().set({ paused: false });
+    this.grab();
   }
   lock() {
     if (isTouch()) { this.engageTouch(); void enterGameView(); return; }
     // Chrome refuses to re-lock for about a second after Escape; the pause menu simply stays up.
-    try { const p = this.el?.requestPointerLock() as unknown as Promise<void> | undefined; p?.catch?.(() => {}); } catch { /* same */ }
+    this.grab();
   }
   /** Touch play needs no permission from the browser, so a match can hand over control the moment it starts. */
   engageTouch() {
@@ -154,7 +169,7 @@ class Input {
   /** Gives control back to the page, however it was taken. */
   unlock() {
     this.mapping = false;
-    if (this.touch) { this.touch = this.locked = false; this.release(); }
+    if (this.touch || this.loose) { this.touch = this.locked = false; this.settle(false); this.release(); }
     document.exitPointerLock?.();
   }
   look(dx: number, dy: number) {

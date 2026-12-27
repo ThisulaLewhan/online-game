@@ -10,11 +10,14 @@ export interface Textures {
   terrainD: THREE.DataArrayTexture;
   /** null when the quality tier does not use it */
   terrainN: THREE.DataArrayTexture | null;
+  /** building surfaces, one on top of the other in the order of `names`. They belong to the map and go with it. */
+  walls: { names: TexName[]; d: THREE.DataArrayTexture; n: THREE.DataArrayTexture | null };
 }
 
 const image = (url: string) => new Promise<HTMLImageElement>((ok, bad) => {
   const i = new Image();
-  i.onload = () => ok(i);
+  // Unpacked away from the page, or the first upload would stop it.
+  i.onload = () => i.decode().then(() => ok(i), () => ok(i));
   i.onerror = () => bad(new Error(`Could not load ${url}`));
   i.src = url;
 });
@@ -22,18 +25,27 @@ const image = (url: string) => new Promise<HTMLImageElement>((ok, bad) => {
 /** Ground layers are shared by every map. Building surfaces are fetched the first time a map uses them. */
 const arrays = new Map<string, Promise<THREE.DataArrayTexture>>(), surfaces = new Map<string, Promise<THREE.Texture>>();
 
-export async function loadTextures(progress: (f: number) => void, S: number, normals: boolean, groundNormals: boolean, names: Iterable<TexName>): Promise<Textures> {
+export async function loadTextures(progress: (f: number) => void, S: number, normals: boolean, groundNormals: boolean, { walls, nature }: { walls: TexName[]; nature: TexName[] }): Promise<Textures> {
   let done = 0;
   const jobs: Promise<unknown>[] = [], track = <T,>(p: Promise<T>) => { jobs.push(p.then(() => progress(++done / jobs.length))); return p; };
-  const terrainD = track(ground("d", S)), terrainN = groundNormals ? track(ground("n", S)) : null;
+  const terrainD = track(ground("d", S)), terrainN = groundNormals ? track(ground("n", S)) : null, wallD = track(stack(walls, "d", 512)), wallN = normals ? track(stack(walls, "n", 512)) : null;
   const d: Textures["d"] = {}, n: Textures["n"] = {}, load = [];
-  for (const name of names) {
+  for (const name of nature) {
     load.push(track(surface(name, "d")).then((t) => { d[name] = t; }));
     if (normals) load.push(track(surface(name, "n")).then((t) => { n[name] = t; }));
   }
   await Promise.all(jobs); await Promise.all(load);
-  return { d, n, terrainD: await terrainD, terrainN: await terrainN };
+  return { d, n, terrainD: await terrainD, terrainN: await terrainN, walls: { names: walls, d: await wallD, n: await wallN } };
 }
+
+/** Starts the downloads nearly every map needs, before it is known what the map is made of. */
+export function earlyTextures(S: number, normals: boolean, groundNormals: boolean, arena: boolean) {
+  const quiet = (p: Promise<unknown>) => void p.catch(() => { /* reported by loadTextures */ });
+  quiet(ground("d", S)); if (groundNormals) quiet(ground("n", S));
+  for (const name of (arena ? ["planks", "concrete", "bark"] : ["planks", "concrete", "bark", "boulder", "plaster", "roof", "brick", "corrugated", "metal"]) as TexName[]) for (const suffix of normals ? ["d", "n"] as const : ["d"] as const) if (!asked.has(name + suffix)) quiet(picture(name, suffix));
+}
+/** Lets the page draw and answer taps between two pieces of work. */
+export const breathe = () => new Promise<void>((r) => { const s = (globalThis as { scheduler?: { yield?: () => Promise<void> } }).scheduler; if (s?.yield) void s.yield().then(r); else setTimeout(r, 0); });
 
 function remember<T>(store: Map<string, Promise<T>>, k: string, make: () => Promise<T>) {
   let p = store.get(k);
@@ -41,12 +53,18 @@ function remember<T>(store: Map<string, Promise<T>>, k: string, make: () => Prom
   if (!p) { p = make(); store.set(k, p); p.catch(() => store.delete(k)); }
   return p;
 }
-const ground = (suffix: "d" | "n", S: number) => remember(arrays, `${suffix}${S}`, async () => {
-  const imgs = await Promise.all(TERRAIN_LAYERS.map((l) => image(`/textures/${l}_${suffix}.webp`)));
+/** pictures on their way, shared by whoever asks for them while they are */
+const pictures = new Map<string, Promise<HTMLImageElement>>(), asked = new Set<string>();
+const picture = (name: string, suffix: "d" | "n") => remember(pictures, name + suffix, () => { asked.add(name + suffix); return image(`/textures/${name}_${suffix}.webp`); });
+const ground = (suffix: "d" | "n", S: number) => remember(arrays, `${suffix}${S}`, () => stack(TERRAIN_LAYERS, suffix, S));
+/** Several pictures of one size as a single texture with layers. */
+async function stack(names: TexName[], suffix: "d" | "n", S: number) {
+  const imgs = await Promise.all(names.map((l) => picture(l, suffix)));
+  for (const l of names) pictures.delete(l + suffix);
   const data = new Uint8Array(S * S * 4 * imgs.length);
   const cv = document.createElement("canvas"); cv.width = cv.height = S;
   const cx = cv.getContext("2d", { willReadFrequently: true })!;
-  imgs.forEach((im, i) => { cx.drawImage(im, 0, 0, S, S); data.set(cx.getImageData(0, 0, S, S).data, i * S * S * 4); });
+  for (const [i, im] of imgs.entries()) { cx.drawImage(im, 0, 0, S, S); data.set(cx.getImageData(0, 0, S, S).data, i * S * S * 4); await breathe(); }
   const t = new THREE.DataArrayTexture(data, S, S, imgs.length);
   t.format = THREE.RGBAFormat;
   t.colorSpace = suffix === "d" ? THREE.SRGBColorSpace : THREE.NoColorSpace;
@@ -54,9 +72,9 @@ const ground = (suffix: "d" | "n", S: number) => remember(arrays, `${suffix}${S}
   t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter;
   t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true;
   return t;
-});
+}
 const surface = (name: string, suffix: "d" | "n") => remember(surfaces, name + suffix, async () => {
-  const t = new THREE.Texture(await image(`/textures/${name}_${suffix}.webp`));
+  const t = new THREE.Texture(await picture(name, suffix));
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.anisotropy = 4;
   if (suffix === "d") t.colorSpace = THREE.SRGBColorSpace;
@@ -126,18 +144,50 @@ export function heightTexture(map: import("@dropzone/shared").GameMap, n: number
 }
 
 /** Leaf-cluster and pine-branch cards, painted once at load. */
-export function foliageTexture(kind: "pine" | "leaf" | "palm" | "blade") {
-  const S = 256, cv = document.createElement("canvas"); cv.width = cv.height = S;
+export function foliageTexture(kind: "pine" | "leaf" | "palm" | "blade" | "shrub" | "fern") {
+  const S = 256, W = kind === "blade" ? S * 2 : S, cv = document.createElement("canvas"); cv.width = W; cv.height = S;
   const c = cv.getContext("2d")!;
   let seed = kind === "pine" ? 3 : 8;
   const r = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
   // Opaque base in leaf colour keeps mip levels from fringing dark.
   if (kind === "blade") {
     // tall grass: root at the bottom edge, seed heads at the top
+    /** A pointed seed head on the end of a stem that leans by `lean`: little husks, wide in the middle. */
+    const head = (x: number, y: number, lean: number, long: number, wide: number, g: number) => {
+      for (let j = 0; j < 9; j++) {
+        const t = j / 8, k = Math.sin(Math.PI * (0.12 + t * 0.8)) * wide, v = g * (0.78 + r() * 0.34);
+        c.fillStyle = `rgb(${v},${v * 0.92},${v * 0.74})`;
+        for (const s of [-1, 1]) { c.beginPath(); c.ellipse(x + lean * 0.16 * t + s * k * 0.45, y + 8 - long * t, k * 0.55, long * 0.11, s * 0.5, 0, 7); c.fill(); }
+      }
+    };
     for (let i = 0; i < 120; i++) {
       const x = 14 + r() * (S - 28), l = S * (0.5 + r() * 0.46), lean = (r() - 0.5) * 70, w = 2.4 + r() * 3, g = 120 + r() * 100;
       c.fillStyle = `rgb(${g},${g},${g})`; c.beginPath(); c.moveTo(x - w, S); c.quadraticCurveTo(x + lean * 0.2, S - l * 0.6, x + lean, S - l); c.quadraticCurveTo(x + lean * 0.2 + w, S - l * 0.55, x + w, S); c.fill();
-      if (r() < 0.3) { c.strokeStyle = `rgb(${g + 30},${g + 26},${g + 10})`; c.lineWidth = 5; c.beginPath(); c.moveTo(x + lean, S - l); c.lineTo(x + lean * 1.15, S - l - 16); c.stroke(); }
+      if (r() < 0.2) head(x + lean, Math.max(24, S - l), lean, 26, 4.5, g + 12);
+    }
+    // beside it a taller, thinner kind: fewer stems, plumes and small flowers at the top
+    for (let i = 0; i < 86; i++) {
+      const x = S + 16 + r() * (S - 32), l = S * (0.55 + r() * 0.36), lean = (r() - 0.5) * 46, w = 1.8 + r() * 2, g = 105 + r() * 90, tx = Math.min(W - 12, Math.max(S + 12, x + lean));
+      c.fillStyle = `rgb(${g},${g},${g * 0.94})`; c.beginPath(); c.moveTo(x - w, S); c.quadraticCurveTo(x, S - l * 0.6, tx, S - l); c.quadraticCurveTo(x + w, S - l * 0.55, x + w, S); c.fill();
+      if (i % 3 === 0) head(tx, Math.max(44, S - l + 14), lean, 46, 6, g + 25);
+      else if (i % 7 === 0) { c.fillStyle = "rgb(250,240,205)"; for (let q = 0; q < 5; q++) { c.beginPath(); c.arc(tx + Math.cos(q * 1.257) * 4.5, S - l + Math.sin(q * 1.257) * 4.5, 3.4, 0, 7); c.fill(); } }
+    }
+  } else if (kind === "shrub") {
+    // twigs from the bottom edge with narrow leaves on both sides, some in blossom
+    for (let i = 0; i < 11; i++) {
+      const x0 = S / 2 + (r() - 0.5) * 40, a = -Math.PI / 2 + (r() - 0.5) * 1.25, l = S * (0.62 + r() * 0.32), n = 20;
+      c.strokeStyle = "rgb(84,66,44)"; c.lineWidth = 3; c.beginPath(); c.moveTo(x0, S); c.lineTo(x0 + Math.cos(a) * l, S + Math.sin(a) * l); c.stroke();
+      for (let j = 4; j <= n; j++) for (const s of [-1, 1]) {
+        const t = j / n, x = x0 + Math.cos(a) * l * t, y = S + Math.sin(a) * l * t, b = a + s * (0.7 + r() * 0.5), q = 17 + r() * 14, g = 82 + r() * 74, ex = x + Math.cos(b) * q, ey = y + Math.sin(b) * q;
+        c.fillStyle = `rgb(${g * 0.66},${g},${g * 0.45})`; c.beginPath(); c.moveTo(x, y); c.quadraticCurveTo((x + ex) / 2 - Math.sin(b) * 6, (y + ey) / 2 + Math.cos(b) * 6, ex, ey); c.quadraticCurveTo((x + ex) / 2 + Math.sin(b) * 6, (y + ey) / 2 - Math.cos(b) * 6, x, y); c.fill();
+        if (i % 3 === 0 && j > 13 && r() < 0.4) { c.fillStyle = "rgb(236,214,196)"; c.beginPath(); c.arc(ex, ey, 4.5, 0, 7); c.fill(); }
+      }
+    }
+  } else if (kind === "fern") {
+    c.strokeStyle = "rgb(96,92,48)"; c.lineWidth = 4; c.beginPath(); c.moveTo(S / 2, S); c.lineTo(S / 2, 6); c.stroke();
+    for (let i = 0; i < 30; i++) for (const s of [-1, 1]) {
+      const t = i / 30, y = S - 20 - t * (S - 30), l = S * 0.46 * Math.sin(Math.PI * Math.min(1, 0.2 + t * 0.82)) + 4, g = 88 + r() * 58 + t * 24;
+      c.fillStyle = `rgb(${g * 0.68},${g},${g * 0.4})`; c.beginPath(); c.moveTo(S / 2, y - 4); c.quadraticCurveTo(S / 2 + s * l * 0.6, y - 14, S / 2 + s * l, y - 18 - l * 0.1); c.quadraticCurveTo(S / 2 + s * l * 0.5, y + 3, S / 2, y + 4); c.fill();
     }
   } else if (kind === "palm") {
     c.strokeStyle = "rgb(120,112,60)"; c.lineWidth = 5; c.beginPath(); c.moveTo(S / 2, S); c.lineTo(S / 2, 8); c.stroke();
@@ -171,11 +221,11 @@ export function foliageTexture(kind: "pine" | "leaf" | "palm" | "blade") {
       c.restore();
     }
   }
-  const px = c.getImageData(0, 0, S, S), D = px.data;
-  const fill = { pine: [48, 74, 38], leaf: [70, 96, 36], palm: [92, 108, 52], blade: [150, 150, 150] }[kind];
+  const px = c.getImageData(0, 0, W, S), D = px.data;
+  const fill = { pine: [48, 74, 38], leaf: [70, 96, 36], palm: [92, 108, 52], blade: [150, 150, 150], shrub: [66, 98, 44], fern: [70, 104, 42] }[kind];
   for (let i = 0; i < D.length; i += 4) if (D[i + 3] < 8) { D[i] = fill[0]; D[i + 1] = fill[1]; D[i + 2] = fill[2]; D[i + 3] = 0; }
   // Uploaded as raw data: a canvas would premultiply and lose the colour under transparent texels.
-  const t = new THREE.DataTexture(new Uint8Array(D.buffer), S, S, THREE.RGBAFormat);
+  const t = new THREE.DataTexture(new Uint8Array(D.buffer), W, S, THREE.RGBAFormat);
   t.colorSpace = THREE.SRGBColorSpace; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = 4; t.needsUpdate = true;
   return t;
 }

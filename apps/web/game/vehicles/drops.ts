@@ -4,8 +4,8 @@ import { parachute } from "../characters/soldier";
 import { Geo } from "../world/geo";
 import { PlaneView } from "./plane";
 
-/** The smoke stands taller than any building, so the crate can be found from across the map. */
-const PUFFS = 150, RISE = 200, BURN_MS = 180000;
+/** The smoke stands taller than any building, so the crate can be found from across the map. It starts once the crate is down and burns for a minute. */
+const PUFFS = 150, RISE = 200, BURN_MS = 60000;
 
 function crateGeo() {
   const g = new Geo(), w = CRATE.half * 2, h = CRATE.h, r = CRATE.half;
@@ -18,7 +18,7 @@ function crateGeo() {
   return g.build();
 }
 
-/** One crate: its plane, its fall and the red smoke that marks where it lies. */
+/** One crate: its plane, its fall and the smoke that marks where it lies. */
 class One {
   readonly group = new THREE.Group();
   readonly plane = new PlaneView();
@@ -37,7 +37,8 @@ class One {
   update(dt: number, now: number, ear: THREE.Vector3, id: string) {
     const { d } = this, y = crateY(d, now), down = now >= d.land;
     this.plane.update(dt, cargoFlight(d), now, ear, false, `cargo${id}`);
-    this.group.visible = y !== null; this.smoke.visible = y !== null && now < d.land + BURN_MS;
+    (this.smoke.material as THREE.ShaderMaterial).uniforms.uAge.value = (now - d.land) / 1000;
+    this.group.visible = y !== null; this.smoke.visible = down && now < d.land + BURN_MS;
     if (y === null) return;
     const s = now / 1000, k = Math.min(1, (now - d.at) / 1500);
     this.group.position.set(d.x, y, d.z);
@@ -49,7 +50,7 @@ class One {
     // apart from the crate, which sways on its lines: the smoke always stands upright
     this.smoke.position.set(d.x, y + CRATE.h, d.z);
   }
-  dispose() { this.group.removeFromParent(); this.plane.group.removeFromParent(); this.smoke.removeFromParent(); this.smoke.geometry.dispose(); }
+  dispose() { this.group.removeFromParent(); this.plane.group.removeFromParent(); this.smoke.removeFromParent(); this.smoke.geometry.dispose(); (this.smoke.material as THREE.Material).dispose(); }
 }
 
 export class DropView {
@@ -58,17 +59,19 @@ export class DropView {
   private geo = crateGeo();
   private mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 });
   private smoke = new THREE.ShaderMaterial({
-    transparent: true, depthWrite: false, uniforms: { uT: { value: 0 }, uH: { value: 800 } },
+    transparent: true, depthWrite: false, uniforms: { uT: { value: 0 }, uH: { value: 800 }, uAge: { value: 0 } },
     // A thin foot that opens into a broad head and leans with the wind. Never smaller than a few pixels, never fogged, and kept in front of the
     // far plane, so it is seen as far as the map goes on every graphics setting.
-    vertexShader: `uniform float uT, uH; varying float vK;
+    vertexShader: `uniform float uT, uH, uAge; varying float vK, vA;
       void main(){ float k = fract(position.x + uT*0.02), a = position.x*40.0, w = 0.15 + k*7.0; vK = k;
+        // It climbs in the first seconds and thins out in the last ones.
+        vA = smoothstep(k*14.0, k*14.0+2.0, uAge)*(1.0-smoothstep(50.0, 60.0, uAge));
         vec3 p = vec3(sin(a+k*5.0)*w + k*k*34.0, pow(k, 1.25)*${RISE.toFixed(1)}, cos(a*1.7+k*4.0)*w + k*k*12.0);
         vec4 m = modelViewMatrix*vec4(p, 1.0); gl_Position = projectionMatrix*m; gl_Position.z = min(gl_Position.z, gl_Position.w*0.99999);
         gl_PointSize = clamp(uH*projectionMatrix[1][1]*0.5*(1.3+k*30.0)/max(0.5, -m.z), 5.0, 300.0); }`,
-    fragmentShader: `varying float vK;
-      void main(){ float r = length(gl_PointCoord-0.5)*2.0; float a = smoothstep(1.0, 0.15, r)*0.7*smoothstep(0.0, 0.01, vK)*(1.0-smoothstep(0.75, 1.0, vK));
-        gl_FragColor = vec4(mix(vec3(0.62,0.012,0.008), vec3(0.5,0.035,0.028), vK), a);
+    fragmentShader: `varying float vK, vA;
+      void main(){ float r = length(gl_PointCoord-0.5)*2.0; float a = smoothstep(1.0, 0.15, r)*0.42*vA*smoothstep(0.0, 0.01, vK)*(1.0-smoothstep(0.75, 1.0, vK));
+        gl_FragColor = vec4(mix(vec3(0.42,0.13,0.11), vec3(0.4,0.27,0.25), min(1.0, vK*2.2)), a);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,
@@ -82,7 +85,8 @@ export class DropView {
       let o = this.list.get(id);
       if (!o) {
         const m = new THREE.Mesh(this.geo, this.mat); m.castShadow = this.shadows; m.receiveShadow = true;
-        o = new One({ x: d.x, y: d.y, z: d.z, top: d.top, yaw: d.yaw, at: d.at, land: d.land }, m, this.smoke);
+        const own = this.smoke.clone(); own.uniforms.uT = this.smoke.uniforms.uT; own.uniforms.uH = this.smoke.uniforms.uH;
+        o = new One({ x: d.x, y: d.y, z: d.z, top: d.top, yaw: d.yaw, at: d.at, land: d.land }, m, own);
         this.list.set(id, o); this.group.add(o.group, o.plane.group, o.smoke);
       }
       o.update(dt, now, ear, id);

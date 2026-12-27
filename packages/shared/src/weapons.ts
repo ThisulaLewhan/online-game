@@ -5,13 +5,6 @@ export type GunId = Exclude<WeaponId, "fists">;
 export type AmmoId = "ammo556" | "ammo762" | "ammo9" | "ammo50" | "shells";
 export type WeaponClass = "melee" | "assault" | "smg" | "shotgun" | "pistol" | "lmg" | "dmr" | "sniper";
 
-/** Order matters: match settings store the allowed classes as one bit each. */
-export const CLASS_IDS = ["assault", "smg", "shotgun", "pistol", "lmg", "dmr", "sniper"] as const;
-export const CLASS_NAMES: Record<(typeof CLASS_IDS)[number], string> = {
-  assault: "Assault rifles", smg: "SMGs", shotgun: "Shotguns", pistol: "Pistols", lmg: "Machine guns", dmr: "DMRs", sniper: "Snipers",
-};
-export const ALL_CLASSES = (1 << CLASS_IDS.length) - 1;
-
 export interface WeaponDef {
   id: WeaponId;
   name: string;
@@ -122,7 +115,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
   lmg: {
     id: "lmg", name: "M249", kind: "Light machine gun", cls: "lmg", damage: 23, pellets: 1, headMult: 1.6, interval: 75, auto: true,
     mag: 100, reloadMs: 5400, ammo: "ammo556", range: 420, hipSpread: 1.7 * deg, aimSpread: 0.45 * deg,
-    falloffStart: 90, falloffEnd: 240, falloffMin: 0.65, kick: 0.0095, sight: "x2" },
+    falloffStart: 90, falloffEnd: 240, falloffMin: 0.65, kick: 0.0095, sight: "reddot" },
   dmr: {
     id: "dmr", name: "SKS", kind: "Marksman rifle", cls: "dmr", damage: 50, pellets: 1, headMult: 1.9, interval: 260, auto: false,
     mag: 10, reloadMs: 2700, ammo: "ammo762", range: 500, hipSpread: 1.7 * deg, aimSpread: 0.12 * deg,

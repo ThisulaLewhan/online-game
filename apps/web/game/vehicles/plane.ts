@@ -49,7 +49,7 @@ export class PlaneView {
     this.props.forEach((m, i) => { m.rotation.z += dt * (i % 2 ? 31 : -31); });
     // Heard from the ground as well, long before it is overhead.
     const far = ear.distanceTo(this.group.position);
-    if (aboard) sfx.motor(id, [ear.x, ear.y - 1, ear.z], 0.62, false, true);
-    else if (far < 700) { const k = Math.min(1, (10 + far * 0.045) / far); sfx.motor(id, [ear.x + (p.x - ear.x) * k, ear.y + (p.y - ear.y) * k, ear.z + (p.z - ear.z) * k], 0.5, false, true); }
+    if (aboard) sfx.motor(id, [ear.x, ear.y - 1, ear.z], 0.62, false, 0.09);
+    else if (far < 700) { const k = Math.min(1, (6 + far * 0.05) / far); sfx.motor(id, [ear.x + (p.x - ear.x) * k, ear.y + (p.y - ear.y) * k, ear.z + (p.z - ear.z) * k], 0.5, false, 0.5 * Math.min(1, (700 - far) / 150)); }
   }
 }

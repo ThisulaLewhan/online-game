@@ -9,7 +9,7 @@ export interface LobbyInfo extends MatchSettings { code: string; phase: Phase; h
 
 export interface Rank { id: string; name: string; slot: number; team: number; score: number; kills: number; deaths: number; alive: boolean; /** health of team mates and yourself, null for anyone else */ hp: number | null; down: boolean }
 export interface Hud {
-  mode: GameModeId;
+  mode: GameModeId; squad: number;
   /** seconds on the match timer, or null without one */
   timeLeft: number | null;
   /** score that ends the match, 0 for none */
@@ -94,7 +94,7 @@ interface GameStore {
 }
 
 export const EMPTY_HUD: Hud = {
-  mode: "classic", timeLeft: null, goal: 0, ranks: [], teams: [0, 0], back: 0, safe: false, onTarget: false, scoped: false, sighted: false, sight: "iron", breath: 1, holding: false, nextGun: null,
+  mode: "classic", squad: 4, timeLeft: null, goal: 0, ranks: [], teams: [0, 0], back: 0, safe: false, onTarget: false, scoped: false, sighted: false, sight: "iron", breath: 1, holding: false, nextGun: null,
   hp: MAX_HP, armor: 0, helmet: 0, alive: 0, kills: 0, zoneText: "", zoneTime: 0, shrinking: false, outside: false, way: { far: 0, turn: 0 }, hold: null, elapsed: 0, altitude: null, plane: null, falling: false, heading: 0,
   swim: false, air: 1, worn: 0, loot: null, reload: 0, heal: 0, spread: 0, blocked: false, aiming: false, stance: 0, watching: null, fps: 0, ping: 0, vestLevel: 0, lidLevel: 0, suit: false, use: null, also: null, ride: null, down: false, help: null, busy: null, cook: null, fallen: [],
 };

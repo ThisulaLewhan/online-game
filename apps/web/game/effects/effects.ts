@@ -152,8 +152,8 @@ export function makeZoneWall() {
     mesh: w,
     update(z: NetState["zone"] | null) {
       w.visible = !!z;
-      const u = zoneRing.now.value, v = zoneRing.next.value;
-      if (z && w.visible) { u.set(z.x, z.z, z.r, 1); v.set(z.nx, z.nz, z.nr, z.nr > 0.5 && z.nr < z.r - 0.5 ? 1 : 0); } else { u.w = 0; v.w = 0; }
+      const u = zoneRing.now.value;
+      if (z) u.set(z.x, z.z, z.r, 1); else u.w = 0;
       if (z) { w.position.set(z.x, 0, z.z); w.scale.set(Math.max(z.r, 0.05), 1, Math.max(z.r, 0.05)); mat.uniforms.uR.value = z.r; }
     },
   };

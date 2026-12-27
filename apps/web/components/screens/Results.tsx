@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { EMOTES, shown, MODES, type EmoteId, type GameModeId, type ResultMsg } from "@dropzone/shared";
+import { EMOTES, shown, rulesOf, type EmoteId, type GameModeId, type ResultMsg } from "@dropzone/shared";
 import { session } from "@/game/systems/session";
 import { awards } from "@/lib/awards";
 import { isTouch } from "@/lib/device";
@@ -10,10 +10,10 @@ import { useGame } from "@/stores/game";
 import { Btn, clock } from "../ui";
 import { TEAM_COLORS } from "./MatchSetup";
 
-const WON: Partial<Record<GameModeId, string>> = { ffa: "MOST KILLS WINS", killrace: "RACE WON", gungame: "EVERY WEAPON CLEARED", sniper: "BEST SHOT", chamber: "EVERY BULLET COUNTED" };
+const WON: Partial<Record<GameModeId, string>> = { survival: "MOST KILLS WINS", gungame: "EVERY WEAPON CLEARED", sniper: "BEST SHOT" };
 
 function headline(r: ResultMsg, won: boolean) {
-  const m = MODES[r.mode];
+  const m = rulesOf(r);
   if (m.teams) return r.team < 0 ? "DRAW" : `${r.winner.toUpperCase()} TEAM WINS`;
   if (won) return m.respawns ? WON[r.mode] : "LAST ONE STANDING";
   return r.winner ? `${r.winner.toUpperCase()} WINS` : m.respawns || r.why === "time" ? "DRAW" : "NO SURVIVORS";
@@ -47,7 +47,7 @@ export default function Results() {
   const me = useGame((s) => s.me);
   const lobby = useGame((s) => s.lobby);
   const set = useGame((s) => s.set);
-  const mode = MODES[r.mode], myTeam = r.rows.find((x) => x.id === me)?.team;
+  const mode = rulesOf(r), myTeam = r.rows.find((x) => x.id === me)?.team;
   const won = r.winnerId === me || (r.team >= 0 && r.team === myTeam);
   const host = lobby?.hostId === me, honours = awards(r);
   const toLobby = () => set({ result: null, dead: null });

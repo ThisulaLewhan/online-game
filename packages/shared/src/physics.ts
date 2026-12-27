@@ -79,6 +79,13 @@ export class World {
   /** the box of each door */
   private doorBox: Int32Array;
   readonly doors: Uint8Array;
+  /** the boxes of each light wooden thing, and which of those a vehicle has broken */
+  private weakBoxes = new Map<number, number[]>();
+  readonly broken = new Set<number>();
+  /** Doors that somebody walked open and things that broke since the last `take`. */
+  private news: { door?: number; weak?: number }[] = [];
+  /** the way the player being moved wants to go */
+  private wishX = 0; private wishZ = 0;
   /** vehicles, as boxes that can move */
   movers: Box[] = [];
   /** a vehicle that rays and pushes ignore, for whoever sits in it */
@@ -92,7 +99,7 @@ export class World {
     this.off = new Uint8Array(this.boxes.length);
     this.doors = new Uint8Array(map.doors.length);
     this.doorBox = new Int32Array(map.doors.length).fill(-1);
-    this.boxes.forEach((b, i) => { if (b.door !== undefined) this.doorBox[b.door] = i; });
+    this.boxes.forEach((b, i) => { if (b.door !== undefined) this.doorBox[b.door] = i; if (b.weak) this.weakBoxes.set(b.weak, [...(this.weakBoxes.get(b.weak) ?? []), i]); });
     // Most of a large map is empty, and every empty cell shares one list.
     const none = new Int32Array(0), bc: (number[] | undefined)[] = new Array(SIDE * SIDE).fill(undefined), cc = [...bc];
     const put = (cells: (number[] | undefined)[], i: number, x: number, z: number, ex: number, ez: number) => {
@@ -118,10 +125,35 @@ export class World {
   fork(): World {
     const w: World = Object.create(World.prototype);
     return Object.assign(w, this, {
-      stampB: new Int32Array(this.boxes.length), stampC: new Int32Array(this.cyls.length), stamp: 0, off: new Uint8Array(this.boxes.length), doors: new Uint8Array(this.map.doors.length), movers: [], skip: null,
+      stampB: new Int32Array(this.boxes.length), stampC: new Int32Array(this.cyls.length), stamp: 0, off: new Uint8Array(this.boxes.length), doors: new Uint8Array(this.map.doors.length), broken: new Set<number>(), news: [], movers: [], skip: null,
     });
   }
   setDoor(i: number, state: number) { if (this.doors[i] === state || !(i in this.doors)) return; this.doors[i] = state; this.off[this.doorBox[i]] = state ? 1 : 0; }
+  /** Breaks a light wooden thing, or puts it back up. */
+  setWeak(id: number, gone: boolean) {
+    const list = this.weakBoxes.get(id);
+    if (!list || this.broken.has(id) === gone) return false;
+    if (gone) this.broken.add(id); else this.broken.delete(id);
+    for (const i of list) this.off[i] = gone ? 1 : 0;
+    return true;
+  }
+  /** Middle of a light wooden thing. */
+  weakAt(id: number) { const l = this.weakBoxes.get(id); return l ? this.boxes[l[0]] : null; }
+  /** Light wooden things around a point. */
+  weakNear(x: number, z: number, r: number) {
+    const out = new Set<number>(), x0 = this.ci(x - r), x1 = this.ci(x + r), z0 = this.ci(z - r), z1 = this.ci(z + r);
+    for (let cz = z0; cz <= z1; cz++) for (let cx = x0; cx <= x1; cx++) for (const i of this.boxCells[cz * SIDE + cx]) { const b = this.boxes[i]; if (b.weak && !this.off[i] && Math.hypot(b.x - x, b.z - z) < r) out.add(b.weak); }
+    return out;
+  }
+  /** A vehicle runs into something: true when it gave way. */
+  ram(b: Box) { if (!b.weak || !this.setWeak(b.weak, true)) return false; this.news.push({ weak: b.weak }); return true; }
+  take() { if (!this.news.length) return null; const n = this.news; this.news = []; return n; }
+  /** A shut door gives way to whoever walks into it. Being near one is not enough. */
+  private shove(b: Box, lx: number, nx: number, nz: number) {
+    if (b.door === undefined || Math.abs(lx) > b.hx || this.wishX * nx + this.wishZ * nz > -0.5) return false;
+    this.setDoor(b.door, 1); this.news.push({ door: b.door });
+    return true;
+  }
   resetDoors(state: number = 0) { for (let i = 0; i < this.doors.length; i++) this.setDoor(i, state); }
 
   private ci(v: number) { return clamp(Math.floor((v + OFF) / CELL), 0, SIDE - 1); }
@@ -247,6 +279,7 @@ export class World {
       const px = b.hx + R - Math.abs(lx), pz = b.hz + R - Math.abs(lz);
       if (px <= 0 || pz <= 0) continue;
       const ex = px < pz ? Math.sign(lx) || 1 : 0, ez = px < pz ? 0 : Math.sign(lz) || 1;
+      if (this.shove(b, lx, ex * b.c + ez * b.s, -ex * b.s + ez * b.c)) continue;
       this.slide(s, ex * b.c + ez * b.s, -ex * b.s + ez * b.c, Math.min(px < pz ? px : pz, 0.06));
     }
   }
@@ -273,6 +306,7 @@ export class World {
           const px = b.hx - Math.abs(lx), pz = b.hz - Math.abs(lz);
           if (px < pz) { ex = lx < 0 ? -1 : 1; ez = 0; push = px + R; } else { ex = 0; ez = lz < 0 ? -1 : 1; push = pz + R; }
         }
+        if (this.shove(b, lx, ex * b.c + ez * b.s, -ex * b.s + ez * b.c)) continue;
         this.slide(s, ex * b.c + ez * b.s, -ex * b.s + ez * b.c, push);
         moved = true;
       }
@@ -289,7 +323,7 @@ export class World {
     }
   }
   /** Reports every way a standing circle has to be pushed to leave what it overlaps. */
-  pushCircle(x: number, z: number, r: number, lo: number, hi: number, f: (nx: number, nz: number, push: number) => void) {
+  pushCircle(x: number, z: number, r: number, lo: number, hi: number, f: (nx: number, nz: number, push: number, b?: Box) => void) {
     // Cells are only padded by a player's radius, so a wider circle looks into its neighbours too.
     const x0 = this.ci(x - r), x1 = this.ci(x + r), z0 = this.ci(z - r), z1 = this.ci(z + r), seen: Box[] = [], st = ++this.stamp;
     const box = (b: Box) => {
@@ -300,7 +334,7 @@ export class World {
       if (d >= r) return;
       if (d > 1e-5) { push = r - d; ex /= d; ez /= d; }
       else { const px = b.hx - Math.abs(lx), pz = b.hz - Math.abs(lz); if (px < pz) { ex = lx < 0 ? -1 : 1; ez = 0; push = px + r; } else { ex = 0; ez = lz < 0 ? -1 : 1; push = pz + r; } }
-      f(ex * b.c + ez * b.s, -ex * b.s + ez * b.c, push);
+      f(ex * b.c + ez * b.s, -ex * b.s + ez * b.c, push, b);
     };
     for (let cz = z0; cz <= z1; cz++) for (let cx = x0; cx <= x1; cx++) {
       const k = cz * SIDE + cx;
@@ -313,7 +347,7 @@ export class World {
         if (d < c.r + r) f(dx / d, dz / d, c.r + r - d);
       }
     }
-    for (const b of seen) box(b);
+    for (const b of seen) if (!b.weak || !this.broken.has(b.weak)) box(b);
     for (const b of this.movers) if (b !== this.skip) box(b);
   }
   private slide(s: MoveState, nx: number, nz: number, push: number) {
@@ -350,6 +384,9 @@ export class World {
     let wx = -sy * f + cy * r, wz = -cy * f - sy * r;
     const wl = Math.hypot(wx, wz);
     if (wl > 0) { wx /= wl; wz /= wl; }
+    // Crawling, climbing and swimming leave no hand for a door.
+    const free = s.mode === MODE.GROUND && !s.down && !s.climb && !s.swim;
+    this.wishX = free ? wx : 0; this.wishZ = free ? wz : 0;
 
     const runs = s.mode === MODE.GROUND && !s.swim && s.stance < 0.5 && Math.hypot(s.vx, s.vz) > 5;
     s.worn = clamp(s.worn + (runs ? dt / RUN_S : -dt / (wl > 0 ? WALK_REST_S : REST_S)), 0, 1);

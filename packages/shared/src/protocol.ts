@@ -87,6 +87,8 @@ export interface KillMsg { killer: string; victim: string; killerId: string; vic
 export interface ResultRow { id: string; name: string; place: number; kills: number; deaths: number; score: number; team: number; damage: number; survived: number }
 export interface ResultMsg {
   mode: GameModeId;
+  /** team size of a royale */
+  squad: number;
   /** empty when nobody won */
   winner: string;
   winnerId: string;

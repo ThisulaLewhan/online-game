@@ -68,8 +68,8 @@ export class Post {
 
   constructor(private gl: THREE.WebGLRenderer, rich: boolean, samples: number) {
     this.rich = rich;
-    this.main = new THREE.WebGLRenderTarget(4, 4, { ...hdr, depthBuffer: true, samples });
-    if (rich) this.main.depthTexture = new THREE.DepthTexture(4, 4, THREE.UnsignedIntType);
+    this.main = new THREE.WebGLRenderTarget(4, 4, { ...hdr, depthBuffer: true, stencilBuffer: true, samples });
+    if (rich) this.main.depthTexture = new THREE.DepthTexture(4, 4, THREE.UnsignedInt248Type, undefined, undefined, undefined, undefined, undefined, undefined, THREE.DepthStencilFormat);
     const grey = { type: THREE.UnsignedByteType, format: THREE.RedFormat, depthBuffer: false } as const;
     this.ao = new THREE.WebGLRenderTarget(4, 4, grey); this.soft = new THREE.WebGLRenderTarget(4, 4, grey); this.rays = new THREE.WebGLRenderTarget(4, 4, grey);
     for (let i = 0; i < 9; i++) this.mips.push(new THREE.WebGLRenderTarget(4, 4, hdr));

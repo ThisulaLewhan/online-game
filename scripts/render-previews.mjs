@@ -18,6 +18,11 @@ const VIEWS = {
   desert: [[56, 17, 56], [0, 3, -6]],
   urban: [[23, 13, 74], [21, 4, -10]],
   mountain: [[46, 44, 50], [-10, 2, -2]],
+  depot: [[-34, 15, 22], [2, 0, -3]],
+  ruins: [[-37, 13, 33], [0, 4, 0]],
+  library: [[-16, 6.6, 10], [6, 1.4, -4]],
+  town: [[-46, 17, 34], [0, 1, 0]],
+  range: [[-72, 21, 38], [0, 0, -4]],
 };
 
 /**
@@ -27,17 +32,12 @@ const VIEWS = {
  */
 const AIM = 2, SPRINT = 4, CHUTE = 128, PRONE = 256, CROUCH = 1;
 const MODES = {
-  hold: { map: "desert", eye: [0.4, 2.7, 8.4], look: [0, 0.9, -2], ring: [0, -1.5, 4.4, 0], cast: [[-0.9, 0.4, 20, "rifle", 0, 0, { f: AIM }], [0.5, -0.6, -35, "lmg", 2, 0, { f: AIM | CROUCH }], [2.1, 0.9, -60, "ak", 4, 0, { f: AIM }], [-2.4, -1.6, 50, "scar", 3, 0, { f: AIM }]] },
-  tdm: { map: "valley", eye: [0, 1.6, 5.7], look: [0, 0.95, 0], cast: [[-2.5, 1, 100, "ak", 0, 0, { f: AIM, fire: 1 }], [-3, -0.9, 95, "smg", 2, 0, { f: AIM | CROUCH }], [2.5, 0.9, -100, "rifle", 1, 1, { f: AIM }], [2.9, -1, -95, "scar", 5, 1, { f: AIM | CROUCH, fire: 1 }]] },
-  ffa: { map: "urban", eye: [0.2, 1.7, 5.4], look: [0, 0.95, 0], cast: [[-1.9, 1.1, 75, "shotgun", 3, 3, { f: AIM }], [1.9, 0.7, -80, "smg", 2, 2, { f: AIM, fire: 1 }], [0.2, -2.6, 5, "ak", 0, 0, { f: AIM }]] },
-  killrace: { map: "island", eye: [0.3, 1.1, 4.4], look: [0, 1, -1], cast: [[-0.3, 0.6, 8, "pdw", 5, 5, { f: SPRINT, v: 6.7 }], [1.8, -2.6, 0, "scar", 2, 2, { f: SPRINT, v: 6.7 }], [-2.3, -3.8, 4, "rifle", 1, 1, { f: SPRINT, v: 6.7 }]] },
-  gungame: { map: "urban", eye: [0, 1.5, 3.9], look: [0, 1.05, 0], cast: [[0, -0.5, 0, "magnum", 4, 4, { f: AIM }]], guns: [["sniper", -1.25, 1.75], ["scar", -1.2, 1.3], ["shotgun", -1.2, 0.85], ["ak", 1.2, 1.75], ["pdw", 1.2, 1.3], ["lmg", 1.2, 0.85]] },
-  sniper: { map: "mountain", eye: [-1.5, 0.75, 2.9], look: [0.2, 0.3, 0], cast: [[0, 0, 28, "sniper", 4, 4, { f: PRONE | AIM, s: 2 }]] },
-  chamber: { map: "urban", eye: [0.55, 1.6, 2.3], look: [-0.15, 1.35, 0], cast: [[0, 0, 12, "pistol", 1, 1, { f: AIM }]] },
-  survival: { map: "mountain", eye: [-0.9, 1.5, 4.2], look: [0.3, 0.7, -0.6], cast: [[-0.4, 0.3, 40, "ak", 2, 2, { f: AIM }], [1.9, -1.1, 110, "fists", 5, 5, { dead: 1 }]] },
+  hold: { map: "town", at: [-2, -20], yaw: 3.67, eye: [0.4, 2.7, 8.4], look: [0, 0.9, -2], ring: [0, -1.5, 4.4, 0], cast: [[-0.9, 0.4, 20, "rifle", 0, 0, { f: AIM }], [0.5, -0.6, -35, "lmg", 2, 0, { f: AIM | CROUCH }], [2.1, 0.9, -60, "ak", 4, 0, { f: AIM }], [-2.4, -1.6, 50, "scar", 3, 0, { f: AIM }]] },
+  tdm: { map: "depot", eye: [0, 1.6, 5.7], look: [0, 0.95, 0], cast: [[-2.5, 1, 100, "ak", 0, 0, { f: AIM, fire: 1 }], [-3, -0.9, 95, "smg", 2, 0, { f: AIM | CROUCH }], [2.5, 0.9, -100, "rifle", 1, 1, { f: AIM }], [2.9, -1, -95, "scar", 5, 1, { f: AIM | CROUCH, fire: 1 }]] },
+  gungame: { map: "library", eye: [0, 1.5, 3.9], look: [0, 1.05, 0], cast: [[0, -0.5, 0, "magnum", 4, 4, { f: AIM }]], guns: [["sniper", -1.25, 1.75], ["scar", -1.2, 1.3], ["shotgun", -1.2, 0.85], ["ak", 1.2, 1.75], ["pdw", 1.2, 1.3], ["lmg", 1.2, 0.85]] },
+  sniper: { map: "range", eye: [-1.5, 0.75, 2.9], look: [0.2, 0.3, 0], cast: [[0, 0, 28, "sniper", 4, 4, { f: PRONE | AIM, s: 2 }]] },
+  survival: { map: "ruins", eye: [0.2, 1.7, 5.4], look: [0, 0.95, 0], cast: [[-1.9, 1.1, 75, "shotgun", 3, 3, { f: AIM }], [1.9, 0.7, -80, "smg", 2, 2, { f: AIM, fire: 1 }], [0.2, -2.6, 5, "ak", 0, 0, { f: AIM }]] },
   classic: { map: "island", at: [16, 80], yaw: 0.35, eye: [0, 36, 12], look: [1, 33, 0], cast: [[-2.8, 0, 200, "fists", 0, 0, { f: CHUTE, y: 33.4 }], [4.4, -9, 190, "fists", 1, 1, { f: CHUTE, y: 32.4 }], [10, -26, 185, "fists", 2, 0, { f: CHUTE, y: 30.5 }]] },
-  duo: { map: "valley", eye: [0.2, 1.5, 4.6], look: [0, 0.95, -0.6], cast: [[-0.75, 0.3, 28, "scar", 2, 2, { f: AIM }], [0.8, -0.2, -32, "rifle", 5, 2, { f: AIM | CROUCH }]] },
-  blitz: { map: "desert", eye: [0.5, 1.3, 4.6], look: [0, 1.7, -2], cast: [[-0.8, 0.8, 12, "pistol", 3, 3, { f: SPRINT, v: 6.7 }], [2.8, -5, -10, "fists", 0, 0, { f: CHUTE, y: 1.4 }]] },
 };
 
 const browser = await chromium.launch({ channel: "chrome", args: ["--use-angle=d3d11", "--enable-gpu", "--ignore-gpu-blocklist", "--mute-audio"] });
@@ -49,10 +49,12 @@ await page.evaluate(() => window.__dz.settings.setState({ quality: "high", adapt
 await page.waitForFunction(() => window.__dz.game.getState().worldReady, null, { timeout: 60000 });
 const save = async (data, path, size, opts) => { await sharp(Buffer.from(data.split(",")[1], "base64")).resize(size).webp(opts).toFile(file(path)); console.log(path); };
 
-const room = () => page.evaluate(async () => { const d = window.__dz; if (!d.net.state?.players) await d.net.create({ map: "island", size: "L", mode: "ffa", minPlayers: 1, duration: 5, target: 10, respawn: 3, area: 0, weapons: 127, shrink: false }); });
+const room = () => page.evaluate(async () => { const d = window.__dz; if (!d.net.state?.players) await d.net.create({ map: "island", size: "L", mode: "classic" }); });
 const goTo = async (id) => {
-  await page.evaluate((map) => window.__dz.net.send("settings", { map, size: "L" }), id);
-  await page.waitForFunction((map) => window.__dz.game.getState().mapReady === `${map}-L` && !window.__dz.game.getState().mapLoading, id, { timeout: 60000 });
+  // The room has to be on a mode that is played there.
+  const mode = { depot: "tdm", ruins: "tdm", library: "gungame", town: "hold", range: "sniper" }[id] ?? "classic";
+  await page.evaluate(([mode, map]) => { window.__dz.net.send("settings", { mode }); window.__dz.net.send("settings", { map, size: "L" }); }, [mode, id]);
+  await page.waitForFunction((map) => window.__dz.game.getState().mapReady?.startsWith(`${map}-`) && !window.__dz.game.getState().mapLoading, id, { timeout: 60000 });
 };
 
 if (!what || what === "maps") {

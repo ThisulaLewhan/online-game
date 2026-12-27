@@ -11,6 +11,15 @@ export function Btn({ main, className = "", onClick, ...p }: React.ButtonHTMLAtt
   return <button type="button" {...p} onClick={(e) => { sfx.ui(); onClick?.(e); }} onPointerEnter={() => sfx.hover()} className={`btn ${main ? "btn-main" : ""} ${className}`} />;
 }
 
+export function BackBtn({ onClick }: { onClick: () => void }) {
+  return (
+    <button type="button" onClick={() => { sfx.ui(); onClick(); }} className="flex h-11 shrink-0 items-center gap-2 border border-line bg-steel pl-2.5 pr-4 font-display text-lg font-semibold hover:bg-line active:bg-line">
+      <svg viewBox="0 0 20 20" className="size-5" fill="none" stroke="currentColor" strokeWidth="2.500" aria-hidden><path d="M12 4l-6 6 6 6" /></svg>Back
+    </button>
+  );
+}
+
+/** A screen at the side. Its title and Back stay in view while the rest scrolls. */
 export function Sheet({ title, onBack, children, wide }: { title: string; onBack?: () => void; children: ReactNode; wide?: boolean }) {
   useEffect(() => {
     if (!onBack) return;
@@ -19,12 +28,12 @@ export function Sheet({ title, onBack, children, wide }: { title: string; onBack
     return () => window.removeEventListener("keydown", k);
   }, [onBack]);
   return (
-    <section className={`slide-in panel absolute inset-y-0 left-0 flex w-full flex-col overflow-y-auto border-y-0 border-l-0 px-8 py-8 lg:px-12 touch:pb-[calc(var(--sb)+20px)] touch:pl-[calc(var(--sl)+20px)] touch:pr-5 touch:pt-[calc(var(--st)+18px)] touch:overscroll-contain ${wide ? "max-w-3xl" : "max-w-xl"}`}>
-      <header className="mb-7 flex items-center justify-between touch:mb-5 short:mb-3">
+    <section className={`slide-in panel absolute inset-y-0 left-0 flex w-full flex-col border-y-0 border-l-0 ${wide ? "max-w-3xl" : "max-w-xl"}`}>
+      <header className="flex shrink-0 items-center gap-4 border-b border-line px-8 py-5 lg:px-12 touch:pb-2.5 touch:pl-[calc(var(--sl)+20px)] touch:pr-5 touch:pt-[calc(var(--st)+10px)]">
+        {onBack && <BackBtn onClick={onBack} />}
         <h1 className="font-display text-5xl font-bold uppercase leading-none touch:text-4xl short:text-3xl">{title}</h1>
-        {onBack && <Btn onClick={onBack} className="h-10 text-base touch:h-11">Back</Btn>}
       </header>
-      {children}
+      <div className="min-h-0 flex-1 overflow-y-auto px-8 py-6 lg:px-12 touch:overscroll-contain touch:pb-[calc(var(--sb)+20px)] touch:pl-[calc(var(--sl)+20px)] touch:pr-5 touch:pt-4" data-scroll>{children}</div>
     </section>
   );
 }

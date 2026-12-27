@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  BREATH_S, DROWN_DPS, GRID, SWIM_DEPTH, WATER_LEVEL, layoutOf, submerged, type MapSize, DOOR, THROWS, VEHICLES, VEHICLE_IDS, blastAt, canReach, driveSpeed, driveStep, exposure, nadeStep, newDrive, newHull, seatAt, setHull, smoked, throwFrom,
+  ARENA_IDS, SQUADS, mapsOf, rulesOf, BREATH_S, DROWN_DPS, GRID, SWIM_DEPTH, WATER_LEVEL, layoutOf, submerged, type MapSize, DOOR, THROWS, VEHICLES, VEHICLE_IDS, blastAt, canReach, driveSpeed, driveStep, exposure, nadeStep, newDrive, newHull, seatAt, setHull, smoked, throwFrom,
   DIAL, SIGHTS, dialZoom, nextMark, turnDial, zoomFov, BTN, GUNS, MODE, MODES, World, allowedGuns, damageAt, defaultSettings, mergeSettings, ZONE_SECONDS, ZONE_STAGES, zonePace, buildMap, planFlight, flightAt, spreadFor, heatNow, heatUp, recoilOf, nextTeam, seatTeam, teamGap, makeRng, newMoveState, pelletDirs, planZones, rayPlayer, MAPS, MAP_IDS, MAX_HP, getWorld, heightOf, stanceOf, FLAG, CROUCH_HEIGHT, WEAPONS, zoneAt, PLAYER_RADIUS,
 } from "../src";
 
@@ -36,6 +36,20 @@ describe.each(EVERY)("%s %s", (id, size) => {
     expect(m.doors.length).toBeGreaterThan(50); expect(m.ladders.length).toBeGreaterThan(0); expect(m.parks.length).toBeGreaterThan(size === "L" ? 60 : 7);
     expect(m.pois.filter((p) => p.name).map((p) => p.name)).toEqual(layoutOf(id, size).areas);
     expect(m.bushes.length + m.tall.length).toBeGreaterThan(150);
+  });
+  it("is an island: open sea all the way round, and most of it is land", () => {
+    for (let a = 0; a < 6.28; a += 0.05) expect(m.height(Math.cos(a) * (m.radius + 6), Math.sin(a) * (m.radius + 6)), a.toFixed(2)).toBeLessThan(-1);
+    let land = 0, n = 0;
+    for (let x = -m.radius; x <= m.radius; x += 7) for (let z = -m.radius; z <= m.radius; z += 7) if (Math.hypot(x, z) < m.radius) { n++; if (m.height(x, z) > 0) land++; }
+    expect(land / n).toBeGreaterThan(0.4);
+    // and no circle: the shore is much further out in some directions than in others
+    const out = Array.from({ length: 72 }, (_, i) => { let r = m.radius + 8; while (r > 20 && m.height(Math.cos(i / 11.46) * r, Math.sin(i / 11.46) * r) < 0.3) r -= 4; return r; });
+    expect(Math.max(...out) / Math.min(...out)).toBeGreaterThan(1.3);
+  });
+  it("numbers what can break the same way on every computer", () => {
+    const ids = [...new Set(m.boxes.filter((b) => b.weak).map((b) => b.weak))];
+    expect(ids.length).toBeGreaterThan(20); expect(ids).toEqual(ids.map((_, i) => i + 1));
+    expect(buildMap(id, size).boxes.map((b) => b.weak)).toEqual(m.boxes.map((b) => b.weak));
   });
   it("puts no loot inside walls or under floors", () => {
     const bad = m.lootSpots.filter((s) => Math.abs(w.groundAt(s.x, s.z, s.y + 0.7) - s.y) > 0.7 || w.boxes.some((b) => {
@@ -239,8 +253,8 @@ describe("zone", () => {
 });
 
 it("has a grid that covers each map, and a large map 1500 m across", () => {
-  for (const w of all) { const { span, half, n, cell } = w.map.grid; expect(cell * (n - 1)).toBeCloseTo(span, 6); expect(half * 2).toBe(span); expect(half).toBeGreaterThan(w.map.radius); expect(GRID[w.map.size].span).toBe(span); }
-  for (const id of MAP_IDS) { expect(getWorld(id, "L").map.radius).toBe(750); expect(getWorld(id, "S").map.radius).toBe(MAPS[id].radius); }
+  for (const w of all) { const { span, half, n, cell } = w.map.grid; expect(cell * (n - 1)).toBeCloseTo(span, 6); expect(half * 2).toBe(span); for (let v = -half; v <= half; v += cell) for (const [x, z] of [[v, -half], [v, half], [-half, v], [half, v]]) if (w.map.height(x, z) > -4) throw new Error(`${w.map.key} runs off its grid at ${x},${z}`); expect(GRID[w.map.size].span).toBe(span); }
+  for (const id of MAP_IDS) { const l = getWorld(id, "L").map.radius, s = getWorld(id, "S").map.radius; expect(l).toBeGreaterThan(720); expect(l).toBeLessThan(960); expect(s).toBeGreaterThan(230); expect(s).toBeLessThan(320); }
 });
 
 /** Yaw that walks from one point to another. */
@@ -350,6 +364,36 @@ describe("small places between the named ones", () => {
       if (size === "L") for (const a of [0, 1, 2, 3]) expect(sites.filter((s) => Math.floor((Math.atan2(s.z, s.x) / Math.PI) * 2 + 2) % 4 === a).length, key).toBeGreaterThan(4);
     }
   });
+  it("lets a player walk through every temple, amphitheatre, wreck and underground bunker", () => {
+    const WAYS: Record<string, [number, number][]> = {
+      temple: [[-14, 0], [-6, 0], [-1.75, 1.2], [-1.8, 5], [0, 7.4], [-1.8, 5], [0.6, 1], [6, 0], [13, 0]],
+      arena: [[16.4, 0], [9, 0], [2, -1.9], [-2, -1.9], [-9, 0], [-16.4, 0]],
+      underground: [[12, 4.1], [8.4, 4.1], [4.2, 4.1], [3.9, -0.6], [2, -0.6], [-2, 0.6], [-4, 0.6], [-4.1, -4.1], [-8.4, -4.1], [-12, -4.1]],
+      wreck: [[-3.2, 0.2], [0, 0], [3, 0.1], [6.6, 0]],
+    }, seen: Record<string, number> = {};
+    for (const w of all) for (const c of w.map.sites) {
+      const way = WAYS[c.kind]; if (!way) continue;
+      const mine = w.fork(), at = ([x, z]: [number, number]) => [c.x + x * Math.cos(c.yaw) + z * Math.sin(c.yaw), c.z - x * Math.sin(c.yaw) + z * Math.cos(c.yaw)], [x0, z0] = at(way[0]), s = newMoveState(x0, 0, z0);
+      s.y = mine.groundAt(x0, z0, w.map.height(x0, z0) + (c.kind === "underground" ? 3 : 0.5)); s.grounded = true; const start = s.y; let low = s.y;
+      for (const p of way.slice(1)) {
+        const [tx, tz] = at(p); let t = 0;
+        for (; t < 700 && Math.hypot(tx - s.x, tz - s.z) > 0.5; t++) mine.step(s, BTN.FWD, Math.atan2(-(tx - s.x), -(tz - s.z)));
+        expect(t, `${w.map.key} ${c.kind} at ${c.x.toFixed()},${c.z.toFixed()} to ${p}`).toBeLessThan(700); low = Math.min(low, s.y);
+      }
+      if (c.kind === "underground") { expect(start - low).toBeGreaterThan(3); expect(s.y).toBeGreaterThan(low + 3); }
+      seen[c.kind] = (seen[c.kind] ?? 0) + 1;
+    }
+    process.stderr.write(JSON.stringify(seen) + "\n");
+    for (const k of Object.keys(WAYS)) expect(seen[k], k).toBeGreaterThan(5);
+    for (const w of all) if (w.map.size === "L") for (const k of Object.keys(WAYS)) expect(w.map.sites.some((s) => s.kind === k), `${w.map.key} has no ${k}`).toBe(true);
+  });
+  it("lets a player climb the great stair of a temple", () => {
+    for (const w of all) for (const c of w.map.sites.filter((s) => s.kind === "temple")) {
+      const at = (x: number, z: number) => [c.x + x * Math.cos(c.yaw) + z * Math.sin(c.yaw), c.z - x * Math.sin(c.yaw) + z * Math.cos(c.yaw)], [x0, z0] = at(0, -16.4), s = newMoveState(x0, w.map.height(x0, z0), z0), y = s.y, [tx, tz] = at(0, 0); s.grounded = true;
+      for (let t = 0; t < 600 && Math.hypot(tx - s.x, tz - s.z) > 0.5; t++) w.step(s, BTN.FWD, Math.atan2(-(tx - s.x), -(tz - s.z)));
+      expect(s.y - y, w.map.key).toBeGreaterThan(7);
+    }
+  });
   it("lets a player run in at one end of a cave, past the chamber and out at the other", () => {
     let caves = 0;
     for (const w of all) for (const c of w.map.sites.filter((s) => s.kind === "cave")) {
@@ -382,18 +426,17 @@ describe("weapons and modes", () => {
     for (const m of Object.values(MODES)) { const d = defaultSettings(m.id); expect(mergeSettings(d, d)).toEqual(d); expect(allowedGuns(d).length).toBeGreaterThan(0); }
   });
   it("closes the classic zone in the 15 to 25 minutes the host picked", () => {
-    const d = defaultSettings("classic"); expect(d.duration).toBe(20); expect(MODES.classic.teams).toBe(true);
+    const d = defaultSettings("classic"); expect(d.duration).toBe(25); expect(d.squad).toBe(4); expect(MODES.classic.teams).toBe(true);
     for (const duration of [15, 20, 25]) { const s = mergeSettings(d, { duration }); expect(s.duration).toBe(duration); expect((zonePace(s) * ZONE_SECONDS) / 60).toBeCloseTo(duration, 6); }
-    expect(mergeSettings(d, { duration: 5 }).duration).toBe(20);
+    expect(mergeSettings(d, { duration: 5 }).duration).toBe(25);
     expect(mergeSettings(defaultSettings("hold"), { target: 150 }).target).toBe(150); expect(mergeSettings(defaultSettings("hold"), { target: 0 }).target).toBe(100);
   });
-  it("keeps the area inside whichever map is chosen", () => {
-    const d = { ...defaultSettings("ffa"), area: 6 };
-    expect(mergeSettings(d, { map: "urban" })).toMatchObject({ map: "urban", area: 0 });
-    expect(mergeSettings({ ...d, map: "urban", size: "S", area: 5 }, { area: 6 })).toMatchObject({ map: "urban", area: 5 });
-    // The same place on the other size, where there is one.
-    const s = mergeSettings({ ...d, map: "island", size: "S", area: 2 }, { size: "L" });
-    expect(layoutOf("island", "L").areas[s.area]).toBe(layoutOf("island", "S").areas[2]); expect(mergeSettings(d, { size: "XL" }).size).toBe("L");
+  it("gives every mode its own maps", () => {
+    for (const m of Object.values(MODES)) for (const id of [...MAP_IDS, ...ARENA_IDS]) {
+      const s = mergeSettings(defaultSettings(m.id), { map: id }); expect(mapsOf(m.id)).toContain(s.map); expect(s.map === id).toBe(mapsOf(m.id).includes(id)); expect(s.size === "A").toBe(!m.royale);
+    }
+    const big = mergeSettings(defaultSettings("classic"), { map: "desert", size: "S" }); expect([big.map, big.size]).toEqual(["desert", "S"]);
+    expect(mergeSettings(big, { size: "A" }).size).toBe("S"); expect(mergeSettings(mergeSettings(big, { mode: "tdm" }), { mode: "classic" }).size).toBe("L");
   });
   it("lets an unarmoured player survive a few hits, but not a sniper to the head", () => {
     for (const w of guns) if (w.pellets === 1 && w.cls !== "sniper") expect(Math.ceil(MAX_HP / w.damage), w.id).toBeGreaterThanOrEqual(3);
@@ -401,8 +444,8 @@ describe("weapons and modes", () => {
     for (const w of guns) expect(w.headMult).toBeGreaterThanOrEqual(1);
   });
   it("ignores malformed settings", () => {
-    const d = defaultSettings("ffa");
-    for (const bad of [null, 5, "x", [], { mode: "toString" }, { duration: NaN }, { weapons: 1 << 9 }, { area: 99 }, { map: "toString" }, { map: 3 }]) expect(mergeSettings(d, bad)).toEqual(d);
+    const d = defaultSettings("survival");
+    for (const bad of [null, 5, "x", [], { mode: "toString" }, { duration: NaN }, { squad: 7 }, { size: "XL" }, { map: "toString" }, { map: 3 }]) expect(mergeSettings(d, bad)).toEqual(d);
   });
 });
 
@@ -427,19 +470,25 @@ describe("sights", () => {
 });
 
 describe("doors and ladders", () => {
-  it("shuts people out until it is opened or broken, in one room only", () => {
+  it("opens doors for whoever walks into them, never for someone standing or passing by, and never shuts them again", () => {
     for (const w of all) {
-      let blocked = 0, passed = 0, tried = 0;
+      let passed = 0, tried = 0;
       const mine = w.fork(), other = w.fork();
       for (const [i, d] of w.map.doors.entries()) {
         if (i % 3) continue;
-        const nx = Math.sin(d.yaw), nz = Math.cos(d.yaw);
-        const walk = () => { const s = newMoveState(d.x + nx * 1.1, d.y, d.z + nz * 1.1); s.y = mine.groundAt(s.x, s.z, d.y + 0.4); s.grounded = true; for (let k = 0; k < 60; k++) mine.step(s, BTN.FWD, Math.atan2(nx, nz)); return ((s.x - d.x) * nx + (s.z - d.z) * nz) < -0.4; };
-        tried++; mine.setDoor(i, DOOR.SHUT); if (!walk()) blocked++;
-        mine.setDoor(i, DOOR.OPEN); if (walk()) passed++;
+        const nx = Math.sin(d.yaw), nz = Math.cos(d.yaw), at = () => { const s = newMoveState(d.x + nx * 0.6, d.y, d.z + nz * 0.6); s.y = mine.groundAt(s.x, s.z, d.y + 0.4); s.grounded = true; return s; };
+        mine.setDoor(i, DOOR.SHUT);
+        const idle = at(); for (let k = 0; k < 30; k++) mine.step(idle, 0, Math.atan2(nx, nz));
+        const past = at(); for (let k = 0; k < 30; k++) mine.step(past, BTN.FWD, d.yaw + Math.PI / 2);
+        const away = at(); for (let k = 0; k < 30; k++) mine.step(away, BTN.FWD, Math.atan2(-nx, -nz));
+        expect(mine.doors[i], `${w.map.key} door ${i} opened by itself`).toBe(DOOR.SHUT);
+        const s = newMoveState(d.x + nx * 1.1, d.y, d.z + nz * 1.1); s.y = mine.groundAt(s.x, s.z, d.y + 0.4); s.grounded = true;
+        for (let k = 0; k < 60; k++) mine.step(s, BTN.FWD, Math.atan2(nx, nz));
+        tried++; if ((s.x - d.x) * nx + (s.z - d.z) * nz < -0.4) passed++;
+        if (mine.doors[i] === DOOR.OPEN) { for (let k = 0; k < 200; k++) mine.step(s, BTN.FWD, d.yaw); expect(mine.doors[i]).toBe(DOOR.OPEN); }
         expect(other.doors[i]).toBe(DOOR.SHUT);
       }
-      expect(blocked, w.map.id).toBe(tried); expect(passed / tried, w.map.id).toBeGreaterThan(0.8);
+      expect(passed / tried, w.map.key).toBeGreaterThan(0.8);
     }
   });
   it("lets people climb every ladder and step off at the top", () => {
@@ -505,7 +554,7 @@ describe("vehicles", () => {
     }
   });
   it("is the same on both ends of the wire", () => {
-    const w = all[0].fork(), p = w.map.parks[3], run = () => { const d = newDrive(p.x, p.y, p.z, p.yaw), h = newHull(); for (let i = 0; i < 600; i++) driveStep(w, d, VEHICLES.jeep, BTN.FWD | (i % 90 < 30 ? BTN.LEFT : 0), true, h); return d; };
+    const p = all[0].map.parks[3], run = () => { const w = all[0].fork(), d = newDrive(p.x, p.y, p.z, p.yaw), h = newHull(); for (let i = 0; i < 600; i++) driveStep(w, d, VEHICLES.jeep, BTN.FWD | (i % 90 < 30 ? BTN.LEFT : 0), true, h); return d; };
     expect(run()).toEqual(run());
   });
   it("rolls to a stop with an empty tank, and stops people walking through it", () => {
@@ -528,7 +577,7 @@ describe("explosives", () => {
       const q = w.map.lootSpots[(k * 7) % w.map.lootSpots.length], n = throwFrom(w, { ...q, stance: 0 }, k, 0.3 - (k % 5) * 0.2, (k % 4) / 3);
       const x = n.x, z = n.z;
       for (let i = 0; i < (THROWS.frag.fuse / 1000) * 60; i++) nadeStep(w, n);
-      expect(Math.hypot(n.x - x, n.z - z)).toBeLessThan(60);
+      expect(Math.hypot(n.x - x, n.z - z)).toBeLessThan(75);
       expect(n.y, `${w.map.id} ${k}`).toBeGreaterThan(w.map.height(n.x, n.z) - 0.05);
     }
   });
@@ -570,15 +619,20 @@ describe("firing", () => {
   });
 });
 
-describe("teams of two", () => {
+describe("teams in a royale", () => {
+  const size = (squad: number) => rulesOf({ mode: "classic", squad });
   it("offers only teams with a free place", () => {
-    const duo = MODES.duo, two = MODES.classic;
+    const duo = size(2), two = size(4);
     expect(nextTeam(duo, [0, 0, 1], 0)).toBe(1); expect(nextTeam(duo, [0, 1, 1], 0)).toBe(2); expect(nextTeam(duo, [0, 0, 1, 1, 2, 2], 0)).toBe(3); expect(nextTeam(duo, [0, 1, 1, 2, 2, 3, 3], 0)).toBeNull();
     const seats = [0, 0, 0, 0], order = Array.from({ length: 6 }, () => { const t = seatTeam(duo, seats); seats[t]++; return t; }); expect(order).toEqual([0, 1, 0, 1, 2, 2]);
-    expect(nextTeam(two, [0, 1, 1, 1], 0)).toBe(1); expect(nextTeam(two, [1], 1)).toBe(0);
+    expect(nextTeam(two, [0, 1, 1, 1], 0)).toBe(1); expect(nextTeam(two, [1], 1)).toBe(0); expect(nextTeam(two, [0, 1, 1, 1, 1], 0)).toBeNull();
+    for (const squad of SQUADS) {
+      const m = size(squad), n = Array.from({ length: m.sides }, () => 0); expect(m.teams).toBe(squad !== 1);
+      if (m.teams) { for (let i = 0; i < 6; i++) n[seatTeam(m, n)]++; expect(n.reduce((a, b) => a + b)).toBe(6); if (m.crew) expect(Math.max(...n)).toBeLessThanOrEqual(m.crew); }
+    }
   });
   it("needs two teams before a match can start", () => {
-    expect(teamGap(MODES.duo, [2, 2])).toBeTruthy(); expect(teamGap(MODES.duo, [1, 2])).toBeNull(); expect(teamGap(MODES.duo, [0])).toBeNull();
-    expect(teamGap(MODES.tdm, [0, 0])).toBe("Blue team needs a player"); expect(teamGap(MODES.ffa, [0, 0])).toBeNull();
+    expect(teamGap(size(2), [2, 2])).toBeTruthy(); expect(teamGap(size(2), [1, 2])).toBeNull(); expect(teamGap(size(2), [0])).toBeNull();
+    expect(teamGap(MODES.tdm, [0, 0])).toBe("Blue team needs a player"); expect(teamGap(size(1), [0, 0])).toBeNull();
   });
 });

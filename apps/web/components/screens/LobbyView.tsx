@@ -1,8 +1,9 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { MAX_PLAYERS, MODES, TEAM_NAMES, nextTeam } from "@dropzone/shared";
+import { MAX_PLAYERS, TEAM_NAMES, nextTeam, rulesOf } from "@dropzone/shared";
 import { useCanFullscreen, useTouch } from "@/lib/device";
+import { lineup } from "@/lib/lineup";
 import { net } from "@/lib/net";
 import { useGame } from "@/stores/game";
 import { SLOT_COLORS, useFullscreen } from "../ui";
@@ -28,9 +29,9 @@ function Corner({ label, onClick, children }: { label: string; onClick: () => vo
 export default function LobbyView({ lobby, me, status, start }: { lobby: LobbyState; me: string | null; status: string; /** the one big button */ start: ReactNode }) {
   const go = useGame((s) => s.go), [picking, setPicking] = useState(false), [copied, setCopied] = useState<"code" | "link" | null>(null), [asked, setAsked] = useState<string | null>(null);
   const [full, toggleFull] = useFullscreen(), canFull = useCanFullscreen(), touch = useTouch();
-  const host = lobby.hostId === me, teams = MODES[lobby.mode].teams, open = MAX_PLAYERS - lobby.players.length, url = `${window.location.origin}/join/${lobby.code}`;
+  const host = lobby.hostId === me, teams = rulesOf(lobby).teams, open = MAX_PLAYERS - lobby.players.length, url = `${window.location.origin}/join/${lobby.code}`;
   const mine = lobby.players.find((p) => p.id === me);
-  const other = mine && teams ? nextTeam(MODES[lobby.mode], lobby.players.map((p) => p.team), mine.team) : null;
+  const other = mine && teams ? nextTeam(rulesOf(lobby), lobby.players.map((p) => p.team), mine.team) : null;
   const copy = async (what: "code" | "link") => {
     const text = what === "code" ? lobby.code : url;
     try { await navigator.clipboard.writeText(text); } catch { window.prompt("Copy this:", text); }
@@ -62,7 +63,7 @@ export default function LobbyView({ lobby, me, status, start }: { lobby: LobbySt
           {start}
         </section>
         <ul className="flex min-w-0 flex-1 items-end justify-center gap-1.5 max-[740px]:grid max-[740px]:grid-cols-3 desk:max-lg:grid desk:max-lg:grid-cols-3 tall:grid tall:grid-cols-3 tall:items-stretch" aria-label="Players">
-          {lobby.players.map((p) => <Slot key={p.id} p={p} me={p.id === me} isHost={p.id === lobby.hostId} color={teams ? TEAM_COLORS[p.team] : SLOT_COLORS[p.slot]} canKick={host && p.id !== me} asked={asked === p.id} onAsk={(on) => setAsked(on ? p.id : null)} />)}
+          {lineup(lobby.players, me).map(({ p }) => <Slot key={p.id} p={p} me={p.id === me} isHost={p.id === lobby.hostId} color={teams ? TEAM_COLORS[p.team] : SLOT_COLORS[p.slot]} canKick={host && p.id !== me} asked={asked === p.id} onAsk={(on) => setAsked(on ? p.id : null)} />)}
           {open > 0 && (
             <li className="min-w-0 max-w-32 flex-1 max-[740px]:max-w-none tall:max-w-none desk:min-[741px]:max-w-44">
               <button type="button" onClick={invite} data-testid="invite" className="flex h-14 w-full items-center justify-center gap-2 border-2 border-dashed border-ash bg-ink/75 px-1 hover:bg-steel active:bg-steel desk:h-16">
@@ -73,7 +74,7 @@ export default function LobbyView({ lobby, me, status, start }: { lobby: LobbySt
           )}
         </ul>
       </div>
-      {picking && <MatchPicker value={lobby} canEdit={host} onDone={(s) => net.send("settings", { mode: s.mode, map: s.map, size: s.size, area: s.area, duration: s.duration, target: s.target, respawn: s.respawn, shrink: s.shrink, weapons: s.weapons, minPlayers: s.minPlayers })} onClose={() => setPicking(false)} />}
+      {picking && <MatchPicker value={lobby} canEdit={host} onDone={(s) => net.send("settings", { mode: s.mode, map: s.map, size: s.size, duration: s.duration, target: s.target, squad: s.squad })} onClose={() => setPicking(false)} />}
     </div>
   );
 }

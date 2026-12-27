@@ -3,10 +3,10 @@ import { type GameMap } from "@dropzone/shared";
 import type { QualitySpec } from "@/stores/settings";
 import { time as grassTime } from "./env";
 import { TERRAIN_LAYERS, noiseGLSL, type Textures } from "./textures";
-import { HAZE, type Theme } from "./themes";
+import { type Theme } from "./themes";
 
-/** The safe zone drawn on the ground: middle, radius and whether it is on. The current edge is blue, the next one white. */
-export const zoneRing = { now: { value: new THREE.Vector4() }, next: { value: new THREE.Vector4() } };
+/** The safe zone drawn on the ground: middle, radius and whether it is on. Where the next one goes is only shown on the maps. */
+export const zoneRing = { now: { value: new THREE.Vector4() } };
 
 export function makeTerrain(map: GameMap, tex: Textures, mask: THREE.Texture, q: QualitySpec, theme: Theme) {
   const { n: N, cell: CELL, half: MAP_HALF, span } = map.grid, CHUNKS = map.size === "L" ? 10 : 8, H = map.heights, group = new THREE.Group();
@@ -14,7 +14,7 @@ export function makeTerrain(map: GameMap, tex: Textures, mask: THREE.Texture, q:
   const mat = new THREE.MeshStandardMaterial({ roughness: 0.96, metalness: 0 });
   mat.onBeforeCompile = (s) => {
     s.uniforms.tD = { value: tex.terrainD }; if (q.terrainNormals) s.uniforms.tN = { value: tex.terrainN }; s.uniforms.tMask = { value: mask };
-    s.uniforms.uZone = zoneRing.now; s.uniforms.uNext = zoneRing.next;
+    s.uniforms.uZone = zoneRing.now;
     const t = theme.tints, v3 = (c: number[]) => ({ value: new THREE.Vector3(...c) });
     Object.assign(s.uniforms, { uGround: v3(t.ground), uUnder: v3(t.under), uDirt: v3(t.dirt), uRoad: v3(t.road), uRock: v3(t.rock), uLayers: { value: new THREE.Vector2(theme.ground, theme.under) }, uMoss: { value: theme.moss }, uLevels: { value: new THREE.Vector4(theme.beach, theme.snow, theme.paved, theme.dry) } });
     s.vertexShader = s.vertexShader
@@ -24,7 +24,7 @@ export function makeTerrain(map: GameMap, tex: Textures, mask: THREE.Texture, q:
       .replace("#include <common>", `#include <common>
         precision highp sampler2DArray;
         uniform sampler2DArray tD; ${q.terrainNormals ? "uniform sampler2DArray tN;" : ""} uniform sampler2D tMask;
-        uniform vec3 uGround, uUnder, uDirt, uRoad, uRock; uniform vec2 uLayers; uniform vec4 uLevels, uZone, uNext; uniform float uMoss;
+        uniform vec3 uGround, uUnder, uDirt, uRoad, uRock; uniform vec2 uLayers; uniform vec4 uLevels, uZone; uniform float uMoss;
         varying vec3 vWp; varying vec3 vWn; varying vec2 vFor;
         ${noiseGLSL}
         vec3 gCol; vec3 gNrm; float gShade; float gRough;
@@ -87,7 +87,6 @@ export function makeTerrain(map: GameMap, tex: Textures, mask: THREE.Texture, q:
           float e = distance(vWp.xz, uZone.xy) - uZone.z, w = 0.35 + 0.006*distance(cameraPosition, vWp);
           totalEmissiveRadiance += vec3(0.05,0.42,1.5)*(smoothstep(w+0.5, w, abs(e)) + 0.35*smoothstep(7.0,0.0,abs(e)));
           if (e > 0.0) diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb*vec3(0.55,0.78,1.35) + vec3(0.0,0.006,0.03), 0.75);
-          if (uNext.w > 0.5) { float d2 = abs(distance(vWp.xz, uNext.xy) - uNext.z); totalEmissiveRadiance += vec3(0.75)*smoothstep(w+0.3, w*0.6, d2)*step(0.35, fract(atan(vWp.z-uNext.y, vWp.x-uNext.x)*uNext.z/6.0)); }
         }`)
       .replace("#include <aomap_fragment>", "reflectedLight.indirectDiffuse *= gShade; reflectedLight.indirectSpecular *= gShade*gShade;");
   };
@@ -119,28 +118,6 @@ export function makeTerrain(map: GameMap, tex: Textures, mask: THREE.Texture, q:
     group.add(m);
   }
   return group;
-}
-
-/** Hills past the edge of the grid, stitched to its border so the horizon is never a straight line. */
-export function makeBeyond(map: GameMap, theme: Theme) {
-  if (!theme.beyond) return null;
-  const { n: N, cell: CELL, half: MAP_HALF } = map.grid, edge: [number, number][] = [];
-  for (let i = 0; i < N - 1; i++) edge.push([i, 0]);
-  for (let i = 0; i < N - 1; i++) edge.push([N - 1, i]);
-  for (let i = N - 1; i > 0; i--) edge.push([i, N - 1]);
-  for (let i = N - 1; i > 0; i--) edge.push([0, i]);
-  const rings = [1, 1.12, 1.35, 1.75, 2.4, 3.4], pos: number[] = [], idx: number[] = [], E = edge.length;
-  for (const [r, k] of rings.entries()) for (const [ix, iz] of edge) {
-    const x = ix * CELL - MAP_HALF, z = iz * CELL - MAP_HALF, a = Math.atan2(z, x), t = r / (rings.length - 1);
-    const ridge = 0.5 + 0.28 * Math.sin(a * 5 + r) + 0.2 * Math.sin(a * 11 + r * 2.1) + 0.1 * Math.sin(a * 23 + r * 1.3);
-    pos.push(x * k, map.heights[iz * N + ix] * (1 - t) + theme.beyond.rise * ridge * Math.sin(Math.min(1, t * 1.5) * Math.PI * 0.5), z * k);
-  }
-  for (let r = 0; r < rings.length - 1; r++) for (let i = 0; i < E; i++) { const a = r * E + i, b = r * E + ((i + 1) % E), c = a + E, d = b + E; idx.push(a, b, c, b, d, c); }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
-  const m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: new THREE.Color(theme.beyond.color).lerp(HAZE, 0.25), side: THREE.DoubleSide }));
-  m.matrixAutoUpdate = false;
-  return m;
 }
 
 /** Real blades around the camera. Instances wrap as the camera moves, so the field is endless but cheap. */

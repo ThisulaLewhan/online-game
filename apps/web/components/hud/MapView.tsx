@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, type PointerEvent, type RefObject } from "react";
-import { FLAG, MODE, MODES, clamp, flightAt } from "@dropzone/shared";
+import { FLAG, MODE, clamp, flightAt, rulesOf } from "@dropzone/shared";
 import { input } from "@/game/systems/input";
 import { session } from "@/game/systems/session";
 import { isTouch } from "@/lib/device";
@@ -9,7 +9,7 @@ import { net } from "@/lib/net";
 import { useGame } from "@/stores/game";
 import { PIN_COLOR, PIN_TEAM, setPin } from "@/game/systems/pins";
 import { TEAM_COLORS } from "../screens/MatchSetup";
-import { mapImage, mapSea } from "./mapImage";
+import { SEA, mapImage } from "./mapImage";
 
 /** Middle of the full map in metres, and how far it is zoomed in. */
 interface Look { x: number; z: number; zoom: number }
@@ -21,7 +21,7 @@ export default function MapView({ size, span, follow, look, className = "" }: { 
     if (!ready) return;
     const cv = ref.current!, c = cv.getContext("2d")!, dpr = Math.min(2, window.devicePixelRatio), S = size * dpr;
     cv.width = cv.height = S;
-    const map = session.world.map, img = mapImage(map), sea = mapSea(map);
+    const map = session.world.map, img = mapImage(map);
     const { half, span: whole } = map.grid;
     let raf = 0, last = 0;
     const draw = (t: number) => {
@@ -34,10 +34,17 @@ export default function MapView({ size, span, follow, look, className = "" }: { 
       if (!me.alive) { const w = [...s.players.values()].find((p) => p.name === watchName()); if (w) { x = w.x; z = w.z; } }
       const v = look?.current, zoom = v?.zoom ?? 1, cx = follow ? x : v?.x ?? 0, cz = follow ? z : v?.z ?? 0, k = (S / span) * zoom;
       const px = (v: number) => (v - cx) * k + S / 2, pz = (v: number) => (v - cz) * k + S / 2;
-      c.fillStyle = sea; c.fillRect(0, 0, S, S);
+      c.fillStyle = SEA; c.fillRect(0, 0, S, S); c.imageSmoothingQuality = "high";
       c.drawImage(img, px(-half), pz(-half), whole * k, whole * k);
+      // a square is 100 m, or 250 m on the large map seen as a whole
+      const sq = !follow && whole > 1000 && zoom < 2.5 ? 250 : 100;
+      c.strokeStyle = "rgba(240,236,220,0.16)"; c.lineWidth = dpr; c.beginPath();
+      for (let g = Math.ceil((cx - S / 2 / k) / sq) * sq; g < cx + S / 2 / k; g += sq) { c.moveTo(px(g), 0); c.lineTo(px(g), S); }
+      for (let g = Math.ceil((cz - S / 2 / k) / sq) * sq; g < cz + S / 2 / k; g += sq) { c.moveTo(0, pz(g)); c.lineTo(S, pz(g)); }
+      c.stroke();
       const q = s.zone;
-      // everything outside the zone is tinted
+      // everything outside the zone is tinted; an arena has none
+      if (rulesOf(s).royale) {
       c.save(); c.beginPath(); c.rect(0, 0, S, S); c.arc(px(q.x), pz(q.z), Math.max(0, q.r * k), 0, Math.PI * 2, true);
       c.fillStyle = "rgba(28,74,150,0.42)"; c.fill("evenodd"); c.restore();
       c.lineWidth = 2.6 * dpr; c.strokeStyle = "#58b4ff"; c.beginPath(); c.arc(px(q.x), pz(q.z), q.r * k, 0, 7); c.stroke();
@@ -46,6 +53,7 @@ export default function MapView({ size, span, follow, look, className = "" }: { 
         // shortest way in
         const dx = q.nx - x, dz = q.nz - z, d = Math.hypot(dx, dz);
         if (d > q.nr) { c.setLineDash([4 * dpr, 4 * dpr]); c.lineWidth = 1.2 * dpr; c.beginPath(); c.moveTo(px(x), pz(z)); c.lineTo(px(x + (dx / d) * (d - q.nr)), pz(z + (dz / d) * (d - q.nr))); c.stroke(); c.setLineDash([]); }
+      }
       }
       const h = s.hold;
       if (h?.r > 0) {
@@ -58,6 +66,8 @@ export default function MapView({ size, span, follow, look, className = "" }: { 
       if (!follow) {
         c.textAlign = "center"; c.font = `600 ${17 * dpr}px ${getComputedStyle(document.body).getPropertyValue("--f-display") || "sans-serif"}`; c.lineWidth = 4 * dpr; c.strokeStyle = "rgba(20,23,15,0.8)"; c.fillStyle = "#f1eee2";
         for (const p of map.pois) if (p.name) { c.strokeText(p.name, px(p.x), pz(p.z - p.r * 0.72)); c.fillText(p.name, px(p.x), pz(p.z - p.r * 0.72)); }
+        // Closer in, the places worth a detour have names too.
+        if (zoom > 1.9 || whole < 1000) { c.font = `600 ${13 * dpr}px ${getComputedStyle(document.body).getPropertyValue("--f-body") || "sans-serif"}`; c.lineWidth = 3 * dpr; c.fillStyle = "#e6d9a8"; for (const p of map.sites) { const n = SIGHTSEEING[p.kind]; if (n) { c.strokeText(n, px(p.x), pz(p.z + p.r) + 8 * dpr); c.fillText(n, px(p.x), pz(p.z + p.r) + 8 * dpr); } } }
       }
       // the plane's line, until it is through
       const f = s.flight, now = session.serverNow();
@@ -68,20 +78,7 @@ export default function MapView({ size, span, follow, look, className = "" }: { 
         for (const [i, [a, b]] of PLANE.entries()) c[i ? "lineTo" : "moveTo"](a * r, b * r);
         c.closePath(); c.fillStyle = "#f1eee2"; c.strokeStyle = "#14170f"; c.lineWidth = 1.5 * dpr; c.fill(); c.stroke(); c.restore();
       }
-      // vehicles that still run
-      for (const v of s.vehicles.values()) if (!v.wreck) {
-        const w = (follow ? 2.6 : 3) * dpr; c.save(); c.translate(px(v.x), pz(v.z)); c.rotate(-v.yaw);
-        c.fillStyle = "#f3d27a"; c.strokeStyle = "#14170f"; c.lineWidth = dpr; c.fillRect(-w * 0.75, -w * 1.5, w * 1.5, w * 3); c.strokeRect(-w * 0.75, -w * 1.5, w * 1.5, w * 3); c.restore();
-      }
-      // crates from the air, on the rim of the small map while they are further away
-      s.drops.forEach((d) => {
-        const lim = S / 2 - 9 * dpr, X = follow ? clamp(px(d.x), S / 2 - lim, S / 2 + lim) : px(d.x), Z = follow ? clamp(pz(d.z), S / 2 - lim, S / 2 + lim) : pz(d.z), w = (follow ? 5 : 7) * dpr, down = now >= d.land;
-        c.lineWidth = 1.5 * dpr; c.strokeStyle = "#14170f"; c.fillStyle = "#e0573a";
-        if (!down) { c.beginPath(); c.arc(X, Z - w * 0.7, w * 1.25, Math.PI, 0); c.closePath(); c.fill(); c.stroke(); }
-        c.fillRect(X - w * 0.8, Z - w * 0.6, w * 1.6, w * 1.4); c.strokeRect(X - w * 0.8, Z - w * 0.6, w * 1.6, w * 1.4);
-        c.fillStyle = "#f1eee2"; c.fillRect(X - w * 0.8, Z - w * 0.1, w * 1.6, w * 0.35);
-      });
-      if (MODES[s.mode].teams) for (const p of s.players.values()) if (p.team === me.team && p.id !== me.id && p.alive && !(p.flags & FLAG.PLANE)) {
+      if (rulesOf(s).teams) for (const p of s.players.values()) if (p.team === me.team && p.id !== me.id && p.alive && !(p.flags & FLAG.PLANE)) {
         const X = px(p.x), Z = pz(p.z), down = p.flags & FLAG.DOWN;
         c.fillStyle = down ? "#ff6a4a" : "#a9d06a"; c.beginPath(); c.arc(X, Z, (down ? 5.5 : 3.5) * dpr, 0, 7); c.fill();
         if (down) { const q = 3 * dpr; c.strokeStyle = "#fff"; c.lineWidth = 1.8 * dpr; c.beginPath(); c.moveTo(X - q, Z); c.lineTo(X + q, Z); c.moveTo(X, Z - q); c.lineTo(X, Z + q); c.stroke(); }
@@ -103,7 +100,8 @@ export default function MapView({ size, span, follow, look, className = "" }: { 
       }
       if (session.cur.mode === MODE.PLANE && me.alive) return;
       c.save(); c.translate(px(x), pz(z)); c.rotate(-input.yaw);
-      const r = (follow ? 7 : 9) * dpr;
+      const r = (follow ? 7 : 9) * dpr, cone = r * 5.5, light = c.createRadialGradient(0, 0, r * 0.6, 0, 0, cone);
+      light.addColorStop(0, "rgba(255,255,255,0.4)"); light.addColorStop(1, "rgba(255,255,255,0)"); c.fillStyle = light; c.beginPath(); c.moveTo(0, 0); c.arc(0, 0, cone, -Math.PI / 2 - 0.55, -Math.PI / 2 + 0.55); c.closePath(); c.fill();
       c.beginPath(); c.moveTo(0, -r); c.lineTo(r * 0.72, r * 0.8); c.lineTo(0, r * 0.4); c.lineTo(-r * 0.72, r * 0.8); c.closePath();
       c.fillStyle = "#fff"; c.strokeStyle = "#14170f"; c.lineWidth = 1.5 * dpr; c.fill(); c.stroke(); c.restore();
     };
@@ -113,12 +111,14 @@ export default function MapView({ size, span, follow, look, className = "" }: { 
   return <canvas ref={ref} style={{ width: size, height: size }} className={className} aria-label="Map" />;
 }
 
+/** Small places with something to discover, as the map calls them. */
+const SIGHTSEEING: Record<string, string> = { temple: "Old temple", arena: "Amphitheatre", underground: "Bunker", wreck: "Crash site", cave: "Cave", ruins: "Ruins", stones: "Standing stones" };
 /** Outline of the plane on the map, nose up. */
 const PLANE: [number, number][] = [[0, -1], [0.14, -0.75], [0.16, -0.25], [1, 0.05], [1, 0.25], [0.16, 0.2], [0.12, 0.7], [0.42, 0.9], [0.42, 1.03], [0, 0.95], [-0.42, 1.03], [-0.42, 0.9], [-0.12, 0.7], [-0.16, 0.2], [-1, 0.25], [-1, 0.05], [-0.16, -0.25], [-0.14, -0.75]];
 const CLOSEST = 8;
 /** The whole map: wheel or pinch to zoom, drag to move. */
 export function FullMap({ touch }: { touch: boolean }) {
-  const span = session.world.map.radius * 2 + 30, size = Math.round(Math.min(window.innerHeight * (touch ? 0.94 : 0.86), window.innerWidth * (touch ? 0.7 : 0.74)));
+  const span = Math.min(session.world.map.grid.span, session.world.map.radius * 2 + 30), size = Math.round(Math.min(window.innerHeight * (touch ? 0.94 : 0.86), window.innerWidth * (touch ? 0.7 : 0.74)));
   const look = useRef<Look>({ x: 0, z: 0, zoom: 1 }), box = useRef<HTMLDivElement>(null), held = useRef(new Map<number, { x: number; y: number }>());
   /** Metres per CSS pixel. */
   const per = () => span / size / look.current.zoom;
@@ -159,7 +159,7 @@ export function FullMap({ touch }: { touch: boolean }) {
     tap.current = null;
     // Tapping the mark takes it away. Its head stands a little above the place itself.
     if (old && Math.hypot((old.x - at.x) / per(), (old.z - at.z) / per() - 10) < 20) setPin(null);
-    else if (Math.hypot(at.x, at.z) <= session.world.map.radius) setPin(at);
+    else if (Math.max(Math.abs(at.x), Math.abs(at.z)) <= session.world.map.radius) setPin(at);
   };
   const close = () => useGame.getState().set({ mapOpen: false });
   const button = "flex h-12 items-center justify-center border border-line bg-steel px-3 font-display text-lg font-semibold hover:bg-line active:bg-ember active:text-ink";

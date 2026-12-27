@@ -1,7 +1,8 @@
 import { useSyncExternalStore } from "react";
 
 /** True when a finger is the main pointer: phones and tablets, not laptops that happen to have a touchscreen. */
-const query = () => window.matchMedia("(hover: none) and (pointer: coarse)");
+let coarse: MediaQueryList | null = null;
+const query = () => (coarse ??= window.matchMedia("(hover: none) and (pointer: coarse)"));
 export const isTouch = () => typeof window !== "undefined" && query().matches;
 
 const watch = (mq: () => MediaQueryList) => (cb: () => void) => { const m = mq(); m.addEventListener("change", cb); return () => m.removeEventListener("change", cb); };
@@ -33,4 +34,20 @@ export async function enterGameView() {
   if (!isTouch()) return;
   try { if (!document.fullscreenElement) await document.documentElement.requestFullscreen?.({ navigationUI: "hide" }); } catch { /* not allowed here */ }
   try { await (screen.orientation as unknown as { lock?: (o: string) => Promise<void> }).lock?.("landscape"); } catch { /* iOS, or not in full screen */ }
+}
+
+/** Keeps a phone's screen on while the game is open. The browser lets go whenever the page is hidden, so it is asked again on return. */
+export function stayAwake() {
+  if (!isTouch() || !("wakeLock" in navigator)) return () => {};
+  let lock: WakeLockSentinel | null = null, asking = false, over = false;
+  const ask = async () => {
+    if (over || asking || document.visibilityState !== "visible" || (lock && !lock.released)) return;
+    asking = true;
+    // Refused in battery saver, and by some browsers until the first touch.
+    try { lock = await navigator.wakeLock.request("screen"); if (over) void lock.release(); } catch { /* the next touch asks again */ }
+    asking = false;
+  };
+  void ask();
+  document.addEventListener("visibilitychange", ask); window.addEventListener("pointerup", ask);
+  return () => { over = true; document.removeEventListener("visibilitychange", ask); window.removeEventListener("pointerup", ask); void lock?.release(); };
 }

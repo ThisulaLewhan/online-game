@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Vector3 } from "three";
-import { AMMO, ARMOR_VALUE, BREATH_S, DOWN_HP, MAX_CANS, MAX_FRAGS, MAX_HP, MAX_MEDKITS, MAX_SMOKES, MODES, TEAM_NAMES, isAmmo, lootLabel, shown, WEAPONS, type DropWhat, type InvMsg, type KillMsg } from "@dropzone/shared";
+import { AMMO, ARMOR_VALUE, BREATH_S, DOWN_HP, MAX_CANS, MAX_FRAGS, MAX_HP, MAX_MEDKITS, MAX_SMOKES, TEAM_NAMES, mayDrop, rulesOf, isAmmo, lootLabel, shown, WEAPONS, type DropWhat, type InvMsg, type KillMsg } from "@dropzone/shared";
 import { eye } from "@/game/systems/glass";
 import { BAG, BAG_KEYS, input } from "@/game/systems/input";
 import { PIN_COLOR, PIN_TEAM } from "@/game/systems/pins";
@@ -13,7 +13,7 @@ import { useGame, type Feed, type Hud as HudState } from "@/stores/game";
 import { useSettings } from "@/stores/settings";
 import { SettingsForm } from "../screens/SettingsScreen";
 import { TEAM_COLORS } from "../screens/MatchSetup";
-import { Btn, FullscreenBtn, TurnPhone, clock } from "../ui";
+import { BackBtn, Btn, FullscreenBtn, TurnPhone, clock } from "../ui";
 import { Icon } from "./icons";
 import { ItemImage, PickupCard, Taken } from "./items";
 import MapView, { FullMap } from "./MapView";
@@ -32,7 +32,7 @@ export default function Hud() {
   const showFps = useSettings((s) => s.showFps);
   const touch = useTouch(), portrait = usePortrait();
   const board = useGame((s) => s.board), bag = useGame((s) => s.bag);
-  const alive = !dead, mode = MODES[hud.mode], royale = mode.royale;
+  const alive = !dead, mode = rulesOf(hud), royale = mode.royale;
   if (touch && portrait) return <TurnPhone text="DropZone is played in landscape. The match is running." />;
   const driving = hud.ride?.seat === 0;
   return (
@@ -69,7 +69,7 @@ export default function Hud() {
           </p>
         )}
         <span className="mt-1 text-lg font-semibold tabular-nums touch:hidden">{POINTS[Math.round(hud.heading / 45) % 8]} {hud.heading}°</span>
-        {hud.outside && alive && <p className="mt-2 bg-blood/85 px-4 py-1 text-xl font-semibold touch:mt-1 touch:px-3 touch:py-0.5 touch:text-base" role="alert">{!royale ? "Edge of the arena. Turn back or lose health." : "Outside the safe zone"}{royale && <><svg viewBox="0 0 12 12" className="ml-3 mr-1.5 inline size-4 touch:size-3.5" style={{ rotate: `${-hud.way.turn}rad` }} aria-hidden><path d="M6 0l4.500 11L6 8.500 1.500 11z" fill="currentColor" /></svg>{hud.way.far} m</>}</p>}
+        {hud.outside && alive && <p className="mt-2 bg-blood/85 px-4 py-1 text-xl font-semibold touch:mt-1 touch:px-3 touch:py-0.5 touch:text-base" role="alert">Outside the safe zone<svg viewBox="0 0 12 12" className="ml-3 mr-1.5 inline size-4 touch:size-3.5" style={{ rotate: `${-hud.way.turn}rad` }} aria-hidden><path d="M6 0l4.500 11L6 8.500 1.500 11z" fill="currentColor" /></svg>{hud.way.far} m</p>}
         {hud.fallen.map((p) => <p key={p.name} className="mt-1 flex items-center gap-2 bg-ink/70 px-3 py-0.5 text-lg font-semibold text-ember touch:text-sm" data-testid="fallen"><Icon id="heal" className="size-5 touch:size-4" />{p.name} is down, {p.far} m away</p>)}
       </div>
 
@@ -80,7 +80,7 @@ export default function Hud() {
       </div>
       {/* top left: map, and under it who is with you */}
       <div className="absolute left-4 top-4 w-[212px] touch:left-[calc(var(--sl)+8px)] touch:top-[calc(var(--st)+6px)] touch:w-[108px]" data-testid="map-corner">
-        {touch ? <button type="button" aria-label="Open map" className="pointer-events-auto block touch-none border border-ink/80" onPointerDown={() => useGame.getState().set({ mapOpen: true })}><MapView size={106} span={250} follow /></button> : <div className="border border-ink/80"><MapView size={210} span={330} follow /></div>}
+        {touch ? <button type="button" aria-label="Open map" className="pointer-events-auto block touch-none border border-ink/80" onPointerDown={() => useGame.getState().set({ mapOpen: true })}><MapView size={106} span={royale ? 250 : 120} follow /></button> : <div className="border border-ink/80"><MapView size={210} span={royale ? 330 : 150} follow /></div>}
         <Leaderboard hud={hud} touch={touch} />
       </div>
       {showFps && <span className="absolute bottom-3 left-4 text-base text-ash tabular-nums touch:bottom-auto touch:left-[calc(var(--sl)+124px)] touch:top-[calc(var(--st)+6px)] touch:text-sm">{hud.fps} fps, {hud.ping} ms</span>}
@@ -145,13 +145,13 @@ export default function Hud() {
               <Wear label="Vest" value={hud.armor} max={hud.vestLevel > 2 ? ARMOR_VALUE.vest3 : ARMOR_VALUE.vest2} />
             </div>
           )}
-          {/* strength left for running, shown once it gets low */}
-          {alive && hud.worn > 0.4 && <div className="mb-1 flex items-center gap-2" role="meter" aria-label="Strength for running" aria-valuenow={Math.round((1 - hud.worn) * 100)} aria-valuemin={0} aria-valuemax={100} data-testid="worn"><span className="w-11 text-sm font-medium leading-none touch:text-xs">{hud.worn > 0.8 ? "Tired" : "Run"}</span><span className="h-1.5 flex-1 bg-ink/65"><i className={`block h-full ${hud.worn > 0.8 ? "bg-ember" : "bg-bone"}`} style={{ width: `${(1 - hud.worn) * 100}%` }} /></span></div>}
           <div className="flex items-stretch gap-2">
             {alive && <Stance stance={hud.stance} />}
             <div className="relative h-8 flex-1 touch:h-6 border border-bone/40 bg-ink/65" role="meter" aria-label="Health" aria-valuenow={hud.down ? hud.hp : shown(hud.hp)} aria-valuemin={0} aria-valuemax={hud.down ? DOWN_HP : 100}>
               <div className={`h-full transition-[width] duration-150 ${hud.down ? "bg-blood" : hud.hp > MAX_HP * 0.6 ? "bg-bone" : hud.hp > MAX_HP * 0.25 ? "bg-ember" : "bg-blood"}`} style={{ width: `${(hud.hp / (hud.down ? DOWN_HP : MAX_HP)) * 100}%` }} />
               <span className="absolute inset-0 flex items-center justify-center text-lg touch:text-sm font-bold tabular-nums text-ink mix-blend-normal [text-shadow:0_0_4px_#e9e6da,0_0_2px_#e9e6da]" data-testid="hp">{hud.down ? hud.hp : shown(hud.hp)}</span>
+              {/* strength left for running: a line that gets shorter with a long run */}
+              {alive && !hud.down && <div className={`absolute inset-x-0 -bottom-[6px] h-[3px] bg-ink/50 transition-opacity duration-300 ${hud.worn > 0.03 ? "" : "opacity-0"}`} role="meter" aria-label="Strength for running" aria-valuenow={Math.round((1 - hud.worn) * 100)} aria-valuemin={0} aria-valuemax={100} data-testid="worn"><i className={`block h-full transition-[width] duration-150 ${hud.worn > 0.8 ? "bg-ember" : "bg-[#d9c36a]"}`} style={{ width: `${(1 - hud.worn) * 100}%` }} /></div>}
             </div>
           </div>
         </div>
@@ -166,7 +166,7 @@ export default function Hud() {
         </div>
       )}
       {board && !royale && !mapOpen && <Board hud={hud} />}
-      {bag && alive && !mapOpen && inv && <Bag inv={inv} hud={hud} touch={touch} royale={royale} />}
+      {bag && alive && !mapOpen && inv && <Bag inv={inv} hud={hud} touch={touch} />}
       {mapOpen && <FullMap touch={touch} />}
       <Pause touch={touch} />
     </div>
@@ -220,32 +220,32 @@ function Dash({ hud, touch }: { hud: HudState; touch: boolean }) {
 const BAG_NAME: Partial<Record<DropWhat, string>> = { medkit: "Med kits", frag: "Frag grenades", smoke: "Smoke grenades", fuelcan: "Fuel cans" };
 const BAG_MAX: Partial<Record<DropWhat, number>> = { medkit: MAX_MEDKITS, frag: MAX_FRAGS, smoke: MAX_SMOKES, fuelcan: MAX_CANS };
 /** Everything carried. Bullets go down a box at a time, for a teammate to walk over. On a keyboard the number row drops things, so the mouse stays on the fight. */
-function Bag({ inv, hud, touch, royale }: { inv: InvMsg; hud: HudState; touch: boolean; royale: boolean }) {
-  const can = royale && !hud.ride;
+function Bag({ inv, hud, touch }: { inv: InvMsg; hud: HudState; touch: boolean }) {
+  const can = !hud.ride;
   const count: Partial<Record<DropWhat, number>> = { medkit: inv.medkits, frag: inv.frags, smoke: inv.smokes, fuelcan: inv.cans };
   const rows = BAG.map((what, i) => {
     if (what === "slot0" || what === "slot1") { const s = inv.slots[what === "slot0" ? 0 : 1]; return s && s.w !== "fists" ? { what, i, pic: s.w as string, name: WEAPONS[s.w].name, n: `${s.mag} loaded` } : null; }
     if (what === "vest" || what === "helmet") { const v = what === "vest" ? hud.armor : hud.helmet, lv = what === "vest" ? hud.vestLevel : hud.lidLevel; return v > 0 && lv ? { what, i, pic: `${what}${lv}`, name: lootLabel(`${what}${lv}`), n: `${v} left` } : null; }
     if (what === "ghillie") return hud.suit ? { what, i, pic: what as string, name: lootLabel(what), n: "worn" } : null;
-    if (isAmmo(what)) return inv.ammo[what] > 0 ? { what, i, pic: what as string, name: `${AMMO[what].name} bullets`.replace("gauge bullets", "gauge shells"), n: `${inv.ammo[what]} of ${AMMO[what].max}` } : null;
+    if (isAmmo(what)) return inv.ammo[what] > 0 ? { what, i, pic: what as string, name: touch ? AMMO[what].name : `${AMMO[what].name} bullets`.replace("gauge bullets", "gauge shells"), n: `${inv.ammo[what]} of ${AMMO[what].max}` } : null;
     return count[what] ? { what, i, pic: what as string, name: BAG_NAME[what]!, n: `${count[what]} of ${BAG_MAX[what]}` } : null;
   }).filter((r) => r !== null);
   return (
-    <div className="pointer-events-auto absolute right-5 top-24 w-96 bg-ink/90 p-4 touch:right-[calc(var(--sr)+64px)] touch:top-[calc(var(--st)+8px)] touch:z-20 touch:max-h-[calc(100dvh-16px)] touch:w-80 touch:overflow-y-auto touch:p-3" data-testid="bag" data-scroll>
+    <div className="pointer-events-auto absolute right-5 top-24 w-96 bg-ink/90 p-4 touch:bg-ink/95 touch:right-[calc(var(--sr)+64px)] touch:top-[calc(var(--st)+8px)] touch:z-20 touch:max-h-[calc(100dvh-16px)] touch:w-80 touch:overflow-y-auto touch:p-3" data-testid="bag" data-scroll>
       <div className="mb-2 flex items-center justify-between"><h2 className="text-2xl font-bold uppercase touch:text-xl">Bag</h2>{touch ? <button type="button" className="h-10 px-3 text-lg font-semibold underline underline-offset-4" onClick={() => useGame.getState().set({ bag: false })}>Close</button> : <span className="text-base text-ash">{can ? "Key drops it, I closes" : "I closes"}</span>}</div>
       {!rows.length && <p className="text-lg text-ash">Nothing but empty pockets.</p>}
       <ul>
         {rows.map((r) => (
           <li key={r.what} className="flex items-center gap-3 border-b border-steel py-1">
-            {!touch && can && <kbd className="w-7 bg-steel text-center text-lg font-bold">{BAG_KEYS[r.i][1]}</kbd>}
+            {!touch && can && mayDrop(hud.mode, r.what) && <kbd className="w-7 bg-steel text-center text-lg font-bold">{BAG_KEYS[r.i][1]}</kbd>}
             <ItemImage kind={r.pic} className="h-9 w-16 shrink-0 touch:h-8 touch:w-12" />
             <span className="min-w-0 flex-1 truncate text-lg font-semibold touch:text-base">{r.name}</span><span className="text-base tabular-nums text-ash">{r.n}</span>
-            {touch && can && <button type="button" aria-label={`Drop ${r.name}`} className="h-10 bg-steel px-3 text-base font-semibold active:bg-ember active:text-ink" onClick={() => input.onAction?.(`drop:${r.what}`)}>Drop</button>}
+            {touch && can && mayDrop(hud.mode, r.what) && <button type="button" aria-label={`Drop ${r.name}`} className="h-11 min-w-16 shrink-0 bg-bone px-3 text-lg font-semibold text-ink active:bg-ember" onClick={() => input.onAction?.(`drop:${r.what}`)}>Drop</button>}
           </li>
         ))}
       </ul>
       {can && rows.some((r) => isAmmo(r.what)) && <p className="mt-2 text-base leading-snug text-ash">Bullets drop a box at a time. A teammate with a gun that fits picks them up by walking over them.</p>}
-      {!royale && <p className="mt-2 text-base text-ash">Everyone starts with this kit, so nothing can be dropped.</p>}
+      {!can && <p className="mt-2 text-base text-ash">Get out of the vehicle to drop things.</p>}
     </div>
   );
 }
@@ -399,8 +399,11 @@ function Pause({ touch }: { touch: boolean }) {
   return (
     <div className="pointer-events-auto absolute inset-0 z-30 flex items-center bg-ink/60 touch:justify-center font-text [text-shadow:none]">
       <div className="panel ml-10 max-h-[92vh] w-full max-w-md space-y-3 overflow-y-auto p-7 touch:mx-4 touch:max-h-[94dvh] touch:overscroll-contain touch:p-5 short:space-y-2" data-scroll>
-        <h2 className="mb-4 font-display text-4xl font-bold uppercase short:mb-2 short:text-2xl">{settings ? "Settings" : "Menu"}</h2>
-        {settings ? <><SettingsForm /><Btn className="mt-4 w-full" onClick={() => setSettings(false)}>Back</Btn></> : (
+        <header className={settings ? "sticky -top-7 z-10 -mx-7 -mt-7 mb-4 flex items-center justify-between border-b border-line bg-coal px-7 py-3 touch:-top-5 touch:-mx-5 touch:-mt-5 touch:px-5" : "mb-4 short:mb-2"}>
+          <h2 className="font-display text-4xl font-bold uppercase short:text-2xl">{settings ? "Settings" : "Menu"}</h2>
+          {settings && <BackBtn onClick={() => setSettings(false)} />}
+        </header>
+        {settings ? <SettingsForm /> : (
           <>
             <Btn main className="h-14 w-full text-2xl" onClick={() => input.lock()}>{touch ? "Resume" : "Click to play"}</Btn>
             <p className="pb-2 text-ash">The match keeps running while this is open.</p>

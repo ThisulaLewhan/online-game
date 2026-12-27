@@ -13,7 +13,7 @@ export default function CreateRoom() {
   const go = useGame((s) => s.go);
   const busy = useGame((s) => s.busy);
   const named = useHasName(), [picking, setPicking] = useState(false);
-  const [rules, setRules] = useState<MatchSettings>(() => defaultSettings("ffa"));
+  const [rules, setRules] = useState<MatchSettings>(() => defaultSettings("classic"));
   const create = <Btn main className="h-14 w-full text-2xl" disabled={!!busy || !named} onClick={() => { void enterGameView(); void net.create(rules); }}>{busy ?? "Create room"}</Btn>;
   return (
     <Sheet title="Create room" onBack={() => go("menu")} wide>

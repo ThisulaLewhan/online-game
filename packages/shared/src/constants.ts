@@ -17,7 +17,7 @@ export const LOBBY_RECONNECT_S = 20;
 export const MATCH_RECONNECT_S = 45;
 
 /** Bumped whenever client and server must be deployed together. */
-export const PROTOCOL = 7;
+export const PROTOCOL = 8;
 
 export const MAX_HP = 150;
 /** Health and damage as players read them: full health is shown as 100, and anyone alive has at least 1. */
@@ -39,7 +39,7 @@ export const PRONE_HEIGHT = 0.7;
 export const STEP_HEIGHT = 0.45;
 
 /** Ground of each map size: metres from edge to edge, and height samples along it. */
-export const GRID = { S: { span: 600, n: 241 }, L: { span: 1600, n: 501 } } as const;
+export const GRID = { S: { span: 600, n: 241 }, L: { span: 1600, n: 501 }, A: { span: 320, n: 161 } } as const;
 export const WATER_LEVEL = 0;
 /** A swimmer's feet hang this far below the surface. Shallower water is waded through. */
 export const SWIM_FLOAT = 1.45;
@@ -52,10 +52,6 @@ export const ZONE_REVEAL = 0.5;
 
 export const COUNTDOWN_MS = 4000;
 
-/** Arena modes: radius around the chosen location, and what crossing it costs per second. */
-export const ARENA_PAD = 14;
-export const ARENA_MIN = 50;
-export const ARENA_DPS = 18;
 export const SPAWN_SAFE_MS = 2500;
 /** Hold the zone: size of the spot, and how long it stays in one place. */
 export const HOLD_RADIUS = 8;
@@ -63,7 +59,6 @@ export const HOLD_MS = 60000;
 /** How often an arena's loot spots are filled again, and how long dropped guns lie around. */
 export const RESTOCK_MS = 30000;
 export const DROPPED_MS = 25000;
-export const CHAMBER_MELEE = 75;
 /** How long a player may keep the host from starting while their browser builds the map. */
 export const LOAD_GRACE_MS = 20000;
 /** Backstop for matches without a timer. */

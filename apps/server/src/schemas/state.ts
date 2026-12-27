@@ -117,13 +117,9 @@ export const RoomState = schema({
   map: t.string().default("island"),
   size: t.string().default("L"),
   mode: t.string().default("classic"),
-  duration: t.uint8().default(20),
+  duration: t.uint8().default(25),
   target: t.uint8().default(0),
-  respawn: t.uint8().default(0),
-  area: t.int8().default(0),
-  weapons: t.uint8().default(127),
-  shrink: t.boolean().default(false),
-  minPlayers: t.uint8().default(2),
+  squad: t.uint8().default(4),
   hostId: t.string().default(""),
   /** ms since the room opened; clients timestamp snapshots with it */
   time: t.float64().default(0),
@@ -141,6 +137,8 @@ export const RoomState = schema({
   loot: t.map(LootState),
   /** doors that are open (1) or gone (2), by index; every other one is shut */
   doors: t.map("uint8"),
+  /** light wooden things that a vehicle or a blast has broken, by number */
+  broken: t.map("uint8"),
   vehicles: t.map(VehicleState),
   smokes: t.map(SmokeState),
   drops: t.map(DropState),

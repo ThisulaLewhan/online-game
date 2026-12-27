@@ -168,21 +168,22 @@ class Sfx {
   /** One running engine per vehicle that can be heard: a low saw and its octave through a filter that opens with speed. */
   private motors = new Map<string, { o: OscillatorNode; o2: OscillatorNode; f: BiquadFilterNode; g: GainNode; p: PannerNode; seen: number }>();
   private motorTick = 0;
-  motor(id: string, at: [number, number, number], load: number, bike: boolean, own: boolean) {
+  /** `vol` is the loudness close by: 0.09 for the engine someone sits behind, more for those that pass. */
+  motor(id: string, at: [number, number, number], load: number, bike: boolean, vol: number) {
     const c = this.ctx; if (!c) return;
     let m = this.motors.get(id);
     if (!m) {
-      if (this.motors.size >= 3) return;
+      if (this.motors.size >= 6) return;
       const o = c.createOscillator(), o2 = c.createOscillator(), f = c.createBiquadFilter(), g = c.createGain(), p = c.createPanner(), h = c.createGain();
       o.type = "sawtooth"; o2.type = "square"; h.gain.value = 0.35; f.type = "lowpass"; f.Q.value = 1.2; g.gain.value = 0;
-      p.panningModel = "equalpower"; p.refDistance = 7; p.rolloffFactor = 1.3; p.maxDistance = 300;
+      p.panningModel = "equalpower"; p.refDistance = 10; p.rolloffFactor = 1.1; p.maxDistance = 400;
       o.connect(f); o2.connect(h).connect(f); f.connect(g).connect(p).connect(this.out); o.start(); o2.start();
       this.motors.set(id, (m = { o, o2, f, g, p, seen: 0 }));
     }
     const t = c.currentTime, gear = load < 0.25 ? load * 4 : load < 0.55 ? 0.45 + (load - 0.25) * 1.9 : 0.55 + (load - 0.55), hz = (bike ? 62 : 38) + gear * (bike ? 115 : 72);
     m.seen = this.motorTick;
     m.o.frequency.setTargetAtTime(hz, t, 0.08); m.o2.frequency.setTargetAtTime(hz * 0.502, t, 0.08); m.f.frequency.setTargetAtTime(220 + load * 1100, t, 0.1);
-    m.g.gain.setTargetAtTime((own ? 0.09 : 0.24) * (0.55 + load * 0.6), t, 0.1);
+    m.g.gain.setTargetAtTime(vol * (0.55 + load * 0.6), t, 0.1);
     m.p.positionX.setTargetAtTime(at[0], t, 0.03); m.p.positionY.setTargetAtTime(at[1], t, 0.03); m.p.positionZ.setTargetAtTime(at[2], t, 0.03);
   }
   /** Call once per frame after every motor: those not mentioned since the last call are switched off. */

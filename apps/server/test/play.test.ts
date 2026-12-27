@@ -1,6 +1,6 @@
 import type { ChildProcess } from "node:child_process";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { AMMO, CRATE, crateBox, ARMOR_VALUE, BOOMS, BTN, DOWN_HP, FLAG, HOLD_RADIUS, MAX_HP, MAX_MEDKITS, REVIVE_HP, VEHICLES, GUNS, MAP_IDS, RARE, getWorld, makeRng } from "@dropzone/shared";
+import { AMMO, CRATE, crateBox, ARMOR_VALUE, BOOMS, BTN, DOWN_HP, FLAG, HOLD_RADIUS, MAX_HP, MAX_MEDKITS, REVIVE_HP, VEHICLES, GUNS, MAP_IDS, RARE, getWorld, makeRng, planDrops } from "@dropzone/shared";
 import { Bot, sleep, startServer, until } from "./harness";
 import { RoomState } from "../src/schemas/state";
 import { dropSpot, fillDrop, hideaways, scatterLoot } from "../src/systems/loot";
@@ -11,7 +11,7 @@ beforeAll(async () => { srv = await startServer(2611, { DROPZONE_TEST: "1" }); }
 afterAll(() => void srv.kill());
 
 async function match(n: number, mode: string, teams?: number[], map = "island") {
-  const host = await new Bot(URL_, "P0").create({ mode, map, minPlayers: Math.min(n, 2), duration: 5, target: 0 });
+  const squad = ({ solo: 1, duo: 2 } as Record<string, number>)[mode], host = await new Bot(URL_, "P0").create({ ...(squad ? { mode: "classic", squad } : { mode, duration: 5, target: 0 }), map });
   const all = [host, ...(await Promise.all(Array.from({ length: n - 1 }, (_, i) => new Bot(URL_, `P${i + 1}`).join(host.state.code))))];
   teams?.forEach((t, i) => all[i].room.send("team", t));
   all.slice(1).forEach((b) => b.room.send("ready", true));
@@ -29,7 +29,7 @@ const poi = (b: Bot, i = 0) => b.world.map.pois[i];
 const yard = (b: Bot, dx = 0, dz = 0): [number, number, number] => { const p = poi(b), x = p.x + 4 + dx, z = p.z + 13 + dz; return [x, b.world.map.height(x, z), z]; };
 
 it.concurrent("opens, shuts and breaks doors for everyone", async () => {
-  const all = await match(2, "blitz"), [a, b] = all, i = a.world.map.doors.findIndex((d) => d.w > 1.2 && a.world.clear(d.x + Math.sin(d.yaw) * 9, d.z + Math.cos(d.yaw) * 9, 0.6, d.y + 0.4, d.y + 1.8) && a.world.raycast(d.x + Math.sin(d.yaw) * 9, d.y + 1.4, d.z + Math.cos(d.yaw) * 9, -Math.sin(d.yaw), 0, -Math.cos(d.yaw), 9) > 8.5), d = a.world.map.doors[i], nx = Math.sin(d.yaw), nz = Math.cos(d.yaw), far: [number, number, number] = [d.x + nx * 9, d.y, d.z + nz * 9];
+  const all = await match(2, "solo"), [a, b] = all, i = a.world.map.doors.findIndex((d) => d.w > 1.2 && a.world.clear(d.x + Math.sin(d.yaw) * 9, d.z + Math.cos(d.yaw) * 9, 0.6, d.y + 0.4, d.y + 1.8) && a.world.raycast(d.x + Math.sin(d.yaw) * 9, d.y + 1.4, d.z + Math.cos(d.yaw) * 9, -Math.sin(d.yaw), 0, -Math.cos(d.yaw), 9) > 8.5), d = a.world.map.doors[i], nx = Math.sin(d.yaw), nz = Math.cos(d.yaw), far: [number, number, number] = [d.x + nx * 9, d.y, d.z + nz * 9];
   a.use("door", i); await sleep(200);
   expect(b.state.doors.size).toBe(0); // out of reach
   a.test({ at: [d.x + nx * 1.2, d.y, d.z + nz * 1.2] }); await until(() => a.ack && Math.hypot(a.ack.x - d.x, a.ack.z - d.z) < 2);
@@ -38,9 +38,12 @@ it.concurrent("opens, shuts and breaks doors for everyone", async () => {
   a.use("door", i); await sleep(200); expect(b.state.doors.get(String(i))).toBe(1); // somebody stands in it
   a.test({ at: [d.x + nx * 1.2, d.y, d.z + nz * 1.2] }); await sleep(120);
   a.use("door", i); await until(() => !b.state.doors.has(String(i)), 2000, "shut again");
-  // walking at a shut door goes nowhere, a broken one lets people through
+  // walking into a shut door opens it for everyone, standing beside it does not, and it stays open
   const side = () => (a.ack!.x - d.x) * nx + (a.ack!.z - d.z) * nz, at = Math.atan2(nx, nz);
-  await press(a, BTN.FWD, 500, at); expect(side()).toBeGreaterThan(0.2);
+  await sleep(500); expect(b.state.doors.has(String(i))).toBe(false);
+  await press(a, BTN.FWD, 700, at); expect(side()).toBeLessThan(0.2); await until(() => b.state.doors.get(String(i)) === 1, 2000, "pushed open");
+  a.test({ at: [d.x + nx * 6, d.y, d.z + nz * 14] }); await sleep(1500); expect(b.state.doors.get(String(i))).toBe(1);
+  a.test({ at: [d.x + nx * 1.2, d.y, d.z + nz * 1.2] }); await sleep(150); a.use("door", i); await until(() => !b.state.doors.has(String(i)), 2000, "shut by hand");
   b.test({ at: far, inv: { slots: [{ w: "rifle", mag: 30 }, null], active: 0 } }); await until(() => b.ack && Math.hypot(b.ack.x - far[0], b.ack.z - far[2]) < 1);
   a.test({ at: [d.x + nx * 6, d.y, d.z + nz * 14] });
   for (let k = 0; k < 20 && !a.state.doors.has(String(i)); k++) { b.input(BTN.AIM, at); b.shootAt(d.x, d.y + 1.1, d.z); await sleep(95); }
@@ -51,7 +54,7 @@ it.concurrent("opens, shuts and breaks doors for everyone", async () => {
 }, 40000);
 
 it.concurrent("never hands out an item through a floor or a wall", async () => {
-  const all = await match(2, "blitz", undefined, "urban"), [a] = all, map = a.world.map;
+  const all = await match(2, "solo", undefined, "urban"), [a] = all, map = a.world.map;
   const pair = map.lootSpots.flatMap((s) => map.lootSpots.filter((q) => q.y - s.y > 2.5 && q.y - s.y < 3.6 && Math.hypot(q.x - s.x, q.z - s.z) < 0.4).map((q) => [s, q]))[0];
   expect(pair).toBeDefined();
   const [low, high] = pair, before = new Set(a.state.loot.keys());
@@ -78,9 +81,23 @@ it.concurrent("shows worn armour to others, keeps its wear when dropped", async 
   await leave(all);
 }, 30000);
 
+it.concurrent("a car breaks through a wooden fence for everyone", async () => {
+  const all = await match(2, "solo"), [a, b] = all, w = a.world;
+  // a straight, level run of 24 m at some light thing, with nothing else in the way
+  const run = w.map.boxes.filter((q) => q.weak && q.solid !== false && Math.max(q.hx, q.hz) > 0.9 && Math.abs(q.y - w.map.height(q.x, q.z)) < 1.2).flatMap((q) => [0, Math.PI].map((t) => { const yaw = q.yaw + t + (q.hx < q.hz ? Math.PI / 2 : 0); return { q, yaw, x: q.x + Math.sin(yaw) * 24, z: q.z + Math.cos(yaw) * 24 }; }))
+    .find(({ yaw, x, z }) => { const y0 = w.map.height(x, z); for (let i = 0; i < 21; i += 1.5) { const px = x - Math.sin(yaw) * i, pz = z - Math.cos(yaw) * i, y = w.map.height(px, pz); if (Math.abs(y - y0) > 1.5 || y < 1 || !w.clear(px, pz, 1.5, y + 0.4, y + 2)) return false; } return ![...a.state.vehicles.values()].some((v: any) => Math.hypot(v.x - x, v.z - z) < 30); })!;
+  expect(run).toBeTruthy(); const y = w.map.height(run.x, run.z), seen = new Set(a.state.vehicles.keys());
+  a.test({ at: [run.x + 2.2, w.map.height(run.x + 2.2, run.z), run.z], car: ["jeep", run.x, y, run.z, run.yaw, 40] });
+  let id = ""; await until(() => { for (const k of a.state.vehicles.keys()) if (!seen.has(k)) id = k; return id; });
+  a.use("ride", id); await until(() => b.state.vehicles.get(id).s0 === a.room.sessionId, 2000, "driver seated"); expect(b.state.broken.size).toBe(0);
+  for (let k = 0; k < 12 && !b.state.broken.size; k++) await press(a, BTN.FWD, 400, 0);
+  expect(b.state.broken.has(String(run.q.weak))).toBe(true);
+  await leave(all);
+}, 30000);
+
 it.concurrent("drives with a passenger who can shoot, burns fuel, refuels and lets people out", async () => {
-  const all = await match(3, "blitz"), [a, b, c] = all, w = a.world;
-  const park = w.map.parks.filter((p) => w.clear(p.x, p.z, 2.1, p.y + 0.5, p.y + 1.8) && ![...a.state.vehicles.values()].some((v: any) => Math.hypot(v.x - p.x, v.z - p.z) < 9)).find((p) => { for (let i = 4; i < 45; i += 2) if (!w.clear(p.x - Math.sin(p.yaw) * i, p.z - Math.cos(p.yaw) * i, 1.4, w.map.height(p.x - Math.sin(p.yaw) * i, p.z - Math.cos(p.yaw) * i) + 0.6, p.y + 6)) return false; return true; })!;
+  const all = await match(3, "solo"), [a, b, c] = all, w = a.world;
+  const park = w.map.parks.filter((p) => w.clear(p.x, p.z, 2.1, p.y + 0.5, p.y + 1.8) && ![...a.state.vehicles.values()].some((v: any) => Math.hypot(v.x - p.x, v.z - p.z) < 9)).find((p) => { for (let i = 4; i < 45; i += 2) if (Math.abs(w.map.height(p.x - Math.sin(p.yaw) * i, p.z - Math.cos(p.yaw) * i) - p.y) > 2 || !w.clear(p.x - Math.sin(p.yaw) * i, p.z - Math.cos(p.yaw) * i, 1.4, w.map.height(p.x - Math.sin(p.yaw) * i, p.z - Math.cos(p.yaw) * i) + 0.6, p.y + 6)) return false; return true; })!;
   const seen = new Set(a.state.vehicles.keys());
   a.test({ at: [park.x + 2.2, park.y, park.z], car: ["jeep", park.x, park.y, park.z, park.yaw, 30] });
   let id = ""; await until(() => { for (const [k, v] of a.state.vehicles) if (!seen.has(k) && Math.hypot(v.x - park.x, v.z - park.z) < 1) id = k; return id; });
@@ -107,7 +124,7 @@ it.concurrent("drives with a passenger who can shoot, burns fuel, refuels and le
 }, 60000);
 
 it.concurrent("blows vehicles up with whoever is inside", async () => {
-  const all = await match(2, "blitz"), [a, b] = all, at = yard(a), seen = new Set(a.state.vehicles.keys());
+  const all = await match(2, "solo"), [a, b] = all, at = yard(a), seen = new Set(a.state.vehicles.keys());
   a.test({ at: [at[0] + 2, at[1], at[2]], car: ["bike", ...at, 0, 60] });
   let id = ""; await until(() => { for (const [k, v] of a.state.vehicles) if (!seen.has(k) && Math.hypot(v.x - at[0], v.z - at[2]) < 1) id = k; return id; });
   a.use("ride", id); await until(() => a.me.ride === id);
@@ -119,7 +136,7 @@ it.concurrent("blows vehicles up with whoever is inside", async () => {
 }, 40000);
 
 it.concurrent("throws grenades that everyone sees, and sets off fuel cans", async () => {
-  const all = await match(2, "blitz"), [a, b] = all, at = yard(a);
+  const all = await match(2, "solo"), [a, b] = all, at = yard(a);
   a.test({ at, inv: { frags: 1, smokes: 1 } }); await until(() => a.inv?.frags === 1);
   const t = yard(a, 0, -9); b.test({ at: [t[0] + 5, t[1], t[2]], loot: ["fuelcan", 1, t[0] + 1, t[1], t[2] - 0.5] }); await sleep(200);
   const cans = () => [...b.state.loot.values()].filter((l: any) => l.kind === "fuelcan" && Math.hypot(l.x - t[0], l.z - t[2]) < 3).length;
@@ -134,7 +151,7 @@ it.concurrent("throws grenades that everyone sees, and sets off fuel cans", asyn
 }, 40000);
 
 it.concurrent("shields people from a blast behind a wall", async () => {
-  const all = await match(2, "blitz"), [a, b] = all, d = a.world.map.doors.find((q) => q.w > 1.2)!, nx = Math.sin(d.yaw), nz = Math.cos(d.yaw);
+  const all = await match(2, "solo"), [a, b] = all, d = a.world.map.doors.find((q) => q.w > 1.2)!, nx = Math.sin(d.yaw), nz = Math.cos(d.yaw);
   b.test({ at: [d.x - nx * 1.6 + nz * 2.1, d.y, d.z - nz * 1.6 - nx * 2.1] }); a.test({ at: [d.x + nx * 4, d.y, d.z + nz * 4], inv: { frags: 1 } }); await sleep(200);
   a.input(0, 0); a.room.send("throw", { k: "frag", yaw: Math.atan2(nx, nz), pitch: -1.2, p: 0 });
   await until(() => a.booms.length, 6000); await sleep(150);
@@ -175,7 +192,7 @@ it.concurrent("knocks, bleeds, revives and finally eliminates in team modes", as
 }, 90000);
 
 it.concurrent("keeps the old rules in modes without teams", async () => {
-  const all = await match(2, "blitz"), [a, b] = all, at = yard(a);
+  const all = await match(2, "solo"), [a, b] = all, at = yard(a);
   a.test({ at, state: { hp: 4 } }); b.test({ at: yard(a, 0, -8), inv: { slots: [{ w: "rifle", mag: 30 }, null], active: 0 } }); await sleep(200);
   await snipe(b, at[0], at[1] + 1.1, at[2]); await until(() => b.results.length, 4000);
   expect(b.kills[0].down).toBe(false); await until(() => !a.me.alive, 1000);
@@ -183,7 +200,7 @@ it.concurrent("keeps the old rules in modes without teams", async () => {
 }, 30000);
 
 it.concurrent("picks up what is useful, leaves the rest, and stops at the limits", async () => {
-  const all = await match(2, "blitz"), [a] = all, at = yard(a), near = (kind: string) => [...a.state.loot.values()].filter((l: any) => l.kind === kind && Math.hypot(l.x - at[0], l.z - at[2]) < 2).length;
+  const all = await match(2, "solo"), [a] = all, at = yard(a), near = (kind: string) => [...a.state.loot.values()].filter((l: any) => l.kind === kind && Math.hypot(l.x - at[0], l.z - at[2]) < 2).length;
   const inv = () => a.inv!, put = async (kind: string, n = 1) => { a.test({ loot: [kind, n, at[0] + 0.6, at[1], at[2]] }); await sleep(350); };
   a.test({ at, inv: { slots: [{ w: "rifle", mag: 30 }, { w: "pistol", mag: 17 }], active: 0, ammo: { ammo556: 0, ammo762: 0, ammo9: 0, ammo50: 0, shells: 0 }, medkits: 0, frags: 0, smokes: 0, cans: 0 } }); await sleep(300);
   await put("ammo556", 30); expect(inv().ammo.ammo556).toBe(30); await put("ammo9", 35); expect(inv().ammo.ammo9).toBe(35);
@@ -245,7 +262,7 @@ it("spreads items differently every match, in buildings and hidden spots where s
 /** A spot in the middle of the river, well clear of the bridge. */
 const river = (b: Bot, off = 30): [number, number, number] => { const q = b.world.map.bridges[0], l = Math.hypot(q.bx - q.ax, q.bz - q.az), dx = (q.bx - q.ax) / l, dz = (q.bz - q.az) / l; return [(q.ax + q.bx) / 2 - dz * off, 0, (q.az + q.bz) / 2 + dx * off]; };
 it.concurrent("swims, dives and drowns, and everyone sees it", async () => {
-  const all = await match(2, "blitz", undefined, "valley"), [a, b] = all, seen = () => b.state.players.get(a.room.sessionId), [x, , z] = river(a);
+  const all = await match(2, "solo", undefined, "valley"), [a, b] = all, seen = () => b.state.players.get(a.room.sessionId), [x, , z] = river(a);
   a.test({ at: [x, -1.5, z], inv: { medkits: 2 } }); await press(a, 0, 900);
   expect(a.ack!.w).toBeTruthy(); expect(seen().flags & FLAG.SWIM).toBeTruthy(); expect(a.ack!.y).toBeGreaterThan(-1.9);
   // hands are busy: no shots, no grenades, no bandages
@@ -260,16 +277,8 @@ it.concurrent("swims, dives and drowns, and everyone sees it", async () => {
   await leave(all);
 }, 40000);
 
-it.concurrent("shows the first safe zone only after a while", async () => {
-  const [a] = await match(1, "blitz"), z = a.state.zone, first = [z.x, z.z, z.r], from = Date.now();
-  expect([z.nx, z.nz, z.nr]).toEqual(first); expect(z.until).toBeGreaterThan(a.state.time);
-  await until(() => z.nr < z.r, 95000, "the first circle");
-  expect(Date.now() - from).toBeGreaterThan(8000); expect([z.x, z.z, z.r]).toEqual(first); expect(Math.hypot(z.nx - z.x, z.nz - z.z) + z.nr).toBeLessThanOrEqual(z.r + 0.01);
-  await leave([a]);
-}, 125000);
-
 it.concurrent("flies everyone over the map, lets them jump where they like and puts out whoever stays", async () => {
-  const host = await new Bot(URL_, "P0").create({ mode: "blitz", size: "S", minPlayers: 2 }), b = await new Bot(URL_, "P1").join(host.state.code), all = [host, b];
+  const host = await new Bot(URL_, "P0").create({ mode: "classic", squad: 1, size: "S" }), b = await new Bot(URL_, "P1").join(host.state.code), all = [host, b];
   b.room.send("ready", true); await until(() => host.others[0]?.ready); host.room.send("start");
   await until(() => all.every((p) => p.state.phase === "playing"), 8000, "playing");
   const f = host.state.flight; expect(f.ms).toBeGreaterThan(10000);
@@ -296,16 +305,16 @@ it.concurrent("duos: full teams stay full, partners revive each other and the la
   await until(() => mate.me.flags & FLAG.DOWN, 3000, "partner knocked"); expect(mate.me.alive).toBe(true);
   foe.room.leave(); foe2.room.leave(); await until(() => a.state.alive === 3, 5000, "one team gone"); expect(a.state.phase).toBe("playing");
   third.room.leave(); await until(() => a.results.length, 5000, "a winner");
-  const r = a.results[0]; expect(r.mode).toBe("duo"); expect(r.team).toBe(0); expect(r.winner).toBe("Orange"); expect(r.rows.slice(0, 2).every((x) => x.team === 0)).toBe(true);
+  const r = a.results[0]; expect([r.mode, r.squad]).toEqual(["classic", 2]); expect(r.team).toBe(0); expect(r.winner).toBe("Orange"); expect(r.rows.slice(0, 2).every((x) => x.team === 0)).toBe(true);
   await leave([a, mate]);
 }, 40000);
 
 it.concurrent("keeps duo teams to two players and moves people who no longer fit", async () => {
-  const host = await new Bot(URL_, "H").create({ mode: "duo" }), rest = await Promise.all([1, 2, 3].map((i) => new Bot(URL_, `G${i}`).join(host.state.code))), all = [host, ...rest], count = () => [0, 1, 2, 3].map((t) => [...host.state.players.values()].filter((p: any) => p.team === t).length);
+  const host = await new Bot(URL_, "H").create({ mode: "classic", squad: 2 }), rest = await Promise.all([1, 2, 3].map((i) => new Bot(URL_, `G${i}`).join(host.state.code))), all = [host, ...rest], count = () => [0, 1, 2, 3].map((t) => [...host.state.players.values()].filter((p: any) => p.team === t).length);
   await until(() => host.state.players.size === 4); expect(Math.max(...count())).toBe(2);
   const full = count().indexOf(2), out = all.find((b) => b.me.team !== full)!; out.room.send("team", full); await until(() => out.notices.includes("That team is full"));
   out.room.send("team", 7); host.room.send("settings", { mode: "tdm" }); await until(() => host.state.mode === "tdm" && all.every((b) => host.state.players.get(b.room.sessionId).team < 2));
-  all.forEach((b) => b.room.send("team", 0)); await until(() => count()[0] === 4); host.room.send("settings", { mode: "duo" }); await until(() => host.state.mode === "duo" && Math.max(...count()) === 2);
+  all.forEach((b) => b.room.send("team", 0)); await until(() => count()[0] === 4); host.room.send("settings", { mode: "classic" }); await until(() => host.state.mode === "classic" && Math.max(...count()) === 2);
   await leave(all);
 }, 20000);
 
@@ -329,8 +338,13 @@ it.concurrent("an air drop comes down by parachute with rare things around a sol
   expect(d.land).toBeGreaterThan(d.at); expect(d.at).toBeGreaterThan(a.state.time); expect(d.top - d.y).toBeGreaterThan(100);
   expect(Math.hypot(d.x - z.nx, d.z - z.nz)).toBeLessThanOrEqual(Math.max(30, z.nr)); expect(Math.abs(d.y - a.world.map.height(d.x, d.z))).toBeLessThan(1.2);
   const near = () => ([...a.state.loot.entries()] as [string, any][]).filter(([id, l]) => !had.has(id) && Math.hypot(l.x - d.x, l.z - d.z) < 3).map(([, l]) => l);
-  expect(near().length).toBe(0); await until(() => near().length >= 6, d.land - a.state.time + 4000, "unpacked"); expect(a.state.time).toBeGreaterThanOrEqual(d.land - 100);
+  expect(near().length).toBe(0); await until(() => near().length >= 3, d.land - a.state.time + 4000, "unpacked"); expect(a.state.time).toBeGreaterThanOrEqual(d.land - 100);
   const kinds = near().map((l) => l.kind); expect(new Set(kinds.filter((k) => RARE.includes(k))).size).toBeGreaterThanOrEqual(2);
+  expect(kinds).not.toContain("dmr"); expect(kinds.every((k) => RARE.includes(k) || k in AMMO)).toBe(true);
+  // walking over what the crate brought takes nothing, asking for it does
+  const all3 = near().length, [id, first] = ([...a.state.loot.entries()] as [string, any][]).find(([id, l]) => !had.has(id) && RARE.includes(l.kind) && l.kind !== "ghillie" && Math.hypot(l.x - d.x, l.z - d.z) < 3)!;
+  a.test({ at: [first.x, first.y + 0.1, first.z] }); await sleep(900); expect(near().length).toBe(all3);
+  a.room.send("pickup", id); await until(() => !a.state.loot.has(id), 2000, "taken by hand");
   // nobody walks through the crate
   a.test({ at: [d.x, d.y + 0.05, d.z + 3] }); await until(() => Math.hypot(a.ack!.x - d.x, a.ack!.z - d.z - 3) < 0.6); const crate = crateBox(d);
   for (let i = 0; i < 6; i++) {
@@ -345,7 +359,7 @@ it.concurrent("an air drop comes down by parachute with rare things around a sol
 }, 60000);
 
 it.concurrent("everybody sees emotes after a match, and only then", async () => {
-  const all = await match(2, "blitz"), [a, b] = all, at = yard(a);
+  const all = await match(2, "solo"), [a, b] = all, at = yard(a);
   a.room.send("emote", 0); await sleep(200); expect(b.emotes).toEqual([]);
   b.test({ at, state: { hp: 3 } }); await until(() => b.ack?.m === 0);
   a.test({ at: [at[0], a.world.map.height(at[0], at[2] - 9), at[2] - 9], inv: { slots: [{ w: "sniper", mag: 5 }, null], active: 0 } }); await until(() => a.ack?.m === 0); await sleep(250);
@@ -369,9 +383,27 @@ it("air drops land on open ground of every map and never hold the same twice", (
   const rng = makeRng(5);
   for (let i = 0; i < 200; i++) {
     const list = fillDrop(rng, [...GUNS], i % 2 === 0), kinds = list.map(([k]) => k);
-    expect(new Set(kinds.filter((k) => RARE.includes(k))).size).toBe(2); expect(kinds.some((k) => GUNS.includes(k as "lmg"))).toBe(true); expect(list.length).toBeGreaterThanOrEqual(7); expect(list.every(([, n]) => n > 0)).toBe(true);
+    expect(new Set(kinds.filter((k) => RARE.includes(k))).size).toBe(3); expect(kinds.every((k) => RARE.includes(k) || k in AMMO)).toBe(true); expect(kinds).not.toContain("dmr"); expect(list.every(([, n]) => n > 0)).toBe(true);
     if (i % 2 === 0) expect(kinds).toContain("ghillie");
     sets.add(kinds.join());
   }
-  expect(sets.size).toBeGreaterThan(80);
+  expect(sets.size).toBeGreaterThan(20);
+  for (let i = 0; i < 300; i++) for (const size of ["L", "S"] as const) { const n = planDrops(rng, size).length; expect(n).toBeGreaterThan(0); expect(n).toBeLessThanOrEqual(2); }
 });
+
+it.concurrent("arenas: health comes back out of a fight, and a dropped thing lies there for others", async () => {
+  const all = await match(2, "survival", undefined, "depot"), [a, b] = all;
+  a.test({ state: { hp: 60, safe: false }, at: [-32.5, a.world.map.height(-32.5, -17), -17] }); b.test({ at: [32.5, b.world.map.height(32.5, 17), 17] });
+  await until(() => a.me.hp >= 60 && a.me.hp < 78); const smokes = a.inv!.smokes, had = new Set(a.state.loot.keys());
+  a.room.send("drop", "smoke"); await until(() => a.inv!.smokes === smokes - 1, 2000, "one less");
+  await until(() => [...b.state.loot.entries()].some(([k, l]: any) => !had.has(k) && l.kind === "smoke"), 2000, "the other player seeing it");
+  a.room.send("drop", "slot0"); await until(() => !a.inv!.slots[0], 2000, "gun on the ground");
+  await until(() => a.me.hp > 80, 12000, "health coming back");
+  await leave(all);
+}, 30000);
+
+it.concurrent("gun game keeps its gun in the hand", async () => {
+  const all = await match(2, "gungame", undefined, "library"), [a] = all; await until(() => a.inv?.slots[0]);
+  a.room.send("drop", "slot0"); await sleep(400); expect(a.inv!.slots[0]?.w).toBe("rifle"); a.room.send("drop", "medkit"); await sleep(200);
+  await leave(all);
+}, 20000);

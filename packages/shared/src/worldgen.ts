@@ -1,9 +1,10 @@
+import { arenaSteps } from "./arenas";
 import * as B from "./buildings";
 import { GRID } from "./constants";
 import { Builder, sampleGrid, type GameMap, type Grid, type TreeKind } from "./map";
-import { MAPS, layoutOf, mapKey, type Layout, type MapId, type MapSize } from "./maps";
+import { MAPS, layoutOf, mapKey, type Layout, type ArenaId, type MapId, type MapSize, type RoyaleId } from "./maps";
 import { World, rayBox } from "./physics";
-import { buildSite, siteAt, siteRadius, type SiteKind } from "./sites";
+import { buildSite, siteAt, sitePit, siteRadius, type SiteKind } from "./sites";
 import { fbm, lerp, makeRng, noise2, smoothstep, type Rng } from "./rng";
 
 type Build = (b: Builder, r: Rng) => void;
@@ -38,16 +39,13 @@ const BLOCK = 46;
 const BRIDGES = 2;
 /** On the large map the city ends this far from its centre, and only every fourth street goes on. */
 const CITY = 410;
-const MAX_SPOTS: Record<MapSize, number> = { S: 360, L: 680 };
+const MAX_SPOTS: Record<"S" | "L", number> = { S: 360, L: 680 };
 
 const island: Recipe = {
   raw(x, z, seed) {
-    const d = Math.hypot(x, z);
-    const coast = 238 + noise2(x * 0.011, z * 0.011, seed + 5) * 26 + noise2(x * 0.035, z * 0.035, seed + 6) * 8;
     let h = 5.5 + fbm(x * 0.0085, z * 0.0085, seed, 5) * 15;
     h += bump(x, z, 28, -165, 26, 52) + bump(x, z, 202, 25, 24, 48) + bump(x, z, -205, -8, 26, 50) + bump(x, z, -58, 128, 15, 34) + bump(x, z, 70, 40, 9, 34) + bump(x, z, -60, -150, 16, 40);
-    h = Math.max(h, 2.2 + noise2(x * 0.03, z * 0.03, seed + 9) * 0.6);
-    return lerp(-9, h, smoothstep(coast + 16, coast - 34, d));
+    return Math.max(h, 2.2 + noise2(x * 0.03, z * 0.03, seed + 9) * 0.6);
   },
   builds: [B.fort, B.village, B.hamlet, B.farm, B.garrison, B.radar, B.landing, (b) => B.town(b), B.camp, (b) => B.town(b, [["brick", 0xe2d6c8], ["plaster", 0xdcc9b0]]), B.village, B.port, B.hamlet],
   padMin: 3.2, roadMin: 2.4, rocks: 190, trees: 1150, spread: [0.025, 0.9], bushes: 560, tall: [40, 4, 8, 0.7], minY: 2.3,
@@ -58,7 +56,7 @@ const valley: Recipe = {
   raw(x, z, seed) {
     const d = Math.abs(x - river(z)), R = Math.hypot(x, z);
     let h = 4.4 + fbm(x * 0.009, z * 0.009, seed, 5) * 11 * smoothstep(8, 60, d) + smoothstep(34, 200, d) * 25;
-    h += bump(x, z, -120, -110, 9, 46) + bump(x, z, -150, 60, 12, 50) + bump(x, z, 170, 60, 12, 46) + smoothstep(222, 292, R) * 36;
+    h += bump(x, z, -120, -110, 9, 46) + bump(x, z, -150, 60, 12, 50) + bump(x, z, 170, 60, 12, 46);
     return lerp(Math.max(h, 1.7), -1.3, smoothstep(17, 8, d + noise2(x * 0.06, z * 0.06, seed + 3) * 2.5));
   },
   builds: [
@@ -104,9 +102,9 @@ const valley: Recipe = {
 const palms = (b: Builder, list: [number, number][]) => { for (const [x, z] of list) b.tree(x, z, 2, b.rng.range(0.85, 1.2)); };
 const desert: Recipe = {
   raw(x, z, seed) {
-    const dune = 1 - Math.abs(noise2(x * 0.011 + z * 0.004, z * 0.016, seed + 2)), R = Math.hypot(x, z), m = noise2(x * 0.0115, z * 0.0115, seed + 3) + noise2(x * 0.05, z * 0.05, seed + 4) * 0.12;
+    const dune = 1 - Math.abs(noise2(x * 0.011 + z * 0.004, z * 0.016, seed + 2)), m = noise2(x * 0.0115, z * 0.0115, seed + 3) + noise2(x * 0.05, z * 0.05, seed + 4) * 0.12;
     const h = 5 + dune * dune * 6 + fbm(x * 0.012, z * 0.012, seed, 4) * 5 + smoothstep(0.34, 0.52, m) * 11 + smoothstep(0.55, 0.66, m) * 7;
-    return Math.max(3, h) + smoothstep(214, 262, R + noise2(x * 0.03, z * 0.03, seed + 8) * 12) * 30;
+    return Math.max(3, h);
   },
   builds: [
     (b) => {
@@ -173,7 +171,7 @@ const desert: Recipe = {
       B.truck(b, 8, -2, 0.8); B.crates(b.at(-7, -3)); palms(b, [[-5, 6], [6, 6], [-20, -3], [22, 0]]); b.park(4, 8, 1.4); b.park(20, -18, 0.2);
     },
   ],
-  padMin: 4, roadMin: 3.4, rocks: 300, trees: 150, spread: [0.1, 0.35], bushes: 330, tall: [30, 3, 5, 0.5], minY: 2,
+  padMin: 4, roadMin: 3.4, rocks: 300, trees: 330, spread: [0.12, 0.6], bushes: 460, tall: [75, 4, 7, 0.5], minY: 2,
   tree: () => 2,
 };
 
@@ -216,8 +214,8 @@ const street = (v: number): [number, number] => { const m = Math.round(v / BLOCK
 const urban: Recipe = {
   raw(x, z, seed, big) {
     const R = Math.hypot(x, z), n = noise2(x * 0.02, z * 0.02, seed);
-    if (!big) return 4 + smoothstep(280, 360, R) * (6 + n * 5);
-    return 4 + smoothstep(CITY + 16, CITY + 110, R) * (1.6 + noise2(x * 0.009, z * 0.009, seed + 1) * 3 + n) + smoothstep(690, 790, R) * (12 + n * 6);
+    if (!big) return 4;
+    return 4 + smoothstep(CITY + 16, CITY + 110, R) * (1.6 + noise2(x * 0.009, z * 0.009, seed + 1) * 3 + n);
   },
   builds: [
     (b, r) => {
@@ -266,7 +264,7 @@ const urban: Recipe = {
     (b, r) => { B.block(b.at(-10, -10), "plaster", 0xe6ddcb); B.tenement(b.at(9, 6, Math.PI / 2), 3, "brick", 0xcdbdb4); B.shop(b.at(8, -14), 0x3f6478); B.house(b.at(-11, 10, Math.PI), 9, 7); B.car(b, -2, 0, 0.6, r.pick(CARS)); b.tree(-2, 5, 1, 1); },
   ],
   extra(b, r, lay) {
-    const big = lay.size === "L", N = big ? 9 : 6, end = big ? CITY - 20 : 312, taken = new Set(lay.places.map(([, x, z]) => `${Math.round(x / BLOCK)},${Math.round(z / BLOCK)}`));
+    const big = lay.size === "L", N = big ? 9 : 6, end = big ? CITY - 20 : 212, taken = new Set(lay.places.map(([, x, z]) => `${Math.round(x / BLOCK)},${Math.round(z / BLOCK)}`));
     // two blocks at the edge of the small map are fortified, with more to find than elsewhere
     const posts = big ? [] : ["4,-2", "-2,4"];
     for (let i = -N; i <= N; i++) for (let j = -N; j <= N; j++) {
@@ -274,7 +272,8 @@ const urban: Recipe = {
       if (R > end || taken.has(`${i},${j}`) || (big && (j === 4 || j === 5))) continue;
       const c = b.at(x, z, r.int(4) * (Math.PI / 2)), mix = (((i * 2 + j * 5) % 9) + 9) % 9;
       if (posts.includes(`${i},${j}`)) { B.outpost(c.at(-5, 8), 3, false); B.bunker(c.at(-9, -11)); B.tower(c.at(13, -12)); b.park(x, z + 3, 0); continue; }
-      if (R > 222) { if (big) outerBlock(c, r, [1, 0, 4, 2, 3, 1, 0, 2, 3][mix]); else { const w = r.range(26, 34); B.sealed(c, w, r.range(24, 32), r.range(14, 36), ...facade(r)); } continue; }
+      if (!big && i === -3 && j === 1) { buildSite(c, "urban", "wreck"); continue; }
+      if (R > 222) { outerBlock(c, r, [1, 0, 4, 2, 3, 1, 0, 2, 3][mix]); continue; }
       // neighbours never repeat, and the mix favours buildings that can be entered
       cityBlock(c, r, [0, 5, 1, 0, 3, 4, 0, 2, 1][mix]);
     }
@@ -282,9 +281,9 @@ const urban: Recipe = {
     for (let i = -M; i < M; i++) for (let j = -M; j <= M; j++) for (const flip of [false, true]) {
       // along each street between two crossings
       const s = (i + 0.5) * BLOCK, t = j * BLOCK, x = flip ? t : s, z = flip ? s : t, R = Math.hypot(x, z);
-      if (R > (big ? CITY - 24 : 255) || (big && z > 160 && z < 254)) continue;
+      if (R > (big ? CITY - 24 : 222) || (big && z > 160 && z < 254)) continue;
       const c = b.at(x, z, flip ? 0 : Math.PI / 2);
-      if (!big && R > 218) { B.roadblock(c); continue; }
+      if (!big && R > 200) { B.roadblock(c); continue; }
       if ((i + j * 3 + (flip ? 1 : 0)) % 4 === 0) { c.park(2.4, 0, 0); continue; }
       if (R < 230) { B.lamp(c, -12, 5.6); B.lamp(c, 12, -5.6, Math.PI); }
       if (r.chance(R < 230 ? 0.75 : 0.35)) B.car(c, r.range(-14, -5), r.pick([-2.6, 2.6]), r.range(-0.3, 0.3), r.pick(CARS));
@@ -298,9 +297,9 @@ const urban: Recipe = {
 
 const mountain: Recipe = {
   raw(x, z, seed) {
-    const R = Math.hypot(x, z), ridge = 1 - Math.abs(noise2(x * 0.0085, z * 0.0085, seed + 2));
+    const ridge = 1 - Math.abs(noise2(x * 0.0085, z * 0.0085, seed + 2));
     let h = 7 + ridge * ridge * 13 + fbm(x * 0.013, z * 0.013, seed, 5) * 9;
-    h += bump(x, z, 10, -20, 40, 74) + bump(x, z, -14, 146, 18, 42) + bump(x, z, -118, 44, 10, 50) + smoothstep(206, 286, R + noise2(x * 0.025, z * 0.025, seed + 8) * 14) * 52;
+    h += bump(x, z, 10, -20, 40, 74) + bump(x, z, -14, 146, 18, 42) + bump(x, z, -118, 44, 10, 50);
     return Math.max(h, 3);
   },
   builds: [
@@ -332,7 +331,7 @@ const mountain: Recipe = {
   tree: () => 0,
 };
 
-export const RECIPES: Record<MapId, Recipe> = { island, valley, desert, urban, mountain };
+export const RECIPES: Record<RoyaleId, Recipe> = { island, valley, desert, urban, mountain };
 
 /** A smooth curve through the drawn points of a river, about every 12 m. */
 function curve(line: [number, number][]) {
@@ -350,15 +349,24 @@ function curve(line: [number, number][]) {
 
 /** Builds a map in stages, handing back progress from 0 to 1 so a page can breathe in between. */
 export function* buildSteps(id: MapId, size: MapSize = "L"): Generator<number, GameMap> {
+  const map = MAPS[id].arena ? yield* arenaSteps(id as ArenaId) : yield* royaleSteps(id as RoyaleId, size === "S" ? "S" : "L");
+  map.top = 0;
+  for (const h of map.heights) if (h > map.top) map.top = h;
+  // Things that can break are numbered from the start of each map, so everybody means the same one.
+  const ids = new Map<number, number>();
+  for (const b of map.boxes) if (b.weak) { if (!ids.has(b.weak)) ids.set(b.weak, ids.size + 1); b.weak = ids.get(b.weak); }
+  return map;
+}
+function* royaleSteps(id: RoyaleId, size: "S" | "L"): Generator<number, GameMap> {
   const lay = layoutOf(id, size), base = RECIPES[id], { radius, scale, lift } = lay, { seed } = MAPS[id], big = size === "L", town = id === "urban";
   const { span, n: N } = GRID[size], grid: Grid = { span, half: span / 2, n: N, cell: span / (N - 1) }, { half, cell: CELL } = grid;
   const gi = (ix: number, iz: number) => iz * N + ix;
   // Recipes are written at a small scale: ground shapes stretch to the size of the map, buildings do not. Growth is
   // kept thinner on the large map than its area asks for, so that phones can still draw it.
-  const more = big ? 5 : 1, wild = town && big ? { rocks: 110, trees: 900, spread: [0.06, 0.7] as [number, number], bushes: 420, tall: [90, 5, 9, 0.6] as Recipe["tall"], minY: 2 } : null;
+  const more = big ? 5 : 1, wild = town && big ? { rocks: 130, trees: 2700, spread: [0.1, 0.85] as [number, number], bushes: 1500, tall: [190, 5, 10, 0.6] as Recipe["tall"], minY: 2 } : null;
   const rec: Recipe = {
     ...base, treeLine: base.treeLine && base.treeLine * lift, tree: (y, n) => base.tree(y / lift, n),
-    rocks: base.rocks * more * (big ? 0.7 : 1), trees: base.trees * more * (big ? 0.85 : 1), bushes: base.bushes * more * (big ? 0.65 : 1), tall: [base.tall[0] * more * (big ? 0.7 : 1), base.tall[1], base.tall[2], base.tall[3]], ...wild,
+    rocks: base.rocks * more * (big ? 0.7 : 1), trees: base.trees * more * (big ? 1.05 : 1.1), bushes: base.bushes * more * (big ? 0.95 : 1.25), tall: [base.tall[0] * more * (big ? 1.2 : 1.35), base.tall[1], base.tall[2], base.tall[3]], ...wild,
   };
   const named = lay.places.map(([name, x, z, r, blend]) => ({ name, x, z, r, blend })), pois = [...named];
   const heights = new Float32Array(N * N), road = new Float32Array(N * N), pad = new Float32Array(N * N), forest = new Float32Array(N * N);
@@ -385,16 +393,25 @@ export function* buildSteps(id: MapId, size: MapSize = "L"): Generator<number, G
     // Banks are never ruler straight, except along a city quay.
     if (!town) for (let i = 0; i < N * N; i++) if (shoreline[i] < 900) { const x = at(i % N), z = at(Math.floor(i / N)); shoreline[i] += noise2(x * 0.03, z * 0.03, seed + 3) * river_.half * 0.12; }
   }
-  const shore = (x: number, z: number) => sampleGrid(grid, shoreline, x, z), firm = river_ ? Math.min(10, river_.bank - 1) : 10;
+  const stream = (x: number, z: number) => sampleGrid(grid, shoreline, x, z), firm = river_ ? Math.min(10, river_.bank - 1) : 10;
+  // Every map is an island with an outline of its own. This is how far inland a point lies, waves and all.
+  const wave = 2.6 / (big ? 750 : MAPS[id].radius), inland = (x: number, z: number) => lay.inland(x, z) - (big ? 34 : 14) + (noise2(x * wave, z * wave, seed + 5) * (big ? 24 : 9) + noise2(x * wave * 3.2, z * wave * 3.2, seed + 6) * (big ? 8 : 3)) * (town ? 0.5 : 1);
+  const beach = town ? (big ? 60 : 14) : big ? 100 : 44;
+  /** How far a point is from the nearest water, negative in it. */
+  const shore = (x: number, z: number) => Math.min(stream(x, z), inland(x, z));
+  /** Ground `h` cut down to a shore `e` metres away, with a bank `wide` metres across. */
+  const cut = (h: number, e: number, deep: number, wide: number, fall: number) => {
+    const low = e < 0 ? -Math.min(deep, -e * fall) : e * 0.24;
+    return h <= low ? h : e <= 2 ? low : lerp(low, h, smoothstep(2, wide, e));
+  };
   /** 0 where water must stay water, so pads and roads leave it alone. */
-  const dry = river_ ? (x: number, z: number) => smoothstep(1, firm, shore(x, z)) : () => 1;
+  const dry = (x: number, z: number) => smoothstep(1, firm, shore(x, z));
   /** The ground before anybody built on it. */
   const wildAt = (x: number, z: number) => {
     let h = rec.raw(x / scale, z / scale, seed, big);
     if (big && !town) h = h > 0 ? h * lift + (h > 1 ? noise2(x * 0.021, z * 0.021, seed + 60) * 1.3 + noise2(x * 0.05, z * 0.05, seed + 61) * 0.4 : 0) : h;
-    if (!river_) return h;
-    const e = shore(x, z), low = e < 0 ? -Math.min(river_.deep, -e * 0.36) : e * 0.24;
-    return h <= low ? h : e <= 2 ? low : lerp(low, h, smoothstep(2, river_.bank, e));
+    if (river_) h = cut(h, stream(x, z), river_.deep, river_.bank, 0.36);
+    return cut(h, inland(x, z), 9, beach, 0.3);
   };
   for (let iz = 0; iz < N; iz++) {
     for (let ix = 0; ix < N; ix++) heights[gi(ix, iz)] = wildAt(at(ix), at(iz));
@@ -418,10 +435,10 @@ export function* buildSteps(id: MapId, size: MapSize = "L"): Generator<number, G
   const gorge = id === "mountain", abut = gorge ? 34 : 13;
   // Where a road comes to the river it runs straight across, bank to bank.
   const cross = (pts: [number, number][]) => {
-    const wet = pts.map(([x, z]) => shore(x, z) < abut), over: [number, number][] = [];
+    const wet = pts.map(([x, z]) => stream(x, z) < abut), over: [number, number][] = [];
     let i0 = wet.indexOf(true);
     // A road along the bank is no crossing.
-    if (i0 < 0 || !pts.some(([x, z]) => shore(x, z) < 0)) return { pts, over };
+    if (i0 < 0 || !pts.some(([x, z]) => stream(x, z) < 0)) return { pts, over };
     let i1 = wet.lastIndexOf(true); i0 = Math.max(0, i0 - 1); i1 = Math.min(pts.length - 1, i1 + 1);
     const [ax, az] = pts[i0], [bx, bz] = pts[i1], n = Math.max(1, Math.round(Math.hypot(bx - ax, bz - az) / 2));
     const mid = Array.from({ length: n + 1 }, (_, i): [number, number] => [lerp(ax, bx, i / n), lerp(az, bz, i / n)]);
@@ -483,13 +500,18 @@ export function* buildSteps(id: MapId, size: MapSize = "L"): Generator<number, G
   });
   // Then the open country: homes, fields, ruins, caves and the like, away from the roads and never close together.
   const sites: { kind: SiteKind; x: number; z: number; r: number; yaw: number; drop: number }[] = [], far = makeRng(seed + 131);
-  for (let i = 0, want = big ? 46 : town ? 0 : 9; i < 9000 && sites.length < want; i++) {
-    const kind = siteAt(id, sites.length), r = siteRadius(kind), room = (big ? 34 : 9) * (i < 5000 ? 1 : 0.6), a = far.next() * Math.PI * 2, d = Math.sqrt(far.next()) * (radius - r - 12), x = Math.cos(a) * d, z = Math.sin(a) * d;
+  let next = 0, misses = 0;
+  for (let i = 0, want = big ? 58 : town ? 0 : 11; i < 16000 && sites.length < want; i++) {
+    // Whatever finds no room makes way for the next on the list.
+    if (misses++ > (big ? 500 : 900)) { next++; misses = 0; }
+    const kind = siteAt(id, next), r = siteRadius(kind), pit = sitePit(kind), room = (big ? 34 : 9) * (i < 7000 ? 1 : 0.6), a = far.next() * Math.PI * 2, d = Math.sqrt(far.next()) * (radius - r - 12);
+    // A cellar is dug along the lines of the height grid, so its edges come out straight.
+    const snap = (v: number) => (pit ? Math.round(v / CELL) * CELL : v), x = snap(Math.cos(a) * d), z = snap(Math.sin(a) * d);
     if (shore(x, z) < r + 12 || claimed(x, z, r + (big ? 12 : 3))) continue;
     if (stops.some((p) => Math.hypot(p.x - x, p.z - z) < r + (p.edge ? 15 : 11) + room * 0.6) || sites.some((p) => Math.hypot(p.x - x, p.z - z) < r + p.r + room)) continue;
     const y = wildAt(x, z), rim = Array.from({ length: 12 }, (_, k) => wildAt(x + Math.cos(k * 0.524) * r, z + Math.sin(k * 0.524) * r)), drop = Math.max(...rim.map((h) => Math.abs(h - y)));
-    if (y < rec.padMin || y > (rec.treeLine ?? 1e9) || Math.min(...rim) < rec.minY || drop > (kind === "cave" ? 7 : 5) || nearRoad(x, z, r + 9)) continue;
-    sites.push({ kind, x, z, r, yaw: far.range(0, Math.PI * 2), drop });
+    if (y < rec.padMin || y > (rec.treeLine ?? 1e9) || Math.min(...rim) < rec.minY || drop > (kind === "cave" ? 7 : 5) || nearRoad(x, z, r + 9) || (pit && y < pit.deep + 1.2)) continue;
+    sites.push({ kind, x, z, r, yaw: pit ? far.int(4) * (Math.PI / 2) : far.range(0, Math.PI * 2), drop }); next++; misses = 0;
   }
   for (const s of stops) pois.push({ name: "", x: s.x, z: s.z, r: s.edge ? 15 : 11, blend: s.edge ? 14 : 9 });
   for (const s of sites) pois.push({ name: "", x: s.x, z: s.z, r: s.r, blend: Math.max(8, s.drop * 2.6) });
@@ -549,6 +571,12 @@ export function* buildSteps(id: MapId, size: MapSize = "L"): Generator<number, G
     heights[k] = lerp(h, to, w);
   });
   map.roads.push(...streets);
+  // Cellars go in last, so nothing fills them up again.
+  sites.forEach((s, i) => {
+    const pit = sitePit(s.kind); if (!pit) return;
+    const turned = Math.abs(Math.sin(s.yaw)) > 0.5, [w, d] = turned ? [pit.hz, pit.hx] : [pit.hx, pit.hz];
+    around(s.x, s.z, 24, (k, _, x, z) => { if (Math.abs(x - s.x) < w + CELL * 0.99 && Math.abs(z - s.z) < d + CELL * 0.99) heights[k] = padY[named.length + stops.length + i] - pit.deep; });
+  });
   lay.trails.forEach((pair, ti) => {
     let run: [number, number][] = [];
     for (const p of [...line(pair, ti + 30, 40), null]) { if (p && shore(p[0], p[1]) > 4) { run.push(p); around(p[0], p[1], 3, (k, d) => { road[k] = Math.max(road[k], (1 - smoothstep(0.6, 2.8, d)) * 0.62); }); } else { if (run.length > 8) map.trails.push(run); run = []; } }
@@ -589,7 +617,11 @@ export function* buildSteps(id: MapId, size: MapSize = "L"): Generator<number, G
 
   // 4. vegetation and rocks
   const slope = (x: number, z: number) => Math.hypot(map.height(x + 1.5, z) - map.height(x - 1.5, z), map.height(x, z + 1.5) - map.height(x, z - 1.5)) / 3;
-  const forestAt = (x: number, z: number) => smoothstep(-0.12, 0.3, noise2(x * 0.017, z * 0.017, seed + 70) + noise2(x * 0.05, z * 0.05, seed + 71) * 0.35);
+  // Turned and bent before it is looked up, or the edges of the woods would follow the squares of the noise.
+  const forestAt = (px: number, pz: number) => {
+    const x = px * 0.8 + pz * 0.6 + noise2(px * 0.021, pz * 0.021, seed + 72) * 24, z = pz * 0.8 - px * 0.6 + noise2(px * 0.021, pz * 0.021, seed + 73) * 24;
+    return smoothstep(-0.12, 0.3, noise2(x * 0.017, z * 0.017, seed + 70) + noise2(x * 0.05, z * 0.05, seed + 71) * 0.35);
+  };
   if (rec.trees || rec.bushes) for (let iz = 0; iz < N; iz++) for (let ix = 0; ix < N; ix++) forest[gi(ix, iz)] = forestAt(at(ix), at(iz)) * (1 - pad[gi(ix, iz)]) * Math.min(1, rec.spread[1] + 0.1);
 
   const taken = new Map<number, [number, number, number][]>();
@@ -600,11 +632,15 @@ export function* buildSteps(id: MapId, size: MapSize = "L"): Generator<number, G
     return true;
   };
   const take = (x: number, z: number, r: number) => { const k = cellKey(x, z), l = taken.get(k); if (l) l.push([x, z, r]); else taken.set(k, [[x, z, r]]); };
+  // Nothing grows against a wall, where it would close a door or a window.
+  for (const b of map.boxes) if (b.solid && !b.weak && b.hy > 0.35 && !(town && Math.hypot(b.x, b.z) < CITY)) {
+    const l = Math.max(b.hx, b.hz), w = Math.min(b.hx, b.hz, 3), [ux, uz] = b.hx > b.hz ? [b.c, -b.s] : [b.s, b.c];
+    for (let d = -l; d <= l + 0.01; d += Math.max(0.5, Math.min(2, l))) take(b.x + ux * d, b.z + uz * d, w + 1.1);
+  }
   const inPoi = (x: number, z: number, m: number) => (town && Math.hypot(x, z) < CITY + 12) || pois.some((p) => Math.hypot(x - p.x, z - p.z) < p.r + m);
   const onRoad = (x: number, z: number) => sampleGrid(grid, road, x, z) > 0.05;
   const spot = (R: number): [number, number, number] => { const a = rng.next() * Math.PI * 2, d = Math.sqrt(rng.next()) * R, x = Math.cos(a) * d, z = Math.sin(a) * d; return [x, z, map.height(x, z)]; };
-  // Inland maps carry their scenery past the edge of play; the island ends at its beach.
-  const reach = id === "island" ? 245 * scale : radius + 24;
+  const reach = radius;
 
   const stop = map.rocks.length + rec.rocks;
   for (let i = 0; i < rec.rocks * 5 && map.rocks.length < stop; i++) {
@@ -655,7 +691,6 @@ export function* buildSteps(id: MapId, size: MapSize = "L"): Generator<number, G
   map.lootSpots = map.lootSpots.filter((s) => indoors(near, s));
   // a city has more rooms than a match needs items
   if (map.lootSpots.length > MAX_SPOTS[size]) { const n = map.lootSpots.length; map.lootSpots = map.lootSpots.filter((_, i) => Math.floor((i * MAX_SPOTS[size]) / n) !== Math.floor(((i + 1) * MAX_SPOTS[size]) / n)); }
-  for (const h of heights) if (h > map.top) map.top = h;
   return map;
 }
 
@@ -682,6 +717,18 @@ export function getWorld(id: MapId, size: MapSize = "L"): World {
   const key = mapKey(id, size);
   let w = worlds.get(key);
   if (!w) worlds.set(key, (w = new World(buildMap(id, size))));
+  return w;
+}
+export const hasWorld = (id: MapId, size: MapSize) => worlds.has(mapKey(id, size));
+/** A map as plain data, which can travel between threads. */
+export type PackedMap = Omit<GameMap, "height">;
+export function packMap({ height: _, ...rest }: GameMap): PackedMap { return rest; }
+/** Takes in a map that was built elsewhere. */
+export function addWorld(id: MapId, size: MapSize, map: PackedMap): World {
+  const key = mapKey(id, size), have = worlds.get(key);
+  if (have) return have;
+  const { grid, heights } = map, w = new World({ ...map, height: (x, z) => sampleGrid(grid, heights, x, z) });
+  worlds.set(key, w);
   return w;
 }
 /** The same, without holding up the page for longer than one stage at a time. */

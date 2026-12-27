@@ -1,6 +1,6 @@
 import { flightAt, EMOTES, crateBox, type EmoteId } from "@dropzone/shared";
 import {
-  BREATH_S, DOOR, FLAG, INTERP_DELAY_MS, MODE, MODES, STEP_DT, VEHICLES, driveSpeed, driveStep, getWorld, lerp, nadeStep, newHull, newMoveState, seatAt, setHull, wrapAngle,
+  BREATH_S, DOOR, FLAG, INTERP_DELAY_MS, MODE, MODES, STEP_DT, VEHICLES, driveSpeed, driveStep, getWorld, hasWorld, lerp, nadeStep, newHull, newMoveState, seatAt, setHull, wrapAngle,
   type Box, type BoomMsg, type DriveState, type Nade, type NadeMsg, type VehicleDef, type World, type AckMsg, type DamageMsg, type HitMsg, type InvMsg, type InputTuple, type KillMsg, type MapId, type MapSize, type PickedMsg, type MoveState, type ResultMsg, type ShotMsg, type SpawnMsg, type WeaponId,
 } from "@dropzone/shared";
 import { net, type NetEvents, type NetState, type NetVehicle } from "@/lib/net";
@@ -26,13 +26,17 @@ class Session implements NetEvents {
   /** This player's copy of the map, with doors and vehicles as they stand now. */
   get world(): World {
     const w = getWorld(this.mapId, this.size);
-    if (this.of !== w || !this.own) { this.of = w; this.own = w.fork(); this.ajar.clear(); this.cars.clear(); }
+    if (this.of !== w || !this.own) { this.of = w; this.own = w.fork(); this.ajar.clear(); this.guess.clear(); this.cars.clear(); }
     return this.own;
   }
   /** doors that are not shut */
   private ajar = new Set<number>();
   /** called when a door changes: index and new state */
   onDoor: ((i: number, state: number, sudden: boolean) => void) | null = null;
+
+  onWeak: ((id: number, gone: boolean, sudden: boolean) => void) | null = null;
+  /** doors opened and things broken here that the server has not confirmed yet, with the time */
+  private guess = new Map<string, number>();
 
   // --- vehicles, grenades and explosions ---
   cars = new Map<string, Car>();
@@ -52,7 +56,7 @@ class Session implements NetEvents {
   jolt = 0;
   busyEnd = 0; busyMs = 0; busyKind: InvMsg["busy"] = "";
   /** false while the room has moved on to a map this browser is still building */
-  private get here() { return !net.state?.map || (net.state.map === this.mapId && net.state.size === this.size); }
+  private get here() { return hasWorld(this.mapId, this.size) && (!net.state?.map || (net.state.map === this.mapId && net.state.size === this.size)); }
 
   // --- local player ---
   prev: MoveState = newMoveState(0, 0, 0);
@@ -103,7 +107,16 @@ class Session implements NetEvents {
   private things(s: NetState) {
     const w = this.world, first = !this.ajar.size && s.doors.size > 3;
     for (const i of this.ajar) if (!s.doors.has(String(i))) { this.ajar.delete(i); w.setDoor(i, DOOR.SHUT); this.onDoor?.(i, DOOR.SHUT, false); }
-    for (const [k, v] of s.doors) { const i = Number(k); if (w.doors[i] !== v) { this.ajar.add(i); w.setDoor(i, v); this.onDoor?.(i, v, first); } }
+    for (const [k, v] of s.doors) { const i = Number(k); this.guess.delete(`d${k}`); this.ajar.add(i); if (w.doors[i] !== v) { w.setDoor(i, v); this.onDoor?.(i, v, first); } }
+    const late = s.broken.size > w.broken.size + 6;
+    for (const k of s.broken.keys()) { this.guess.delete(`w${k}`); if (w.setWeak(Number(k), true)) this.onWeak?.(Number(k), true, late); }
+    if (w.broken.size > s.broken.size) for (const id of [...w.broken]) if (!s.broken.has(String(id)) && !this.guess.has(`w${id}`)) { w.setWeak(id, false); this.onWeak?.(id, false, true); }
+    // What the server never agreed to goes back to how it was.
+    const now = performance.now();
+    for (const [k, t] of this.guess) if (now - t > 1500) {
+      const i = Number(k.slice(1)); this.guess.delete(k);
+      if (k[0] === "d") { w.setDoor(i, DOOR.SHUT); this.onDoor?.(i, DOOR.SHUT, false); } else if (w.setWeak(i, false)) this.onWeak?.(i, false, true);
+    }
 
     const me = s.players.get(net.id), was = this.ride;
     this.ride = me?.alive && me.ride ? me.ride : ""; this.seat = me?.seat ?? 0;
@@ -124,7 +137,7 @@ class Session implements NetEvents {
     // Crates that have landed are as solid as vehicles.
     for (const [id, d] of s.drops) if (!this.crates.has(id) && s.time >= d.land) this.crates.set(id, crateBox(d));
     for (const id of this.crates.keys()) if (!s.drops.has(id)) this.crates.delete(id);
-    if (s.drops.size !== this.dropsSeen) { if (s.drops.size > this.dropsSeen && !first) { sfx.zone(); useGame.getState().toast("An air drop is coming. The map shows where"); } this.dropsSeen = s.drops.size; }
+    if (s.drops.size !== this.dropsSeen) { if (s.drops.size > this.dropsSeen && !first) { sfx.zone(); useGame.getState().toast("An air drop is coming. Watch the sky"); } this.dropsSeen = s.drops.size; }
     const solid = [...[...this.cars.values()].map((c) => c.hull), ...this.crates.values()];
     if (w.movers.length !== solid.length || solid.some((b, i) => w.movers[i] !== b)) w.movers = solid;
     // Whoever sits in a vehicle looks and shoots out of it.
@@ -166,7 +179,7 @@ class Session implements NetEvents {
       this.pending = []; this.acc = 0; this.deathAt = 0; this.reloadEnd = this.healEnd = 0; this.lastShot = -1e9; this.err = { x: 0, y: 0, z: 0 };
       this.nades = []; this.booms = []; this.busyEnd = 0; this.busyKind = "";
       if (s.phase === "countdown") { this.snaps.clear(); this.cars.clear(); this.crates.clear(); this.dropsSeen = 0; }
-      input.engageTouch();
+      input.begin();
       g.set({ result: null, dead: null, feed: [], screen: "lobby", mapOpen: false, bag: false, board: false, paused: !input.locked, hurt: null, hit: null });
     }
     if (s.phase === "lobby") { g.set({ inv: null }); input.unlock(); }
@@ -200,6 +213,10 @@ class Session implements NetEvents {
       if (car) {
         if (this.drive) { this.driveWas = { ...this.drive }; this.steer(this.drive, car, buttons); this.jolt = Math.max(this.jolt, this.drive.hit); setHull(car.hull, this.drive, car.def); }
       } else this.world.step(this.cur, buttons, yaw);
+      for (const n of this.world.take() ?? []) {
+        if (n.door !== undefined) { this.guess.set(`d${n.door}`, performance.now()); this.onDoor?.(n.door, DOOR.OPEN, false); }
+        if (n.weak) { this.guess.set(`w${n.weak}`, performance.now()); this.onWeak?.(n.weak, true, false); }
+      }
       if (this.cur.impact > 5) sfx.land(this.cur.impact);
       if (this.prev.mode === MODE.FREEFALL && this.cur.mode === MODE.CHUTE) sfx.chute();
       if (this.prev.mode === MODE.CHUTE && this.cur.mode === MODE.GROUND) sfx.land(8);
@@ -301,12 +318,11 @@ class Session implements NetEvents {
   }
 
   inv(m: InvMsg) {
-    const old = useGame.getState().inv, now = performance.now(), chamber = net.state?.mode === "chamber";
+    const old = useGame.getState().inv, now = performance.now();
     m.slots.forEach((s, i) => {
       const n = s?.mag ?? 0, same = old?.slots[i]?.w === s?.w;
       // While firing, the server's count trails ours by a round trip.
-      // One in the chamber gives bullets back mid-fight, so there the server is always right.
-      this.mags[i] = same && !chamber && now - this.lastShot < 350 && i === m.active ? Math.min(this.mags[i], n) : n;
+      this.mags[i] = same && now - this.lastShot < 350 && i === m.active ? Math.min(this.mags[i], n) : n;
     });
     if (m.reload > 0 && this.reloadEnd < now) sfx.reload(m.reload);
     if (m.heal > 0 && this.healEnd < now) sfx.heal();

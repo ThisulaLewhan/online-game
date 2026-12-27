@@ -6,6 +6,14 @@ import { isTouch } from "@/lib/device";
 import { foliageTexture, type Textures } from "./textures";
 import type { Theme } from "./themes";
 
+/**
+ * Leaves and tall grass are drawn after everything else solid and mark the pixels where they are the nearest thing.
+ * Only there may the outline of the player's own soldier show; walls and rocks never let it through.
+ */
+export const COVER = 1;
+const cover = <T extends THREE.Material>(m: T) => { m.stencilWrite = true; m.stencilRef = COVER; m.stencilFunc = THREE.AlwaysStencilFunc; m.stencilZPass = THREE.ReplaceStencilOp; return m; };
+const LATE = 0.5;
+
 interface Cards { p: number[]; n: number[]; u: number[]; c: number[] }
 const V = THREE.Vector3;
 
@@ -80,6 +88,8 @@ function palm(detail: number) {
   return { leaves: toGeo(o), trunk: trunk(0.24, 0.13, H, detail ? 9 : 5, detail ? 8 : 3, 0.6) };
 }
 
+/** Which of the two pictures of tall grass grows somewhere: whole meadows of one kind, mixed where they meet. */
+const MIX = "step(0.5, smoothstep(0.38, 0.62, 0.5 + 0.28*sin(at.x*0.043 + 1.7*sin(at.y*0.031)) + 0.24*sin(at.y*0.057 + at.x*0.019)) + (vVar - 0.5)*0.5)";
 /** Crossed cards about waist high. Someone lying in it is covered, someone crouching shows from the chest up. */
 function tallGeo() {
   const o: Cards = { p: [], n: [], u: [], c: [] };
@@ -99,13 +109,16 @@ function makeTall(map: GameMap, theme: Theme, a2c: boolean) {
   const group = new THREE.Group(), cells = new Map<string, GameMap["tall"]>();
   if (!map.tall.length) return group;
   for (const t of map.tall) { const k = `${Math.floor(t.x / 50)},${Math.floor(t.z / 50)}`, l = cells.get(k); if (l) l.push(t); else cells.set(k, [t]); }
-  const mat = new THREE.MeshLambertMaterial({ map: foliageTexture("blade"), alphaTest: 0.4, side: THREE.DoubleSide, alphaToCoverage: a2c, vertexColors: true });
+  const mat = cover(new THREE.MeshLambertMaterial({ map: foliageTexture("blade"), alphaTest: 0.4, side: THREE.DoubleSide, alphaToCoverage: a2c, vertexColors: true }));
   mat.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, { uT: time, uRoot: { value: new THREE.Color(theme.tall.root) }, uTip: { value: new THREE.Color(theme.tall.tip) } });
     s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nuniform float uT; varying float vUp; varying float vVar;").replace("#include <begin_vertex>", `
       vec3 transformed = position; vUp = color.r; vec2 at = instanceMatrix[3].xz; vVar = fract(sin(dot(floor(at*3.0), vec2(12.98,78.23)))*43758.5);
       float gust = sin(uT*1.5 + at.x*0.3 + at.y*0.2) + 0.5*sin(uT*3.7 + at.x*1.1);
-      transformed.xz += vec2(0.07,0.04)*gust*vUp;`);
+      transformed.xz += vec2(0.07,0.04)*gust*vUp;`)
+      // The picture holds plain grass on the left and reeds with flower heads on the right.
+      .replace("#include <uv_vertex>", `#include <uv_vertex>
+      { vec2 at = instanceMatrix[3].xz; float vVar = fract(sin(dot(floor(at*3.0), vec2(12.98,78.23)))*43758.5); vMapUv.x = (clamp(vMapUv.x, 0.01, 0.99) + ${MIX})*0.5; }`);
     s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\nuniform vec3 uRoot, uTip; varying float vUp; varying float vVar;")
       .replace("#include <color_fragment>", "diffuseColor.rgb *= mix(uRoot*0.75, uTip, vUp)*(0.95+0.5*vVar)*1.5;")
       .replace("#include <alphatest_fragment>", KEEP + "\nif (length(vViewPosition) < 0.7 + 1.5*fract(sin(dot(gl_FragCoord.xy, vec2(12.9898,78.233)))*43758.5453)) discard;")
@@ -115,7 +128,7 @@ function makeTall(map: GameMap, theme: Theme, a2c: boolean) {
   for (const list of cells.values()) {
     const mesh = new THREE.InstancedMesh(geo, mat, list.length);
     list.forEach((t, i) => mesh.setMatrixAt(i, m.compose(new V(t.x, t.y, t.z), q.setFromAxisAngle(up, t.yaw), new V(t.scale, t.scale, t.scale))));
-    mesh.computeBoundingSphere(); mesh.receiveShadow = true; group.add(mesh);
+    mesh.computeBoundingSphere(); mesh.receiveShadow = true; mesh.renderOrder = LATE; group.add(mesh);
   }
   return group;
 }
@@ -139,6 +152,25 @@ function bushGeo() {
   for (let i = 0; i < n; i++) {
     const a = r.range(0, 6.28), up = new V(Math.cos(a) * 0.7, r.range(0.45, 1.1), Math.sin(a) * 0.7).normalize(), side = new V(-Math.sin(a), 0, Math.cos(a));
     card(o, new V(Math.cos(a) * 0.15, -0.12, Math.sin(a) * 0.15), up, side, r.range(0.95, 1.35), 1.25, new V(0, -0.1, 0), r.range(0.55, 0.95), 0.8);
+  }
+  return toGeo(o);
+}
+
+/** An upright shrub: stems that leave the ground together and open out at the top. */
+function shrubGeo() {
+  const r = makeRng(31), o: Cards = { p: [], n: [], u: [], c: [] }, n = isTouch() ? 7 : 12;
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * 6.28 + r.range(-0.3, 0.3), t = r.range(0.12, 0.5), up = new V(Math.cos(a) * t, 1, Math.sin(a) * t).normalize(), side = new V(-Math.sin(a), 0, Math.cos(a));
+    card(o, new V(Math.cos(a) * 0.22, -0.1, Math.sin(a) * 0.22), up, side, r.range(1.3, 1.85), r.range(0.8, 1.05), new V(0, 0.3, 0), r.range(0.6, 1), 0.7);
+  }
+  return toGeo(o);
+}
+/** A fern: long fronds in two rings that arch over to the ground. */
+function fernGeo() {
+  const r = makeRng(53), o: Cards = { p: [], n: [], u: [], c: [] }, n = isTouch() ? 9 : 15;
+  for (let i = 0; i < n; i++) {
+    const inner = i % 3 === 0, a = (i / n) * 6.28 * 2 + r.range(-0.2, 0.2), up = new V(Math.cos(a), inner ? 1.5 : 0.72, Math.sin(a)).normalize(), side = new V(-Math.sin(a), 0, Math.cos(a));
+    card(o, new V(Math.cos(a) * 0.06, -0.06, Math.sin(a) * 0.06), up, side, r.range(1.05, 1.4), 0.62, new V(0, -0.6, 0), r.range(0.7, 1), inner ? 1.4 : 2.6);
   }
   return toGeo(o);
 }
@@ -178,7 +210,7 @@ function sway(mat: THREE.MeshStandardMaterial, amt: number) {
 export function makeVegetation(map: GameMap, tex: Textures, q: QualitySpec, theme: Theme) {
   const group = new THREE.Group();
   const leafMat = (t: THREE.Texture, color: string, amt: number) => {
-    const m = new THREE.MeshStandardMaterial({ map: t, color, vertexColors: true, alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.9, alphaToCoverage: q.antialias });
+    const m = cover(new THREE.MeshStandardMaterial({ map: t, color, vertexColors: true, alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.9, alphaToCoverage: q.antialias }));
     sway(m, amt);
     return m;
   };
@@ -192,7 +224,7 @@ export function makeVegetation(map: GameMap, tex: Textures, q: QualitySpec, them
     for (const l of cells.values()) {
       const m = new THREE.InstancedMesh(geo, mat, l.length);
       l.forEach((t, i) => m.setMatrixAt(i, place(t)));
-      m.computeBoundingSphere(); m.receiveShadow = true; m.castShadow = shadow; group.add(m);
+      m.computeBoundingSphere(); m.receiveShadow = true; m.castShadow = shadow; if (mat.stencilWrite) m.renderOrder = LATE; group.add(m);
       patches.push({ m, x: m.boundingSphere!.center.x, z: m.boundingSphere!.center.z, far: far + m.boundingSphere!.radius });
     }
   };
@@ -204,6 +236,7 @@ export function makeVegetation(map: GameMap, tex: Textures, q: QualitySpec, them
   const kinds = shapes.map((f, k) => !has(k) ? null : ((skin) => [f(1), f(0)].map((g, lod) => {
     const leaves = new THREE.InstancedMesh(g.leaves, skin, N), wood = new THREE.InstancedMesh(g.trunk, bark, N);
     for (const m of [leaves, wood]) { m.count = 0; m.frustumCulled = false; m.castShadow = lod === 0; m.receiveShadow = lod === 0; group.add(m); }
+    leaves.renderOrder = LATE;
     leaves.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(N * 3), 3);
     return { leaves, wood };
   }))(skins[k]()));
@@ -211,7 +244,8 @@ export function makeVegetation(map: GameMap, tex: Textures, q: QualitySpec, them
   const tint = map.trees.map((t) => { const a = noise2(t.x * 0.09, t.z * 0.09, 4) * 0.12, b = noise2(t.x * 1.7, t.z * 1.7, 5) * 0.1; const w = THREE.MathUtils.smoothstep(t.y, theme.snow - 8, theme.snow + 6); return new THREE.Color(1 + a + b + w * 1.6, 1 + b + w * 1.25, 0.95 + b - a + w * 2.2); });
 
   const turn = (yaw: number) => new THREE.Quaternion().setFromAxisAngle(new V(0, 1, 0), yaw);
-  scatter(map.bushes, bushGeo(), leafMat(leafTex, theme.leaves, 0.03), q.view * 0.6, (b) => new THREE.Matrix4().compose(new V(b.x, b.y, b.z), turn(b.yaw), new V(b.scale, b.scale * 0.85, b.scale)), false);
+  const shrubs = [[bushGeo, leafTex, 0.85], [shrubGeo, foliageTexture("shrub"), 0.95], [fernGeo, foliageTexture("fern"), 0.9]] as const;
+  shrubs.forEach(([geo, skin, high], v) => { const list = map.bushes.filter((b) => b.v === v); if (list.length) scatter(list, geo(), leafMat(skin, theme.leaves, 0.03), q.view * 0.6, (b) => new THREE.Matrix4().compose(new V(b.x, b.y, b.z), turn(b.yaw), new V(b.scale, b.scale * high, b.scale)), false); });
 
   // rocks
   const rockMat = new THREE.MeshStandardMaterial({ map: tex.d.boulder, normalMap: tex.n.boulder ?? null, roughness: 0.94, color: theme.stone });
@@ -246,7 +280,7 @@ export function makeVegetation(map: GameMap, tex: Textures, q: QualitySpec, them
 }
 
 function rockGeo(v: number) {
-  const g = new THREE.IcosahedronGeometry(1, isTouch() ? 2 : 4).toNonIndexed(), p = g.attributes.position, w = new V();
+  const g = new THREE.IcosahedronGeometry(1, isTouch() ? 2 : 4), p = g.attributes.position, w = new V();
   const uv = new Float32Array(p.count * 2);
   for (let i = 0; i < p.count; i++) {
     w.fromBufferAttribute(p, i).normalize();

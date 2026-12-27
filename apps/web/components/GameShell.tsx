@@ -4,21 +4,22 @@ import dynamic from "next/dynamic";
 import { useEffect, useState } from "react";
 import { MAPS, mapKey } from "@dropzone/shared";
 import { sfx } from "@/game/audio";
+import { stayAwake } from "@/lib/device";
 import { net } from "@/lib/net";
 import { useGame } from "@/stores/game";
 import { detectQuality, useSettings } from "@/stores/settings";
 import { MapImage } from "./MapPicker";
-import Hud from "./hud/Hud";
-import CreateRoom from "./screens/CreateRoom";
-import HowToPlay from "./screens/HowToPlay";
 import JoinRoom from "./screens/JoinRoom";
-import Lobby from "./screens/Lobby";
 import MainMenu from "./screens/MainMenu";
-import Results from "./screens/Results";
-import SettingsScreen from "./screens/SettingsScreen";
 import { Toasts } from "./ui";
 
-const GameCanvas = dynamic(() => import("@/game/GameCanvas"), { ssr: false });
+// Only the menu is needed at first. The rest follows by itself right after, so no tap has to wait for it.
+const load = {
+  canvas: () => import("@/game/GameCanvas"), hud: () => import("./hud/Hud"), lobby: () => import("./screens/Lobby"), create: () => import("./screens/CreateRoom"),
+  results: () => import("./screens/Results"), howto: () => import("./screens/HowToPlay"), settings: () => import("./screens/SettingsScreen"),
+};
+const GameCanvas = dynamic(load.canvas, { ssr: false }), Hud = dynamic(load.hud), Lobby = dynamic(load.lobby), CreateRoom = dynamic(load.create);
+const Results = dynamic(load.results), HowToPlay = dynamic(load.howto), SettingsScreen = dynamic(load.settings);
 
 export default function GameShell({ inviteCode }: { inviteCode?: string }) {
   const [booted, setBooted] = useState(false);
@@ -29,6 +30,8 @@ export default function GameShell({ inviteCode }: { inviteCode?: string }) {
 
   useEffect(() => {
     if (!useSettings.getState().quality) useSettings.getState().set({ quality: detectQuality() });
+    const quiet = (p: Promise<unknown>) => p.catch(() => { /* asked for again when it is needed */ });
+    void quiet(load.canvas()).then(async () => { for (const part of [load.lobby, load.create, net.client.bind(net), load.hud, load.settings, load.howto, load.results]) await quiet(part()); });
     // Free hosting tiers sleep; poke the server now so it is awake by the time someone hits Create.
     void net.probe();
     void net.resume().then((back) => {
@@ -37,14 +40,18 @@ export default function GameShell({ inviteCode }: { inviteCode?: string }) {
     });
   }, [inviteCode]);
 
+  useEffect(stayAwake, []);
   const loading = useLoading();
   const inGame = screen === "lobby" && (phase === "countdown" || phase === "playing" || phase === "ended") && !result;
 
-  useEffect(() => sfx.music(loading || (!inGame && !result)), [loading, inGame, result]);
+  // Quiet only while there is something to listen for: the winners and the result get the music again.
+  const calm = loading || !inGame || phase === "ended";
+  useEffect(() => sfx.music(calm), [calm]);
 
   return (
     <main className="fixed inset-0 overflow-hidden bg-ink">
       {booted && quality && <GameCanvas key={quality} />}
+      <Backdrop />
       {!inGame && !result && screen !== "lobby" && <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-ink/85 via-ink/35 to-transparent tall:bg-gradient-to-t tall:from-ink tall:via-ink/45 tall:to-ink/55" />}
       {screen === "menu" && <MainMenu />}
       {screen === "create" && <CreateRoom />}
@@ -61,17 +68,36 @@ export default function GameShell({ inviteCode }: { inviteCode?: string }) {
   );
 }
 
-/** True on the first load, and while the map of a match that has begun is still on its way. */
-function useLoading() {
-  const ready = useGame((s) => s.mapReady), want = useGame((s) => s.lobby && mapKey(s.lobby.map, s.lobby.size)), playing = useGame((s) => !!s.lobby && s.lobby.phase !== "lobby");
-  return !useGame((s) => s.worldReady) || (playing && want !== ready);
+/** A picture of the island until the real one is up. Menus and the lobby work in front of it from the start. */
+function Backdrop() {
+  const up = useGame((s) => s.worldReady), loaded = useGame((s) => s.loaded), map = useGame((s) => s.mapLoading ?? s.lobby?.map ?? "island");
+  const [gone, setGone] = useState(false);
+  useEffect(() => {
+    if (!up) { setGone(false); return; }
+    const t = setTimeout(() => setGone(true), 700);
+    return () => clearTimeout(t);
+  }, [up]);
+  if (gone && up) return null;
+  return (
+    <div className={`pointer-events-none absolute inset-0 bg-ink transition-opacity duration-700 ${up ? "opacity-0" : ""}`} data-testid="backdrop">
+      <MapImage id={map} first className="absolute inset-0 size-full" />
+      <div className="absolute inset-x-0 bottom-0 h-1 bg-ink/60" role="progressbar" aria-label="Loading the island" aria-valuenow={Math.round(loaded * 100)}><div className="h-full origin-left bg-ember transition-transform duration-200" style={{ transform: `scaleX(${loaded})` }} /></div>
+    </div>
+  );
 }
 
-/** Covers the first load, and a map change that catches someone after the match has begun. */
+/** True while the map of a match that has begun is still on its way. */
+function useLoading() {
+  const ready = useGame((s) => s.mapReady), want = useGame((s) => s.lobby && mapKey(s.lobby.map, s.lobby.size)), playing = useGame((s) => !!s.lobby && s.lobby.phase !== "lobby");
+  const up = useGame((s) => s.worldReady);
+  return playing && (!up || want !== ready);
+}
+
+/** Covers everything when a match has begun and this device is not done with its map. */
 function Loading() {
   const mapLoading = useGame((s) => s.mapLoading), want = useGame((s) => s.lobby?.map), up = !useLoading();
   const loaded = useGame((s) => s.loaded), map = mapLoading ?? want ?? "island";
-  const [gone, setGone] = useState(false);
+  const [gone, setGone] = useState(true);
   useEffect(() => {
     if (!up) { setGone(false); return; }
     const t = setTimeout(() => setGone(true), 600);

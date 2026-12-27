@@ -1,6 +1,6 @@
 import type { ChildProcess } from "node:child_process";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { BTN, FLAG, MAP_IDS, layoutOf, type MapSize, MAX_HP, WEAPONS, heightOf, stanceOf, getWorld, type GameModeId, type MapId, type MatchSettings } from "@dropzone/shared";
+import { edgeOf, insideOf, mapsOf, type ArenaId, BTN, FLAG, MAP_IDS, layoutOf, type MapSize, MAX_HP, WEAPONS, heightOf, stanceOf, getWorld, type GameModeId, type MapId, type MatchSettings } from "@dropzone/shared";
 import { Combatant, soak } from "../src/systems/player";
 import { Bot, sleep, startServer, until } from "./harness";
 
@@ -10,7 +10,7 @@ beforeAll(async () => { server = await startServer(2606); }, 20000);
 afterAll(() => { server.kill(); });
 
 async function start(n: number, o: Partial<MatchSettings>) {
-  const host = await new Bot(URL_, "P0").create({ minPlayers: 2, respawn: 1, ...o });
+  const host = await new Bot(URL_, "P0").create({ ...o });
   const all = [host, ...(await Promise.all(Array.from({ length: n - 1 }, (_, i) => new Bot(URL_, `P${i + 1}`).join(host.state.code))))];
   all.slice(1).forEach((b) => b.room.send("ready", true));
   await until(() => host.others.length === n - 1 && [...host.state.players.values()].every((p: any) => p.loaded) && host.others.every((p) => p.ready));
@@ -21,13 +21,12 @@ async function start(n: number, o: Partial<MatchSettings>) {
 const leave = (all: Bot[]) => Promise.all(all.map((b) => b.room.leave()));
 
 it.concurrent("a new map has to be loaded by everyone before the host can start", async () => {
-  const host = await new Bot(URL_, "Host").create({ mode: "ffa", minPlayers: 2 }), guest = await new Bot(URL_, "Guest").join(host.state.code);
+  const host = await new Bot(URL_, "Host").create({ mode: "classic" }), guest = await new Bot(URL_, "Guest").join(host.state.code);
   guest.room.send("ready", true);
   await until(() => host.others[0]?.ready && host.others[0].loaded);
   guest.room.send("settings", { map: "urban" });
-  host.room.send("settings", { map: "urban", area: 3 });
+  host.room.send("settings", { map: "urban" });
   await until(() => guest.state.map === "urban" && !guest.me.loaded);
-  expect(guest.state.area).toBe(3);
   host.loaded();
   guest.room.send("loaded", "island-L"); guest.room.send("loaded", "urban-S");
   host.room.send("start");
@@ -38,7 +37,7 @@ it.concurrent("a new map has to be loaded by everyone before the host can start"
   // The other size of the same map is another map.
   host.room.send("settings", { size: "S" });
   await until(() => guest.state.size === "S" && !guest.me.loaded && !host.me.loaded);
-  expect(guest.state.area).toBe(3); expect(guest.world.map.radius).toBeLessThan(300);
+  expect(guest.world.map.radius).toBeLessThan(300);
   host.loaded(); guest.loaded();
   await until(() => guest.me.loaded && host.me.loaded);
   host.room.send("start");
@@ -46,23 +45,21 @@ it.concurrent("a new map has to be loaded by everyone before the host can start"
   await leave([host, guest]);
 }, 20000);
 
-const PLAN: [MapId, GameModeId, number][] = [
-  ["valley", "killrace", 6], ["desert", "killrace", 3], ["urban", "ffa", 5], ["mountain", "killrace", 5],
-  ["valley", "tdm", 5], ["desert", "gungame", 0], ["urban", "tdm", 0], ["mountain", "survival", 0], ["urban", "sniper", 3], ["desert", "chamber", 3],
-];
-it.concurrent.each(PLAN)("%s plays %s to the end", async (map, mode, area) => {
-  const all = await start(mode === "tdm" ? 4 : 3, { map, mode, area, target: mode === "gungame" ? undefined : 5, weapons: mode === "sniper" ? 127 : 3 });
-  const p = all[0].world.map.pois[area], z = all[0].state.zone;
-  expect(Math.hypot(z.x - p.x, z.z - p.z)).toBeLessThan(0.01);
-  const loop = setInterval(() => all.forEach((b) => b.think([z.x, z.z])), 33);
-  try { await until(() => all.every((b) => b.results.length), 170000, () => `an end on ${map}, scores ${all.map((b) => b.me?.score)}`); } finally { clearInterval(loop); }
-  expect(all[0].results[0].mode).toBe(mode);
-  expect(all[0].kills.some((k) => k.killerId)).toBe(true);
+const PLAN = (["tdm", "gungame", "sniper", "survival"] as GameModeId[]).flatMap((mode) => mapsOf(mode).map((map) => [map, mode] as const));
+it.concurrent.each(PLAN)("%s plays %s", async (map, mode) => {
+  const all = await start(mode === "tdm" ? 4 : 3, { map, mode, target: 5 }), out: string[] = [], edge = edgeOf(map as ArenaId);
+  expect(all[0].state.vehicles.size).toBe(0);
+  // A gun game is long; a few kills show that it runs.
+  const over = () => (mode === "gungame" ? all.some((b) => b.me.score >= 3) : all.every((b) => b.results.length));
+  const loop = setInterval(() => all.forEach((b) => { b.think([0, 0]); if (b.ack && insideOf(edge, b.ack.x, b.ack.z) < -0.5) out.push(`${b.ack.x},${b.ack.z}`); }), 33);
+  try { await until(over, 230000, () => `an end on ${map}, scores ${all.map((b) => b.me?.score)}`); } finally { clearInterval(loop); }
+  expect(out).toEqual([]);
+  expect(all[0].kills.some((k) => k.killerId)).toBe(true); expect(all.some((b) => b.spawns.length)).toBe(true);
   await leave(all);
-}, 190000);
+}, 250000);
 
 it.concurrent.each(MAP_IDS.flatMap((id) => [[id, "L"], [id, "S"]] as [MapId, MapSize][]))("battle royale lands everyone and lays out loot on %s %s", async (map, size) => {
-  const all = await start(3, { map, size, mode: "blitz" });
+  const all = await start(3, { map, size, mode: "classic", squad: 1 });
   expect(all[0].state.loot.size).toBeGreaterThan(100);
   expect(all[0].state.zone.r).toBe(layoutOf(map, size).radius);
   // how far above the ground everyone first touched something: whoever comes down on a tall roof may slide off it and get hurt
@@ -74,7 +71,7 @@ it.concurrent.each(MAP_IDS.flatMap((id) => [[id, "L"], [id, "S"]] as [MapId, Map
 }, 70000);
 
 it.concurrent("everyone sees crouching, lying down and jumping, and the body really gets lower", async () => {
-  const [a, b] = await start(2, { mode: "ffa", area: 0 });
+  const [a, b] = await start(2, { mode: "survival", map: "depot" });
   const seen = () => b.state.players.get(a.room.sessionId);
   const hold = async (buttons: number, ms: number) => { const end = Date.now() + ms; while (Date.now() < end) { a.input(buttons, 0); b.input(0, 0); await sleep(33); } };
   await hold(0, 300);
@@ -100,7 +97,7 @@ it.concurrent("everyone sees crouching, lying down and jumping, and the body rea
 
 it.concurrent("shots do the damage the weapon table says, and heads hurt more", async () => {
   // One walks up to the other, who stands still, and shoots with full aim.
-  const [a, b] = await start(2, { mode: "ffa", area: 5, weapons: 1 });
+  const [a, b] = await start(2, { mode: "sniper", map: "range" });
   const seen = () => a.state.players.get(b.room.sessionId);
   let there = false;
   const loop = setInterval(() => { b.input(0, 0); const f = seen(), k = a.ack!; if (!f.alive) return; const yaw = Math.atan2(-(f.x - k.x), -(f.z - k.z)); if (there) a.input(BTN.AIM, yaw); else a.walk(yaw); }, 33);
@@ -113,7 +110,7 @@ it.concurrent("shots do the damage the weapon table says, and heads hurt more", 
     expect(body).toMatchObject({ head: false, dmg: Math.round(w.damage) });
     expect(hp).toBeLessThan(MAX_HP);
     const head = await shoot(1.62);
-    expect(head).toMatchObject({ head: true, dmg: Math.round(w.damage * w.headMult) });
+    expect(head).toMatchObject({ head: true, dmg: Math.min(hp, Math.round(w.damage * w.headMult)) });
   } finally { clearInterval(loop); }
   await leave([a, b]);
 }, 70000);

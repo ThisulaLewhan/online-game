@@ -150,10 +150,10 @@ export class VehicleView {
         if (Math.abs(p.speed) > 7 && far < 130 && p.y - session.world.map.height(p.x, p.z) < 0.12) fx.dust(p.x + s * 1.3, p.y, p.z + o * 1.3, 2);
       }
       this.fume.set(c.id, next);
-      if (n.s0 && !n.wreck && n.fuel > 0 && far < 170) loud.push({ id: c.id, d: own ? 0 : far, p });
+      if (n.s0 && !n.wreck && n.fuel > 0 && far < 200) loud.push({ id: c.id, d: own ? 0 : far, p });
     }
     for (const m of this.group.children as THREE.InstancedMesh[]) if (m.count) { m.instanceMatrix.needsUpdate = true; m.instanceColor!.needsUpdate = true; }
-    loud.sort((a, b) => a.d - b.d).slice(0, 3).forEach(({ id, p }) => { const c = session.cars.get(id)!; sfx.motor(id, [p.x, p.y + 0.6, p.z], Math.min(1, Math.abs(p.speed) / c.def.top), c.net.kind === "bike", id === session.ride); });
+    loud.sort((a, b) => a.d - b.d).slice(0, 3).forEach(({ id, p }) => { const c = session.cars.get(id)!; sfx.motor(id, [p.x, p.y + 0.6, p.z], Math.min(1, Math.abs(p.speed) / c.def.top), c.net.kind === "bike", id === session.ride ? 0.09 : 0.36); });
     sfx.motorsDone();
   }
 }

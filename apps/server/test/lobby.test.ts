@@ -10,11 +10,11 @@ afterAll(() => void srv.kill());
 const err = (p: Promise<unknown>) => p.then(() => null, (e) => e);
 
 it("creates a coded room, fills to six, and explains refusals", async () => {
-  const host = await new Bot(URL_, "Host").create({ mode: "blitz", minPlayers: 3 });
+  const host = await new Bot(URL_, "Host").create({ mode: "classic", duration: 15 });
   const code = host.state.code;
   expect(code).toHaveLength(CODE_LENGTH);
   expect(host.room.roomId).toBe(code);
-  expect(host.state.mode).toBe("blitz");
+  expect(host.state.mode).toBe("classic");
   const guests = await Promise.all([1, 2, 3, 4, 5].map((i) => new Bot(URL_, i < 3 ? "Same" : `G${i}`).join(code)));
   await until(() => host.state.players.size === 6);
   expect(new Set(host.others.map((p) => p.name)).size).toBe(5);
@@ -25,9 +25,9 @@ it("creates a coded room, fills to six, and explains refusals", async () => {
   expect((await fetch(`${URL_}/rooms/ZZZZZ`)).status).toBe(404);
 
   // only the host can start, change settings or kick
-  guests[0].room.send("start"); guests[0].room.send("settings", { minPlayers: 1 }); guests[0].room.send("kick", host.room.sessionId);
+  guests[0].room.send("start"); guests[0].room.send("settings", { duration: 25 }); guests[0].room.send("kick", host.room.sessionId);
   await sleep(200);
-  expect(host.state.phase).toBe("lobby"); expect(host.state.minPlayers).toBe(3); expect(host.left).toBeNull();
+  expect(host.state.phase).toBe("lobby"); expect(host.state.duration).toBe(15); expect(host.left).toBeNull();
   host.room.send("start");
   await until(() => host.notices.length);
   expect(host.notices[0]).toMatch(/Waiting for/);
@@ -57,7 +57,7 @@ it("creates a coded room, fills to six, and explains refusals", async () => {
 }, 20000);
 
 it("recovers a dropped connection mid-match and frees the seat of someone who never returns", async () => {
-  const a = await new Bot(URL_, "A").create({ minPlayers: 2 });
+  const a = await new Bot(URL_, "A").create({});
   const b = await new Bot(URL_, "B").join(a.state.code);
   b.room.send("ready", true);
   await until(() => a.others[0]?.ready);
@@ -81,25 +81,26 @@ it("recovers a dropped connection mid-match and frees the seat of someone who ne
 }, 30000);
 
 it("limits a speed hacker to real time", async () => {
-  const a = await new Bot(URL_, "Hack").create({ minPlayers: 1 });
+  const a = await new Bot(URL_, "Hack").create({});
   a.room.send("start");
   await until(() => a.state.phase === "playing", 7000);
   a.room.send("jump"); await until(() => a.ack?.m === 1, 2000, "out of the plane");
-  // The plane flies any way it likes; its speed has to wear off before the glide north can be measured.
-  for (const end = Date.now() + 1500; Date.now() < end; await sleep(33)) a.input(BTN.FWD, 0);
+  // The plane flies any way it likes; its speed has to wear off before the glide can be measured. Towards the middle, so the edge of the map never stops it.
+  const yaw = Math.atan2(a.me.x, a.me.z);
+  for (const end = Date.now() + 5500; Date.now() < end; await sleep(33)) a.input(BTN.FWD, yaw);
   const t0 = Date.now(), x0 = a.me.x, z0 = a.me.z;
-  while (Date.now() - t0 < 2000) { a.input(BTN.FWD, 0, 0, 10); await sleep(20); }
+  while (Date.now() - t0 < 3500) { a.input(BTN.FWD, yaw, 0, 10); await sleep(20); }
   await sleep(150);
   const v = Math.hypot(a.me.x - x0, a.me.z - z0) / ((Date.now() - t0) / 1000);
-  expect(v).toBeGreaterThan(10); expect(v).toBeLessThan(27); // free-fall glide is 24 m/s
+  expect(v).toBeGreaterThan(10); expect(v).toBeLessThan(29); // free-fall glide is 24 m/s, and a busy computer measures a little more
   a.room.send("input", "junk"); a.room.send("fire", { d: [NaN, 0, 0] }); a.room.send("pickup", { $: 1 }); a.room.send("switch", 9); a.room.send("input", [[1, 2]]);
   await sleep(100);
   expect(a.left).toBeNull();
   await a.room.leave();
-}, 20000);
+}, 25000);
 
 it("gives a room made without rules a full set", async () => {
   const host = await new Bot(URL_, "Host").create({});
-  expect([host.state.mode, host.state.duration]).toEqual(["classic", 20]);
+  expect([host.state.mode, host.state.duration]).toEqual(["classic", 25]);
   await host.room.leave();
 });

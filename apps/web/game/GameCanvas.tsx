@@ -51,7 +51,7 @@ export default function GameCanvas() {
     </div>
   );
   return (
-    <Canvas className="!absolute inset-0" frameloop={touch ? "never" : "always"} dpr={Math.min(q.dpr, window.devicePixelRatio)} gl={{ antialias: q.antialias && !q.post, powerPreference: touch ? "default" : "high-performance", stencil: false }}
+    <Canvas className="!absolute inset-0" frameloop={touch ? "never" : "always"} dpr={Math.min(q.dpr, window.devicePixelRatio)} gl={{ antialias: q.antialias && !q.post, powerPreference: touch ? "default" : "high-performance", stencil: !q.post }}
       camera={{ fov: 60, near: 0.08, far: q.view * 2, position: [0, 60, 120] }}
       onCreated={({ gl }) => gl.domElement.addEventListener("webglcontextlost", () => gl.domElement.isConnected && setFailed("The graphics driver reset. Reload to continue."))}
       fallback={<p className="p-10">This game needs WebGL 2. Turn on hardware acceleration in your browser settings.</p>}>

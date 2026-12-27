@@ -1,6 +1,6 @@
 import { type AirDrop, type Flight } from "@dropzone/shared";
 import { input } from "@/game/systems/input";
-import { Client, type Room } from "@colyseus/sdk";
+import type { Client, Room } from "@colyseus/sdk";
 import {
   CODE_ALPHABET, CODE_LENGTH, LEAVE_KICKED, PROTOCOL, ROOM_NAME, SERVER_ERR,
   type AckMsg, type BoomMsg, type NadeMsg, type VehicleKind, type DamageMsg, type HitMsg, type InvMsg, type MatchSettings, type SpawnMsg, type JoinErrorCode, type KillMsg, type PickedMsg, type ResultMsg, type RoomInfo, type ShotMsg,
@@ -46,6 +46,8 @@ export interface NetState extends MatchSettings {
   loot: Map<string, NetLoot>;
   /** doors that are not shut */
   doors: Map<string, number>;
+  /** light wooden things that broke, by number */
+  broken: Map<string, number>;
   vehicles: Map<string, NetVehicle>;
   smokes: Map<string, NetSmoke>;
   drops: Map<string, AirDrop>;
@@ -82,7 +84,13 @@ class Net {
   room: Room<any, any> | null = null;
   events: NetEvents | null = null;
   ping = 0;
-  private client = new Client(SERVER_URL);
+  private sdk: Promise<Client> | null = null;
+  /** The network library is not needed to show the menu, so it comes after it. */
+  client() {
+    const p = (this.sdk ??= (async () => { const { Client } = await import("@colyseus/sdk"); return new Client(SERVER_URL); })());
+    p.catch(() => { this.sdk = null; });
+    return p;
+  }
   private lobbyKey = "";
   private pinger: ReturnType<typeof setInterval> | null = null;
 
@@ -106,7 +114,7 @@ class Net {
   }
 
   async create(settings: MatchSettings) {
-    await this.enter("Creating room", () => this.client.create(ROOM_NAME, { nickname: useSettings.getState().nickname, ...settings }));
+    await this.enter("Creating room", async () => (await this.client()).create(ROOM_NAME, { nickname: useSettings.getState().nickname, ...settings }));
   }
 
   async join(raw: string) {
@@ -120,7 +128,7 @@ class Net {
       const info = (await res.json()) as RoomInfo;
       if (info.started) throw new Refusal("STARTED");
       if (info.players >= info.max) throw new Refusal("FULL");
-      return this.client.joinById(code, { nickname: useSettings.getState().nickname });
+      return (await this.client()).joinById(code, { nickname: useSettings.getState().nickname });
     });
   }
 
@@ -131,7 +139,7 @@ class Net {
     sessionStorage.removeItem(TOKEN_KEY);
     try {
       useGame.getState().set({ busy: "Rejoining your room" });
-      this.bind(await this.client.reconnect(token));
+      this.bind(await (await this.client()).reconnect(token));
       return true;
     } catch {
       return false;
@@ -227,8 +235,8 @@ class Net {
     const s = this.state;
     if (!s?.players) return;
     const players = [...s.players.values()].map(({ id, name, slot, ready, connected, loaded, team }) => ({ id, name, slot, ready, connected, loaded, team }));
-    const { map, size, mode, minPlayers, duration, target, respawn, area, weapons, shrink } = s;
-    const lobby: LobbyInfo = { code: s.code, phase: s.phase, map, size, mode, minPlayers, duration, target, respawn, area, weapons, shrink, hostId: s.hostId, players };
+    const { map, size, mode, duration, target, squad } = s;
+    const lobby: LobbyInfo = { code: s.code, phase: s.phase, map, size, mode, duration, target, squad, hostId: s.hostId, players };
     const k = JSON.stringify(lobby);
     if (k === this.lobbyKey) return;
     this.lobbyKey = k;

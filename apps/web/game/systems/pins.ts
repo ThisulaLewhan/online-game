@@ -1,4 +1,4 @@
-import { MODES } from "@dropzone/shared";
+import { rulesOf } from "@dropzone/shared";
 import { net } from "@/lib/net";
 import { useGame } from "@/stores/game";
 import { sfx } from "../audio";
@@ -11,7 +11,7 @@ export const PIN_COLOR = "#ffd24a", PIN_TEAM = "#a9d06a";
 export function setPin(p: Pin | null) {
   const s = net.state; if (!s) return;
   keepPin(net.id, p); sfx.dial();
-  if (MODES[s.mode].teams) net.send("mark", p && [p.x, p.z]);
+  if (rulesOf(s).teams) net.send("mark", p && [p.x, p.z]);
 }
 export function keepPin(id: string, p: Pin | null) {
   const pins = { ...useGame.getState().pins };

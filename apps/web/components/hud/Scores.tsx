@@ -1,6 +1,6 @@
 "use client";
 
-import { DOWN_HP, MAX_HP, MODES, TEAM_NAMES } from "@dropzone/shared";
+import { DOWN_HP, MAX_HP, TEAM_NAMES, rulesOf } from "@dropzone/shared";
 import { useGame, type Hud } from "@/stores/game";
 import { TEAM_COLORS } from "../screens/MatchSetup";
 import { SLOT_COLORS } from "../ui";
@@ -8,7 +8,7 @@ import { SLOT_COLORS } from "../ui";
 /** Right under the map: team mates with their health first, then everyone else with their score. */
 export function Leaderboard({ hud, touch }: { hud: Hud; touch: boolean }) {
   const me = useGame((s) => s.me);
-  const { teams } = MODES[hud.mode], mine = hud.ranks.find((r) => r.id === me)?.team;
+  const { teams } = rulesOf(hud), mine = hud.ranks.find((r) => r.id === me)?.team;
   let list = teams ? [...hud.ranks.filter((r) => r.team === mine), ...hud.ranks.filter((r) => r.team !== mine)] : hud.ranks;
   // A phone has room for three lines between the map and the controls.
   if (touch) list = teams ? list.filter((r) => r.team === mine).slice(0, 3) : list.length > 3 ? [...list.slice(0, 3 - Number(list.findIndex((r) => r.id === me) > 2)), ...list.filter((r, i) => r.id === me && i > 2)] : list;
@@ -31,24 +31,23 @@ export function Leaderboard({ hud, touch }: { hud: Hud; touch: boolean }) {
 export function Progress({ hud }: { hud: Hud }) {
   const me = useGame((s) => s.me);
   const mine = hud.ranks.find((r) => r.id === me);
-  if (MODES[hud.mode].teams) return (
+  if (rulesOf(hud).teams) return (
     <span className="flex items-center gap-2" data-testid="score">
       {[0, 1].map((t) => <b key={t} className="min-w-8 px-1.5 text-center text-ink [text-shadow:none]" style={{ background: TEAM_COLORS[t] }} aria-label={`${TEAM_NAMES[t]} team`}>{hud.teams[t]}</b>)}
       {hud.goal > 0 && <span className="text-ash">of {hud.goal}</span>}
     </span>
   );
-  if (hud.mode === "survival") return <span data-testid="score"><b>{hud.alive}</b> alive</span>;
   const at = mine?.score ?? 0;
   return <span data-testid="score">{hud.mode === "gungame" ? <>Weapon <b>{Math.min(at + 1, hud.goal)}</b></> : <><b>{at}</b> {at === 1 ? "kill" : "kills"}</>}{hud.goal > 0 && <span className="text-ash"> of {hud.goal}</span>}</span>;
 }
 
 export function Board({ hud }: { hud: Hud }) {
   const me = useGame((s) => s.me);
-  const teams = MODES[hud.mode].teams;
+  const teams = rulesOf(hud).teams;
   return (
     <div className="absolute inset-0 flex items-center justify-center">
       <table className="w-[34rem] bg-ink/85 text-left text-xl" data-testid="board">
-        <thead className="text-base text-ash"><tr className="border-b border-line"><th className="px-4 py-2 font-medium">{MODES[hud.mode].name}</th><th className="w-20 text-right font-medium">{hud.mode === "gungame" ? "Weapons" : "Score"}</th><th className="w-20 text-right font-medium">Kills</th><th className="w-24 pr-4 text-right font-medium">Deaths</th></tr></thead>
+        <thead className="text-base text-ash"><tr className="border-b border-line"><th className="px-4 py-2 font-medium">{rulesOf(hud).name}</th><th className="w-20 text-right font-medium">{hud.mode === "gungame" ? "Weapons" : "Score"}</th><th className="w-20 text-right font-medium">Kills</th><th className="w-24 pr-4 text-right font-medium">Deaths</th></tr></thead>
         <tbody>{hud.ranks.map((p) => (
           <tr key={p.id} className={p.id === me ? "bg-steel" : ""}><td className="px-4 py-1.5"><i className="mr-3 inline-block h-4 w-1.5" style={{ background: teams ? TEAM_COLORS[p.team] : SLOT_COLORS[p.slot] }} />{p.name}</td><td className="text-right tabular-nums">{p.score}</td><td className="text-right tabular-nums">{p.kills}</td><td className="pr-4 text-right tabular-nums">{p.deaths}</td></tr>
         ))}</tbody>

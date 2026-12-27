@@ -37,6 +37,8 @@ export class Combatant {
   healUntil = 0;
   damage = 0;
   safeUntil = 0;
+  /** when they last lost health, and when the next bit of it comes back in an arena */
+  hurtAt = -Infinity; mendAt = 0;
   nextThrow = 0;
   /** earliest time to call the team again while knocked down */
   nextHelp = 0;

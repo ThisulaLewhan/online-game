@@ -1,6 +1,6 @@
 import {
   AMMO, ARMOR_VALUE, AUTO_RANGE, MAX_CANS, MAX_FRAGS, MAX_MEDKITS, MAX_SMOKES, WATER_LEVEL, WEAPONS, isAmmo, isHelmet, isWeapon, RARE, canReach, sees,
-  type ArmorId, type DropWhat, type GunId, type LootKind, type PickedMsg, type Rng, type Spot, type World, type ZoneCircle,
+  type ArmorId, type DropWhat, type GunId, type LootKind, type MapSize, type PickedMsg, type Rng, type Spot, type World, type ZoneCircle,
 } from "@dropzone/shared";
 import { LootState, type RoomState } from "../schemas/state";
 import type { Combatant } from "./player";
@@ -44,7 +44,7 @@ export function strew(w: World, rng: Rng, s: Spot): Spot {
   return s;
 }
 /** Hidden finds in a full royale match, and how far apart they are at least. */
-const HIDDEN = { S: 8, L: 16 };
+const HIDDEN: Record<MapSize, number> = { S: 8, L: 16, A: 0 };
 /**
  * Places people walk past: patches of tall grass, the roofs that ladders lead to, and the tightest corners indoors. Worked out from
  * the map itself and different every match. Everybody can get to them, but nothing shows them from afar.
@@ -72,7 +72,7 @@ export function hideaways(w: World, rng: Rng, n: number): Spot[] {
 }
 
 /** Finds laid out in a full royale match; guns bring ammunition on top. */
-const ROLLS = { S: 270, L: 520 };
+const ROLLS: Record<MapSize, number> = { S: 270, L: 520, A: 0 };
 export function scatterLoot(state: RoomState, world: World, rng: Rng, fill: number, guns: GunId[]) {
   const calibres = new Set(guns.map((g) => WEAPONS[g].ammo));
   const table = TABLE.filter(([k]) => !RARE.includes(k)).filter(([k]) => (isWeapon(k) ? guns.includes(k) : !isAmmo(k) || calibres.has(k)));
@@ -111,14 +111,13 @@ export function dropSpot(w: World, rng: Rng, c: ZoneCircle): Spot | null {
   }
   return null;
 }
-/** What lies around a crate, drawn anew every time: two rare finds, a strong gun with ammunition and some supplies. */
+/** What lies around a crate, drawn anew every time: three of the rare finds, a gun with its ammunition, and nothing ordinary. */
 export function fillDrop(rng: Rng, guns: GunId[], suit: boolean): [LootKind, number][] {
-  const shuffle = <T>(l: T[]) => { const o = [...l]; for (let i = o.length - 1; i > 0; i--) { const j = rng.int(i + 1); [o[i], o[j]] = [o[j], o[i]]; } return o; };
-  const rare = shuffle(RARE.filter((k) => !isWeapon(k) || guns.includes(k)));
-  const two = suit ? ["ghillie" as LootKind, ...rare.filter((k) => k !== "ghillie")].slice(0, 2) : rare.slice(0, 2);
-  const strong = shuffle((["lmg", "auto12", "scar", "dmr", "scout", "magnum"] as GunId[]).filter((g) => guns.includes(g))).slice(0, 1);
-  const extra = shuffle(["medkit", "medkit", "frag", "smoke", "fuelcan", "vest2", "helmet2"] as LootKind[]).slice(0, 3), out: [LootKind, number][] = [];
-  for (const k of [...two, ...strong, ...extra]) {
+  const rare = RARE.filter((k) => !isWeapon(k) || guns.includes(k)), out: [LootKind, number][] = [];
+  for (let i = rare.length - 1; i > 0; i--) { const j = rng.int(i + 1); [rare[i], rare[j]] = [rare[j], rare[i]]; }
+  // The match has one suit for certain: the last crate brings it if none has yet.
+  if (suit) rare.sort((a, b) => Number(b === "ghillie") - Number(a === "ghillie"));
+  for (const k of rare.slice(0, 3)) {
     if (!isWeapon(k)) { out.push([k, k in ARMOR_VALUE ? ARMOR_VALUE[k as ArmorId] : 1]); continue; }
     const w = WEAPONS[k]; out.push([k, w.mag], [w.ammo!, AMMO[w.ammo!].pickup * 2]);
   }
@@ -150,11 +149,11 @@ export function wants(p: Combatant, l: { kind: string; n: number }) {
   if (kind in LIMITS) { const [slot, max] = LIMITS[kind as keyof typeof LIMITS]; return inv[slot] < max; }
   return p.state[isHelmet(kind) ? "helmet" : "armor"] < l.n;
 }
-/** Picks up what lies at someone's feet and is worth having. Things they put down themselves stay there. */
-export function gather(state: RoomState, world: World, p: Combatant) {
+/** Picks up what lies at someone's feet and is worth having. Things they put down themselves and what an air drop brought (`crate`) stay there. */
+export function gather(state: RoomState, world: World, p: Combatant, crate?: Set<string>) {
   const m = p.move, out: PickedMsg[] = [];
   for (const [id, l] of [...state.loot.entries()]) {
-    if (Math.abs(l.x - m.x) > AUTO_RANGE || Math.abs(l.z - m.z) > AUTO_RANGE || Math.hypot(l.x - m.x, l.z - m.z) > AUTO_RANGE || p.shun.has(id) || !wants(p, l) || !canReach(world, m, l)) continue;
+    if (Math.abs(l.x - m.x) > AUTO_RANGE || Math.abs(l.z - m.z) > AUTO_RANGE || Math.hypot(l.x - m.x, l.z - m.z) > AUTO_RANGE || p.shun.has(id) || crate?.has(id) || !wants(p, l) || !canReach(world, m, l)) continue;
     out.push(takeLoot(state, world, p, id));
   }
   return out;

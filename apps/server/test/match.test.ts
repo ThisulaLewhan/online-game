@@ -1,6 +1,6 @@
 import type { ChildProcess } from "node:child_process";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { BTN, MODES, WEAPONS } from "@dropzone/shared";
+import { WEAPONS } from "@dropzone/shared";
 import { Bot, sleep, startServer, until } from "./harness";
 
 const FAST = "http://localhost:2602", REAL = "http://localhost:2603";
@@ -9,7 +9,7 @@ beforeAll(async () => { [fast, real] = await Promise.all([startServer(2602, { DR
 afterAll(() => { fast.kill(); real.kill(); });
 
 async function lobby(url: string, n: number, mode: string, more: object = {}) {
-  const host = await new Bot(url, "P0").create({ mode, minPlayers: Math.min(n, 2), ...more });
+  const host = await new Bot(url, "P0").create({ mode, ...more });
   const rest = await Promise.all(Array.from({ length: n - 1 }, (_, i) => new Bot(url, `P${i + 1}`).join(host.state.code)));
   rest.forEach((b) => b.room.send("ready", true));
   await until(() => host.others.length === n - 1 && host.others.every((p) => p.ready));
@@ -20,9 +20,10 @@ async function lobby(url: string, n: number, mode: string, more: object = {}) {
 }
 
 it.concurrent("six clients fight to one winner and all get the same result", async () => {
-  const all = await lobby(REAL, 6, "blitz");
+  const all = await lobby(REAL, 6, "classic", { squad: 1 });
   await until(() => all.every((b) => b.inv));
-  expect(all[0].inv!.slots[0]).toEqual({ w: "pistol", mag: 17 });
+  expect(all[0].inv!.slots).toEqual([null, null]);
+  for (const b of all) b.test({ inv: { slots: [{ w: "pistol", mag: 17 }, null], active: 0, ammo: { ...b.inv!.ammo, ammo9: 90 } } });
   const loop = setInterval(() => all.forEach((b) => b.think([60, 45])), 33);
   try { await until(() => all.every((b) => b.results.length), 170000, "a winner"); } finally { clearInterval(loop); }
   const r = all[0].results[0];
@@ -57,7 +58,7 @@ it.concurrent("the zone shrinks, hurts, and ends a solo match", async () => {
 }, 70000);
 
 it.concurrent("loot goes to exactly one player and ammunition is counted by the server", async () => {
-  const [a, b] = await lobby(REAL, 2, "blitz");
+  const [a, b] = await lobby(REAL, 2, "classic", { squad: 1 });
   const items = [...a.state.loot.entries()] as [string, any][];
   expect(items.length).toBeGreaterThan(100);
   // too far away to pick up from the air
@@ -75,6 +76,7 @@ it.concurrent("loot goes to exactly one player and ammunition is counted by the 
   expect([a, b].filter((p) => p.picked[0].kind)).toHaveLength(1);
   await until(() => !a.state.loot.has(id) && !b.state.loot.has(id), 1000, "loot removed for both");
 
+  a.test({ inv: { slots: [{ w: "pistol", mag: 17 }, null], active: 0 } }); await until(() => a.inv!.slots[0]?.w === "pistol");
   // spam fire: rate and magazine are enforced
   const slot = a.inv!.active, before = b.shots.length, w = WEAPONS[a.inv!.slots[slot]!.w], mag = a.inv!.slots[slot]!.mag;
   const t0 = Date.now();
@@ -85,5 +87,12 @@ it.concurrent("loot goes to exactly one player and ammunition is counted by the 
   expect(fired).toBeLessThanOrEqual(Math.min(mag, Math.ceil(1000 / w.interval) + 2));
   await until(() => a.inv!.slots[slot]!.mag === mag - fired || a.inv!.reload > 0, 3000, "ammo sync");
   await Promise.all([a.room.leave(), b.room.leave()]);
-  expect(MODES.blitz.startPistol).toBe(true);
 }, 90000);
+
+it.concurrent("shows the first safe zone only after a while", async () => {
+  const [a] = await lobby(FAST, 1, "classic", { duration: 25 }), z = a.state.zone, first = [z.x, z.z, z.r];
+  expect([z.nx, z.nz, z.nr]).toEqual(first); expect(z.until).toBeGreaterThan(a.state.time);
+  await until(() => z.nr < z.r, 30000, "the first circle");
+  expect([z.x, z.z, z.r]).toEqual(first); expect(Math.hypot(z.nx - z.x, z.nz - z.z) + z.nr).toBeLessThanOrEqual(z.r + 0.01);
+  await a.room.leave();
+}, 45000);

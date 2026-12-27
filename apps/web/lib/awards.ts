@@ -1,8 +1,8 @@
-import { MODES, shown, type ResultMsg } from "@dropzone/shared";
+import { rulesOf, shown, type ResultMsg } from "@dropzone/shared";
 
 /** Small honours for the results screen. Every one follows from numbers of this match; ties and empty ones are left out. */
 export function awards(r: ResultMsg): { title: string; name: string; why: string }[] {
-  const out: { title: string; name: string; why: string }[] = [], rows = r.rows, m = MODES[r.mode];
+  const out: { title: string; name: string; why: string }[] = [], rows = r.rows, m = rulesOf(r);
   if (rows.length < 2) return out;
   const top = (v: (p: (typeof rows)[number]) => number) => { const best = Math.max(...rows.map(v)), who = rows.filter((p) => v(p) === best); return best > 0 && who.length === 1 ? who[0] : null; };
   const winner = rows.find((p) => p.id === r.winnerId), hard = top((p) => p.damage), kills = top((p) => p.kills), fell = top((p) => p.deaths);

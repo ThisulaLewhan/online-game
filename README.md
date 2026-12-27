@@ -1,6 +1,6 @@
 # DropZone
 
-A private shooter for up to six friends with ten game modes on five maps, played in the browser on a computer, phone or tablet. No accounts and no database.
+A private shooter for up to six friends with six game modes, five islands for battle royale and five small arenas for the rest, played in the browser on a computer, phone or tablet. No accounts and no database.
 
 - `apps/web`: Next.js site and the 3D client
 - `apps/server`: Colyseus game server. It decides movement, hits, loot, the zone and the result
@@ -23,21 +23,16 @@ Open http://localhost:3000. The game server runs on port 2567.
 
 The host picks the mode and its rules in the lobby. The server checks and applies them.
 
-| Mode | Wins | Ends |
-| --- | --- | --- |
-| Hold the zone | First team to the point target. A team scores one point a second while it alone has players in the zone, which moves every minute | Timer or point target |
-| Free for all | Most kills | Timer or kill target |
-| Kill race | First to the kill target | Kill target, optional timer |
-| Gun game | First to get a kill with every gun on the list | List finished, optional timer |
-| Team deathmatch | Higher team score | Timer or team kill target |
-| Snipers only | Most kills | Timer or kill target |
-| One in the chamber | Most kills. One bullet, one more per kill | Timer or kill target |
-| Survival arena | Last one alive. The edge stays put unless the host lets it close in | Last player, optional timer |
-| Classic royale | Last team standing on the whole map. Teammates can revive each other | Last team. The zone closes over 15, 20 or 25 minutes |
-| Duo royale | Teams of two. Last pair standing on the whole map. Partners can revive each other | Last team. The zone closes over 15, 20 or 25 minutes |
-| Blitz royale | Last one alive on the whole map, about 5 minutes | Last player |
+| Mode | Maps | Wins | Ends |
+| --- | --- | --- | --- |
+| Classic royale | The five islands | Last team standing. The host picks the team size: solo, duo, trio, squad, or two teams of any size. Teammates can revive each other | Last team. The zone closes over 15, 20 or 25 minutes |
+| Team deathmatch | Freight Yard, Temple Ruins | Higher team score. Each team has a base | Timer or team kill target |
+| Hold the zone | Market Town, Temple Ruins | First team to the point target. A team scores one point a second while it alone has players in the zone, which moves every minute | Timer or point target |
+| Gun game | Old Library, Freight Yard | First to get a kill with every one of the 13 guns on the list | List finished, optional timer |
+| Snipers only | Dry Gulch, Market Town | Most kills | Timer or kill target |
+| Survival | Freight Yard, Old Library, Temple Ruins | Everyone for themselves, with a new gun after every death. Most kills | Timer or kill target |
 
-Everything except the three royale modes is played inside one location of the map, with respawns (not in Survival) and a short spawn protection that ends when you shoot. A tie on kills goes to fewer deaths, then more damage. If those match too, it is a draw.
+Any mode can be started alone. Everywhere except in Classic royale a player comes back 4 seconds after a death, with a short protection that ends when they shoot, and health returns by itself 6 seconds after the last hit. A tie on kills goes to fewer deaths, then more damage. If those match too, it is a draw.
 
 Rules live in `packages/shared/src/modes.ts`, guns in `packages/shared/src/weapons.ts`.
 
@@ -47,7 +42,9 @@ Aim assist pulls the view slightly toward an opponent who is almost under the cr
 
 The host picks the map in the lobby. Everyone sees the choice, and each browser loads only the chosen map.
 
-Every map comes in two sizes, chosen next to it in the lobby. Large (L), the default, is 1500 m across; Small (S) is about 500 to 600 m, for quick matches. All large maps, and the small Green Valley, have a deep river with two long bridges. Every map has a few lone buildings with loot near its edge.
+The islands are for Classic royale and come in two sizes, chosen next to the map in the lobby. Large (L), the default, is about 1500 m across; Small (S) is about 500 to 600 m, for quick matches. All large maps, and the small Green Valley, have a deep river with two long bridges. No two have the same outline, and each ends in beaches and open sea.
+
+Between the towns there are about sixty small places to find on a large map, among them an old temple with a stair to its top, an amphitheatre, an underground bunker, a crashed plane, caves, ruins, standing stones, fields and lone houses. Zoom in on the map to see their names. Woods, meadows of two kinds of tall grass and three kinds of bushes fill the rest.
 
 | Map | Setting | Plays like |
 | --- | --- | --- |
@@ -57,11 +54,21 @@ Every map comes in two sizes, chosen next to it in the lobby. Large (L), the def
 | Urban Warfare | Abandoned city | Streets, ruins and rooms at close range |
 | Mountain Base | Snowy summit | Whoever holds the top sees everything |
 
-The maps are generated by code: layouts in `packages/shared/src/maps.ts`, buildings in `buildings.ts`, colours and light in `apps/web/game/world/themes.ts`.
+The arenas are 50 to 170 m long, walled in, and the same from both ends, so neither side has the better start.
+
+| Arena | Setting | Plays like |
+| --- | --- | --- |
+| Freight Yard | Containers around a warehouse | Lanes, corners and two floors |
+| Temple Ruins | Overgrown temple | Fight for the platform in the middle |
+| Old Library | Reading hall with a gallery | Close range on two levels |
+| Market Town | Houses around a square | Doors, windows and stalls |
+| Dry Gulch | Desert valley with lookouts | Long shots from cover to cover |
+
+The maps are generated by code: islands in `packages/shared/src/maps.ts`, arenas in `arenas.ts`, buildings in `buildings.ts`, colours and light in `apps/web/game/world/themes.ts`.
 
 ## Buildings, vehicles and explosives
 
-`F` opens and closes doors, gets in and out of vehicles, and revives. Wooden doors break under fire and explosions. Walk into a ladder to climb it, walk off the roof at its top to climb down, and crouch to slide.
+`F` opens and closes doors, gets in and out of vehicles, and revives. A door also opens when you walk into it, and no door closes by itself. Wooden doors break under fire and explosions. Walk into a ladder to climb it, walk off the roof at its top to climb down, and crouch to slide.
 
 | Vehicle | Seats | Notes |
 | --- | --- | --- |
@@ -69,15 +76,15 @@ The maps are generated by code: layouts in `packages/shared/src/maps.ts`, buildi
 | Buggy | 2 | |
 | Motorcycle | 2 | Fastest, breaks first |
 
-`W` `S` accelerate and brake, `A` `D` steer, `Space` is the handbrake, `X` changes seat. The driver cannot shoot, passengers can. Driving uses fuel; stand next to a vehicle with a fuel can and press `B` to refuel. A damaged vehicle smokes, burns, and explodes with whoever is inside.
+`W` `S` accelerate and brake, `A` `D` steer, `Space` is the handbrake, `X` changes seat. The driver cannot shoot, passengers can. Driving uses fuel; stand next to a vehicle with a fuel can and press `B` to refuel. Vehicles drive through wooden fences and other light things and lose a little speed. A damaged vehicle smokes, burns, and explodes with whoever is inside.
 
-Hold `G` for a frag grenade or `T` for smoke, aim along the arc and let go to throw. Fuel cans lying on the ground explode when shot. `I` opens the bag, where the number row drops items (royale modes). Bullets drop a box at a time (30 of 5.56, 20 of 7.62, 35 of 9 mm, 14 of .50, 8 shells); a teammate whose gun they fit picks them up by walking over them.
+Hold `G` for a frag grenade or `T` for smoke, aim along the arc and let go to throw. Fuel cans lying on the ground explode when shot. `I` opens the bag, where the number row drops items; on a phone every line has a Drop button. In Gun game and Snipers only the guns stay with you. Bullets drop a box at a time (30 of 5.56, 20 of 7.62, 35 of 9 mm, 14 of .50, 8 shells); a teammate whose gun they fit picks them up by walking over them.
 
 In the team modes a player who runs out of health is knocked down first. They crawl and lose health until a teammate revives them, which takes five seconds. Solo modes have no knockdown.
 
 Items lie inside buildings only. Walking over something useful picks it up: bullets for the guns you carry, a better vest or helmet, med kits, grenades, and a gun if a hand is free. Everything else, and anything you dropped yourself, takes `E` or a tap. You can carry 4 med kits, 3 frag grenades, 3 smoke grenades, 1 fuel can, and 300 5.56, 200 7.62, 300 9 mm, 84 .50 and 80 shells.
 
-The small map is at the top left with your team, and then everyone else, listed under it. `M` opens the full map: drag to move it, turn the wheel to zoom. `W` `A` `S` `D` still walk while it is open.
+The small map is at the top left with your team, and then everyone else, listed under it. `M` opens the full map: drag to move it, turn the wheel to zoom. `W` `A` `S` `D` still walk while it is open. Vehicles are not marked on it.
 
 The edge of the safe zone is a blue wall in the world and a blue line on the map; white shows where it closes next. Outside it the screen turns blue and an arrow points back. Click or tap the full map to mark a place: a dotted line and a pin lead there, and teammates see it too. The first white circle appears about halfway through the first wait, not at the start.
 
@@ -85,11 +92,11 @@ Royale matches start in a plane that crosses the map on a new line every time. `
 
 Elite vests, elite helmets and the AWM sniper rifle only lie in hidden spots (tall grass, roofs with a ladder and tight corners indoors) and in air drops.
 
-A plane drops a crate once or twice in the middle of every royale, once in a blitz, at a random open place inside the next circle. The map shows it from the moment the plane is on its way, and a 200 m column of red smoke marks the red crate for three minutes after it lands. Each crate holds two different rare finds, a strong gun with ammunition and three random supplies. Ghillie suits only come this way, at least one per match. A suit takes the colours of the map it is worn on, white above the snow line, and hides its wearer from the red crosshair and the aim help beyond 8 m while they crouch or lie. Timing and contents are in `packages/shared/src/drops.ts` and `apps/server/src/systems/loot.ts`.
+A plane drops a crate once or twice in the middle of every royale, once in a blitz, at a random open place inside the next circle. The map does not show it: listen for the plane, and look for the 200 m column of pale red smoke that rises for one minute once the crate has landed. Each crate holds three rare finds (elite vest, elite helmet, AWM or ghillie suit) and bullets for the gun. Nothing from a crate is picked up by walking over it. Ghillie suits only come this way, at least one per match. A suit takes the colours of the map it is worn on, white above the snow line, and hides its wearer from the red crosshair and the aim help beyond 8 m while they crouch or lie. Timing and contents are in `packages/shared/src/drops.ts` and `apps/server/src/systems/loot.ts`.
 
 After a match everyone still in the room stands on a stage with the winners in front. The buttons there, or the keys `1` to `6`, make your soldier dance, cheer, flip, flex, salute or clap for all to see.
 
-Recoil climbs the same way every time and drifts sideways in long bursts, so pull down and fire in bursts. Crouching takes 30% off it and lying down 70%. After about 28 seconds of running a player gets tired and runs 10% slower until they rest or walk.
+Recoil climbs the same way every time and drifts sideways in long bursts, so pull down and fire in bursts. Crouching takes 30% off it and lying down 70%. After about 28 seconds of running a player gets tired and runs 10% slower until they rest or walk. A thin line under the health bar shows how much is left.
 
 Items, vehicles and the path of the safe zone are different every match. The server decides all of it, and also checks that an item is on the same floor and not behind a wall before anyone can take it.
 
@@ -110,9 +117,8 @@ Players have 150 health, which the screen shows as 100; damage and healing on sc
 | Sight | Zoom | Found on |
 | --- | --- | --- |
 | Iron sights | 1.35x | Pistols, AKM, UZI, shotguns |
-| Red dot | 1.5x | M416 |
+| Red dot | 1.5x | M416, M249 |
 | Holographic | 1.7x | SCAR-L, MP5 |
-| 2x | 2x | M249 |
 | 4x | 4x | SKS |
 | Zoom scope | 2x to 8x | Kar98k, AWM |
 
@@ -172,6 +178,8 @@ On Vercel: Add New, Project, pick this repository.
 3. Deploy.
 
 The variable is built into the page. After changing it, redeploy.
+
+Search engines and link previews need the site's public address. On Vercel it is found automatically. Set `NEXT_PUBLIC_SITE_URL` (for example `https://your-domain.com`) if you host the site elsewhere or want another address in search results. `/how-to-play` is a plain page with the modes, maps and controls that search engines can read. Room links are kept out of search results.
 
 ## Limits
 

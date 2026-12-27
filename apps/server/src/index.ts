@@ -2,7 +2,7 @@ import cors from "cors";
 import { Encoder } from "@colyseus/schema";
 import { Server, matchMaker } from "@colyseus/core";
 import { WebSocketTransport } from "@colyseus/ws-transport";
-import { CODE_LENGTH, MAP_IDS, MAX_PLAYERS, PROTOCOL, ROOM_NAME, getWorld, type RoomInfo } from "@dropzone/shared";
+import { CODE_LENGTH, ARENA_IDS, MAP_IDS, MAX_PLAYERS, PROTOCOL, ROOM_NAME, getWorld, type RoomInfo } from "@dropzone/shared";
 import { BattleRoom } from "./rooms/BattleRoom";
 
 // A city full of loot is bigger than the 8 KB the encoder starts with.
@@ -27,6 +27,7 @@ const server = new Server({
 });
 // Building a map holds up every room for a moment, so all of them are built before anyone connects.
 for (const id of MAP_IDS) for (const size of ["L", "S"] as const) getWorld(id, size);
+for (const id of ARENA_IDS) getWorld(id, "A");
 server.define(ROOM_NAME, BattleRoom);
 await server.listen(port, "0.0.0.0");
 console.log(`DROPZONE server listening on :${port}`);

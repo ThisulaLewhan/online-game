@@ -1,6 +1,6 @@
 import * as THREE from "three";
-import { type Box, type Gable, type GameMap, type MatId, type Prop } from "@dropzone/shared";
-import { Geo } from "./geo";
+import { gableWalls, type Box, type Gable, type GameMap, type MatId, type Prop } from "@dropzone/shared";
+import { Floats, Geo } from "./geo";
 import type { TexName, Textures } from "./textures";
 
 /** metres covered by one texture repeat */
@@ -10,13 +10,25 @@ const LOOK: Record<MatId, { rough: number; metal: number; lift: number }> = {
   corrugated: { rough: 0.55, metal: 0.35, lift: 1.9 }, roof: { rough: 0.9, metal: 0, lift: 0.8 }, brick: { rough: 0.94, metal: 0, lift: 1.05 }, metal: { rough: 0.6, metal: 0.3, lift: 1.5 }, stone: { rough: 0.94, metal: 0, lift: 1 },
 };
 
-class Buf { p: number[] = []; n: number[] = []; u: number[] = []; c: number[] = []; i: number[] = []; }
-const col = new THREE.Color();
+/** `u` holds the place on the texture and which texture it is; -1 is plain paint. */
+class Buf {
+  p = new Floats(); n = new Floats(); u = new Floats(); c = new Floats(); i: number[] = [];
+  /** the texture of what is added next */
+  layer = -1;
+}
+const col = new THREE.Color(), NONE = new Buf();
 
 function quad(b: Buf, v: number[][], n: number[], uv: number[][], shade: number[]) {
-  const o = b.p.length / 3;
-  v.forEach((q, k) => { b.p.push(...q); b.n.push(...n); b.u.push(...uv[k]); b.c.push(col.r * shade[k], col.g * shade[k], col.b * shade[k]); });
+  const o = b.p.n / 3;
+  for (let k = 0; k < 4; k++) { const q = v[k], s = shade[k]; b.p.push3(q[0], q[1], q[2]); b.n.push3(n[0], n[1], n[2]); b.u.push3(uv[k][0], uv[k][1], b.layer); b.c.push3(col.r * s, col.g * s, col.b * s); }
   b.i.push(o, o + 1, o + 2, o, o + 2, o + 3);
+}
+/** Takes over painted furniture. */
+function pour(b: Buf, g: Geo) {
+  const o = b.p.n / 3, n = g.pos.n / 3;
+  b.p.room(n * 3).set(g.pos.a.subarray(0, n * 3), o * 3); b.n.room(n * 3).set(g.nor.a.subarray(0, n * 3), o * 3); b.c.room(n * 3).set(g.col.a.subarray(0, n * 3), o * 3);
+  b.p.n = b.n.n = b.c.n = (o + n) * 3;
+  for (let i = 0; i < n; i++) { b.u.push3(0, 0, -1); b.i.push(o + i); }
 }
 
 /** One quad on the local +z face: painted-on windows of buildings nobody can enter. */
@@ -53,7 +65,8 @@ function pushBox(buf: Buf, b: Box, ground: number) {
   if (b.y - hy > ground + 0.4) quad(buf, [W(-hx, -hy, -hz), W(hx, -hy, -hz), W(hx, -hy, hz), W(-hx, -hy, hz)], [0, -1, 0], tu, [0.7, 0.7, 0.7, 0.7]);
 }
 
-function pushGable(roof: Buf, wall: Buf, under: Buf, g: Gable) {
+function pushGable(all: Buf, layer: (m: MatId) => number, g: Gable) {
+  const roof = all, wall = all, under = all, L = { roof: layer(g.mat), wall: layer(g.wall), under: layer("planks") };
   const c = Math.cos(g.yaw), s = Math.sin(g.yaw), hx = g.w / 2, hz = g.d / 2, len = Math.hypot(hz, g.h), t = 0.1;
   const W = (x: number, y: number, z: number) => [g.x + x * c + z * s, g.y + y, g.z - x * s + z * c];
   const N = (x: number, y: number, z: number) => [x * c + z * s, y, -x * s + z * c];
@@ -61,20 +74,28 @@ function pushGable(roof: Buf, wall: Buf, under: Buf, g: Gable) {
   for (const e of [1, -1]) {
     const n = N(0, hz / len, (e * g.h) / len), nd = n.map((v) => -v);
     const u = g.w * k, v = len * k;
-    col.set(g.tint).multiplyScalar(LOOK[g.mat].lift);
+    col.set(g.tint).multiplyScalar(LOOK[g.mat].lift); all.layer = L.roof;
     quad(roof, e > 0 ? [W(-hx, t, hz), W(hx, t, hz), W(hx, g.h + t, 0), W(-hx, g.h + t, 0)] : [W(hx, t, -hz), W(-hx, t, -hz), W(-hx, g.h + t, 0), W(hx, g.h + t, 0)], n, [[0, 0], [u, 0], [u, v], [0, v]], [0.86, 0.86, 1, 1]);
     // eave edge
     quad(roof, e > 0 ? [W(-hx, -0.04, hz), W(hx, -0.04, hz), W(hx, t, hz), W(-hx, t, hz)] : [W(hx, -0.04, -hz), W(-hx, -0.04, -hz), W(-hx, t, -hz), W(hx, t, -hz)], N(0, 0, e), [[0, 0], [u, 0], [u, 0.1], [0, 0.1]], [0.6, 0.6, 0.7, 0.7]);
-    col.set("#8a7a66");
+    col.set("#8a7a66"); all.layer = L.under;
     quad(under, e > 0 ? [W(hx, -0.04, hz), W(-hx, -0.04, hz), W(-hx, g.h - 0.04, 0), W(hx, g.h - 0.04, 0)] : [W(-hx, -0.04, -hz), W(hx, -0.04, -hz), W(hx, g.h - 0.04, 0), W(-hx, g.h - 0.04, 0)], nd, [[0, 0], [u, 0], [u, v], [0, v]], [0.7, 0.7, 0.5, 0.5]);
-    // gable end, inset under the verge
-    const ix = hx - 0.42, iz = hz - 0.5, ih = (g.h * iz) / hz, w = 1 / SCALE[g.wall], o = wall.p.length / 3;
-    col.set(g.wallTint).multiplyScalar(LOOK[g.wall].lift);
-    const tri = e > 0 ? [W(ix, 0, iz), W(ix, 0, -iz), W(ix, ih, 0)] : [W(-ix, 0, -iz), W(-ix, 0, iz), W(-ix, ih, 0)];
-    tri.forEach((q, i) => { wall.p.push(...q); wall.n.push(...N(e, 0, 0)); wall.u.push(...[[0, 0], [iz * 2 * w, 0], [iz * w, ih * w]][i]); wall.c.push(col.r * 0.95, col.g * 0.95, col.b * 0.95); });
-    wall.i.push(o, o + 1, o + 2);
+    // The end walls and what is left between the top of the walls and the eaves, closed right up to the roof and seen from both sides.
+    const { ix, iz } = gableWalls(g), eh = g.h * (1 - iz / hz), w = 1 / SCALE[g.wall];
+    col.set(g.wallTint).multiplyScalar(LOOK[g.wall].lift); all.layer = L.wall;
+    const face = (pts: number[][], uv: number[][], nx: number, nz: number) => {
+      for (const s of [1, -1]) {
+        const o = wall.p.n / 3, q = s > 0 ? 0.95 : 0.7;
+        const at = N(nx * s, 0, nz * s);
+        pts.forEach((v, i) => { wall.p.push3(v[0], v[1], v[2]); wall.n.push3(at[0], at[1], at[2]); wall.u.push3(uv[i][0] * w, uv[i][1] * w, wall.layer); wall.c.push3(col.r * q, col.g * q, col.b * q); });
+        for (let i = 1; i < pts.length - 1; i++) if (s > 0) wall.i.push(o, o + i, o + i + 1); else wall.i.push(o, o + i + 1, o + i);
+      }
+    };
+    const end: [number, number][] = [[iz, 0], [-iz, 0], [-iz, eh], [0, g.h], [iz, eh]];
+    face(end.map(([z, y]) => W(e * ix, y, e * z)), end.map(([z, y]) => [iz - z, y]), e, 0);
+    face([W(-e * ix, 0, e * iz), W(e * ix, 0, e * iz), W(e * ix, eh, e * iz), W(-e * ix, eh, e * iz)], [[0, 0], [ix * 2, 0], [ix * 2, eh], [0, eh]], 0, e);
     // bargeboard
-    col.set("#7d7466");
+    col.set("#7d7466"); all.layer = L.under;
     for (const f of [1, -1]) {
       const a = W(e * hx, -0.06, f * hz), b = W(e * hx, g.h - 0.06, 0), d = W(e * hx, g.h + t, 0), h = W(e * hx, t, f * hz);
       quad(under, e * f > 0 ? [a, b, d, h] : [h, d, b, a], N(e, 0, 0), [[0, 0], [v, 0], [v, 0.1], [0, 0.1]], [1, 1, 1, 1]);
@@ -82,17 +103,61 @@ function pushGable(roof: Buf, wall: Buf, under: Buf, g: Gable) {
   }
 }
 
+/** Milliseconds of work at a time, so menus keep moving while a map is put together. */
+const SLICE = 10;
+
 /** Rough stone slabs look like the boulders beside them. */
 const skin = (m: MatId): TexName => (m === "stone" ? "boulder" : m);
 
-/** Which building textures a map needs. */
-export function surfacesOf(map: GameMap): Set<TexName> {
-  const out = new Set<TexName>(["planks"]);
-  for (const b of map.boxes) if (b.vis) out.add(skin(b.mat));
-  for (const g of map.gables) { out.add(skin(g.mat)); out.add(skin(g.wall)); }
-  if (map.rocks.length) out.add("boulder");
-  if (map.trees.length) out.add("bark");
-  return out;
+/** Which building textures a map needs: those of the walls, and those of rocks and trees. */
+export function surfacesOf(map: GameMap): { walls: TexName[]; nature: TexName[] } {
+  const walls = new Set<TexName>(["planks"]), nature: TexName[] = [];
+  for (const b of map.boxes) if (b.vis) walls.add(skin(b.mat));
+  for (const g of map.gables) { walls.add(skin(g.mat)); walls.add(skin(g.wall)); }
+  if (map.rocks.length) nature.push("boulder");
+  if (map.trees.length) nature.push("bark");
+  return { walls: [...walls].sort(), nature };
+}
+
+/**
+ * One material for everything built: all wall textures sit in one stack and every corner says which it wants, so a
+ * whole neighbourhood is one draw call instead of one per texture.
+ */
+function wallMaterial(tex: Textures) {
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true }), names = tex.walls.names, normals = !!tex.walls.n;
+  const look = names.map((n) => { const l = LOOK[n === "boulder" ? "stone" : (n as MatId)]; return new THREE.Vector2(l.rough, l.metal); });
+  const is = (m: MatId) => { const i = names.indexOf(skin(m)); return i < 0 ? "false" : `abs(vT.z - ${i}.0) < 0.5`; };
+  mat.onBeforeCompile = (s) => {
+    s.uniforms.tWall = { value: tex.walls.d }; if (normals) s.uniforms.tWallN = { value: tex.walls.n }; s.uniforms.uLook = { value: look };
+    s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nattribute vec3 aTex; varying vec3 vT;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvT = aTex;");
+    s.fragmentShader = s.fragmentShader
+      .replace("#include <common>", `#include <common>
+        precision highp sampler2DArray;
+        uniform sampler2DArray tWall; ${normals ? "uniform sampler2DArray tWallN;" : ""} uniform vec2 uLook[${names.length}]; varying vec3 vT;
+        ${normals ? `mat3 wallFrame(vec3 eye, vec3 N, vec2 uv) {
+          vec3 q0 = dFdx(eye), q1 = dFdy(eye); vec2 a = dFdx(uv), b = dFdy(uv);
+          vec3 p1 = cross(q1, N), p0 = cross(N, q0), T = p1*a.x + p0*b.x, B = p1*a.y + p0*b.y;
+          float det = max(dot(T,T), dot(B,B)), k = det == 0.0 ? 0.0 : inversesqrt(det);
+          return mat3(T*k, B*k, N);
+        }` : ""}`)
+      // The photographs are dark and stained. Evening them out lets the paint colour of each building show.
+      .replace("#include <map_fragment>", `
+        float layer = max(0.0, floor(vT.z + 0.5)); bool plain = vT.z < -0.5;
+        vec4 wall = texture(tWall, vec3(vT.xy, layer));
+        if (!plain) {
+          diffuseColor *= wall;
+          if (${is("plaster")}) diffuseColor.rgb = mix(vec3(0.40,0.39,0.37), diffuseColor.rgb*1.2, 0.42);
+          else if (${is("concrete")}) diffuseColor.rgb = mix(vec3(dot(diffuseColor.rgb, vec3(0.3,0.5,0.2)))*vec3(1.03,1.0,0.95), diffuseColor.rgb, 0.3)*1.7+0.02;
+        }
+        vec2 finish = plain ? vec2(0.82, 0.08) : uLook[int(layer)];`)
+      .replace("#include <roughnessmap_fragment>", "float roughnessFactor = finish.x;")
+      .replace("#include <metalnessmap_fragment>", "float metalnessFactor = finish.y;");
+    if (normals) s.fragmentShader = s.fragmentShader.replace("#include <normal_fragment_maps>", `
+        vec3 bump = texture(tWallN, vec3(vT.xy, layer)).xyz*2.0 - 1.0; mat3 frame = wallFrame(-vViewPosition, normal, vT.xy);
+        if (!plain) normal = normalize(frame*bump);`);
+  };
+  mat.customProgramCacheKey = () => `walls-${normals}-${names}`;
+  return mat;
 }
 
 /** Furniture and trim that nobody can make out from far away. */
@@ -106,67 +171,51 @@ export function* makeStructures(map: GameMap, tex: Textures, detailRange: number
   const AREA = map.size === "L" ? 116 : 88, HALF = map.grid.half + 20;
   const group = new THREE.Group(), details: { mesh: THREE.Mesh; x: number; z: number; r: number }[] = [];
   const area = (x: number, z: number) => `${Math.floor((x + HALF) / AREA)},${Math.floor((z + HALF) / AREA)}`;
-  const bufs = new Map<string, Buf>();
-  const get = (m: MatId, a: string, small = false) => { const k = `${m}|${a}|${small ? 1 : 0}`; let b = bufs.get(k); if (!b) bufs.set(k, (b = new Buf())); return b; };
-  let n = 0;
+  const bufs = new Map<string, Buf>(), names = tex.walls.names, layer = (m: MatId) => names.indexOf(skin(m));
+  const cell = (a: string, small = false) => { const k = `${a}|${small ? 1 : 0}`; let b = bufs.get(k); if (!b) bufs.set(k, (b = new Buf())); return b; };
+  const get = (m: MatId, a: string, small = false) => { const b = cell(a, small); b.layer = layer(m); return b; };
+  /** Where the corners of every light wooden thing are, so one can be folded away when it breaks. */
+  const weak = new Map<number, { buf: Buf; from: number; to: number; at?: THREE.BufferAttribute; old?: Float32Array }[]>();
+  // Hands back after a few milliseconds of work, however fast the device is.
+  let due = performance.now() + SLICE, n = 0;
+  const late = () => performance.now() > due, rested = () => { due = performance.now() + SLICE; };
   for (const b of map.boxes) {
     if (!b.vis) continue;
-    if (b.flat) pushFlat(get(b.mat, area(b.x, b.z)), b);
-    else pushBox(get(b.mat, area(b.x, b.z), !b.solid && b.hx * b.hy * b.hz < 0.4), b, map.height(b.x, b.z));
-    if (++n % 6000 === 0) yield;
+    if (++n % 200 === 0 && late()) { yield; rested(); }
+    const small = !b.solid && b.hx * b.hy * b.hz < 0.4, buf = get(b.mat, area(b.x, b.z), small && !b.flat), from = buf.p.n;
+    if (b.flat && !b.weak) { pushFlat(buf, b); continue; }
+    pushBox(buf, b, map.height(b.x, b.z));
+    if (b.weak) { let l = weak.get(b.weak); if (!l) weak.set(b.weak, (l = [])); l.push({ buf, from, to: buf.p.n }); }
   }
-  for (const g of map.gables) { const a = area(g.x, g.z); pushGable(get(g.mat, a), get(g.wall, a), get("planks", a), g); }
-  yield;
+  for (const g of map.gables) { pushGable(cell(area(g.x, g.z)), layer, g); if (late()) { yield; rested(); } }
 
-  const add = (geo: THREE.BufferGeometry, mat: THREE.Material, small: boolean) => {
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.castShadow = !small; mesh.receiveShadow = true; mesh.matrixAutoUpdate = false;
-    group.add(mesh);
-    if (small) { const s = geo.boundingSphere!; details.push({ mesh, x: s.center.x, z: s.center.z, r: s.radius }); }
-  };
-  const mats = new Map<MatId, THREE.MeshStandardMaterial>();
-  /** The photographs are dark and stained. Evening them out lets the paint colour of each building show. */
-  const CLEAN: Partial<Record<MatId, string>> = {
-    plaster: "diffuseColor.rgb = mix(vec3(0.40,0.39,0.37), diffuseColor.rgb*1.2, 0.42);",
-    concrete: "diffuseColor.rgb = mix(vec3(dot(diffuseColor.rgb, vec3(0.3,0.5,0.2)))*vec3(1.03,1.0,0.95), diffuseColor.rgb, 0.3)*1.7+0.02;",
-  };
-  const mat = (m: MatId) => {
-    let x = mats.get(m);
-    if (!x) {
-      mats.set(m, (x = new THREE.MeshStandardMaterial({ map: tex.d[skin(m)], normalMap: tex.n[skin(m)] ?? null, vertexColors: true, roughness: LOOK[m].rough, metalness: LOOK[m].metal })));
-      const clean = CLEAN[m];
-      if (clean) { x.onBeforeCompile = (s) => { s.fragmentShader = s.fragmentShader.replace("#include <map_fragment>", `#include <map_fragment>\n${clean}`); }; x.customProgramCacheKey = () => `wall-${m}`; }
-    }
-    return x;
-  };
-  for (const [k, b] of bufs) {
-    const [m, , small] = k.split("|"), g = new THREE.BufferGeometry();
-    g.setAttribute("position", new THREE.Float32BufferAttribute(b.p, 3));
-    g.setAttribute("normal", new THREE.Float32BufferAttribute(b.n, 3));
-    g.setAttribute("uv", new THREE.Float32BufferAttribute(b.u, 2));
-    g.setAttribute("color", new THREE.Float32BufferAttribute(b.c, 3));
-    g.setIndex(b.i);
-    g.computeBoundingSphere();
-    add(g, mat(m as MatId), small === "1");
-  }
-  yield;
-
-  const paint = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0.08 }), geos = new Map<string, Geo>();
+  const geo = new Geo();
   for (const p of map.props) {
-    const k = `${area(p.x, p.z)}|${SMALL.has(p.kind) ? 1 : 0}`;
-    let g = geos.get(k); if (!g) geos.set(k, (g = new Geo()));
-    g.base.makeRotationY(p.yaw).setPosition(p.x, p.y, p.z); prop(g, p);
-    if (++n % 60 === 0) yield;
+    geo.clear().base.makeRotationY(p.yaw).setPosition(p.x, p.y, p.z); prop(geo, p); pour(cell(area(p.x, p.z), SMALL.has(p.kind)), geo);
+    if (late()) { yield; rested(); }
   }
   for (const l of map.ladders) {
-    const k = `${area(l.x, l.z)}|0`, h = l.y1 - l.y0, c = "#8b8f8c";
-    let g = geos.get(k); if (!g) geos.set(k, (g = new Geo()));
+    const h = l.y1 - l.y0, c = "#8b8f8c";
     // Local z points from the wall to whoever climbs.
-    g.base.makeRotationY(Math.atan2(l.nx, l.nz)).setPosition(l.x, l.y0, l.z);
-    for (const x of [-0.24, 0.24]) { g.box(0.05, h, 0.035, c, x, h / 2, 0); for (let y = 0.5; y < h; y += 2.2) g.box(0.035, 0.035, 0.14, "#6a6d6a", x, y, -0.07); }
-    for (let y = 0.22; y < h - 0.05; y += 0.3) g.cyl(0.015, 0.015, 0.46, "#a3a7a3", 0, y, 0, 0, 0, Math.PI / 2, 6);
+    geo.clear().base.makeRotationY(Math.atan2(l.nx, l.nz)).setPosition(l.x, l.y0, l.z);
+    for (const x of [-0.24, 0.24]) { geo.box(0.05, h, 0.035, c, x, h / 2, 0); for (let y = 0.5; y < h; y += 2.2) geo.box(0.035, 0.035, 0.14, "#6a6d6a", x, y, -0.07); }
+    for (let y = 0.22; y < h - 0.05; y += 0.3) geo.cyl(0.015, 0.015, 0.46, "#a3a7a3", 0, y, 0, 0, 0, Math.PI / 2, 6);
+    pour(cell(area(l.x, l.z)), geo);
   }
-  for (const [k, g] of geos) add(g.build(), paint, k.endsWith("1"));
+
+  const mat = wallMaterial(tex), where = new Map<Buf, THREE.BufferAttribute>();
+  for (const [k, b] of bufs) {
+    if (late()) { yield; rested(); }
+    const small = k.endsWith("1"), g = new THREE.BufferGeometry(), at = b.p.done(3);
+    where.set(b, at);
+    g.setAttribute("position", at); g.setAttribute("normal", b.n.done(3)); g.setAttribute("aTex", b.u.done(3)); g.setAttribute("color", b.c.done(3));
+    g.setIndex(b.i); g.computeBoundingSphere();
+    const mesh = new THREE.Mesh(g, mat);
+    mesh.castShadow = !small; mesh.receiveShadow = true; mesh.matrixAutoUpdate = false;
+    group.add(mesh);
+    if (small) { const s = g.boundingSphere!; details.push({ mesh, x: s.center.x, z: s.center.z, r: s.radius }); }
+  }
+  for (const l of weak.values()) for (const w of l) { w.at = where.get(w.buf); w.buf = NONE; }
 
   let lx = 1e9, lz = 1e9, last = 1;
   const update = (x: number, z: number, zoom = 1) => {
@@ -175,7 +224,14 @@ export function* makeStructures(map: GameMap, tex: Textures, detailRange: number
     lx = x; lz = z; last = zoom;
     for (const d of details) d.mesh.visible = Math.hypot(d.x - x, d.z - z) - d.r < detailRange * zoom;
   };
-  return { group, update };
+  const setWeak = (id: number, gone: boolean) => {
+    for (const w of weak.get(id) ?? []) {
+      const a = w.at!.array as Float32Array;
+      if (gone) { w.old ??= a.slice(w.from, w.to); for (let i = w.from; i < w.to; i++) a[i] = w.old[(i - w.from) % 3]; } else if (w.old) a.set(w.old, w.from);
+      w.at!.addUpdateRange(w.from, w.to - w.from); w.at!.needsUpdate = true;
+    }
+  };
+  return { group, update, setWeak };
 }
 
 function prop(g: Geo, p: Prop) {

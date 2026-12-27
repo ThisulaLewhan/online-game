@@ -51,6 +51,8 @@ export function seatAt(d: { x: number; y: number; z: number; yaw: number; pitch:
 }
 
 const G = 18;
+/** Speed at which a vehicle goes through fences, crates and other light wood. */
+const RAM = 2.5;
 /** Below this level the engine is under water. */
 export const SUNK = -1.15;
 /**
@@ -96,7 +98,9 @@ export function driveStep(w: World, d: DriveState, def: VehicleDef, buttons: num
   const R = def.half[0], n = def.half[2] - R, lo = d.y + 0.5, hi = d.y + def.half[1] + 0.35;
   for (const o of [-n, 0, n]) {
     const ox = -fx * o, oz = -fz * o;
-    w.pushCircle(d.x + ox, d.z + oz, R, lo, hi, (nx, nz, p) => {
+    w.pushCircle(d.x + ox, d.z + oz, R, lo, hi, (nx, nz, p, b) => {
+      // Light wood gives way and takes a little of the speed with it.
+      if (b?.weak && d.vx * nx + d.vz * nz < -RAM && w.ram(b)) { d.vx *= 0.93; d.vz *= 0.93; return; }
       p = Math.min(p, 0.5);
       d.x += nx * p; d.z += nz * p;
       d.yaw += (oz * nx - ox * nz) * p * 0.22;

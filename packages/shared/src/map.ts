@@ -19,23 +19,30 @@ export interface Box {
   flat?: boolean;
   /** the closed leaf of this door; drawn by whoever knows if it is open */
   door?: number;
+  /** light wood that a vehicle drives through; boxes with the same number go together */
+  weak?: number;
 }
 /** A wooden door. `x y z` is the middle of its threshold, the hinge is at local -w/2, and it opens by `swing` quarter turns. */
 export interface Door { x: number; y: number; z: number; yaw: number; w: number; h: number; swing: 1 | -1; tint: number }
 export const DOOR = { SHUT: 0, OPEN: 1, GONE: 2 } as const;
 /** `nx nz` points from the wall to whoever climbs. `y1` is the edge they get off at. */
 export interface Ladder { x: number; z: number; y0: number; y1: number; nx: number; nz: number }
+/** A place to start. `team` is the side whose base it is in, -1 for the ground between. */
+export interface Spawn { x: number; y: number; z: number; team: number }
 /** Room for a vehicle. */
 export interface Park { x: number; y: number; z: number; yaw: number }
 export interface Cyl { x: number; z: number; r: number; y0: number; y1: number }
 export interface Gable { x: number; y: number; z: number; w: number; h: number; d: number; yaw: number; mat: MatId; tint: number; wall: MatId; wallTint: number }
+/** Where the walls under a pitched roof stand, from its middle: the roof reaches a little further on every side. */
+export const gableWalls = (g: { w: number; d: number }) => ({ ix: g.w / 2 - 0.42, iz: g.d / 2 - 0.5 });
 export type PropKind = "sandbags" | "barrel" | "hedgehog" | "truck" | "radar" | "mast" | "silo" | "hay" | "bed" | "table" | "shelf" | "lamp" | "car" | "tank" | "logs" | "sofa";
 export interface Prop { kind: PropKind; x: number; y: number; z: number; yaw: number; size: number }
 /** 0 conifer, 1 broadleaf, 2 palm */
 export type TreeKind = 0 | 1 | 2;
 export interface Tree { x: number; y: number; z: number; yaw: number; scale: number; kind: TreeKind }
 export interface Rock { x: number; y: number; z: number; yaw: number; sx: number; sy: number; sz: number; v: number }
-export interface Bush { x: number; y: number; z: number; yaw: number; scale: number }
+/** `v` 0 is a round leafy bush, 1 an upright shrub, 2 a fern that spreads out low */
+export interface Bush { x: number; y: number; z: number; yaw: number; scale: number; v: number }
 /** One clump of grass tall enough to lie down in. */
 export interface Tall { x: number; y: number; z: number; yaw: number; scale: number }
 export interface Poi { name: string; x: number; z: number; r: number }
@@ -83,6 +90,9 @@ export interface GameMap {
   doors: Door[];
   ladders: Ladder[];
   parks: Park[];
+  /** arena maps: where players start and come back, and the spots of Hold the zone */
+  spawns?: Spawn[];
+  holds?: [x: number, y: number, z: number][];
   height: (x: number, z: number) => number;
 }
 
@@ -96,6 +106,7 @@ export function sampleGrid({ half, cell, n }: Grid, g: Float32Array, x: number, 
   return u + v <= 1 ? a + (b - a) * u + (c - a) * v : d + (c - d) * (1 - u) + (b - d) * (1 - v);
 }
 
+let weakId = 0;
 export class Builder {
   constructor(
     public map: GameMap, public rng: Rng,
@@ -169,6 +180,12 @@ export class Builder {
   }
   /** Same answer every time for the same place, without using up a random number. */
   private coin(a: number, b: number) { const [x, z] = this.w(a, b), v = Math.sin(x * 12.99 + z * 78.2 + this.oy) * 43758.5; return v - Math.floor(v) < 0.45; }
+  /** Everything `f` builds is one light wooden thing that a vehicle can smash. */
+  weak(f: () => void) {
+    const list = this.map.boxes, from = list.length, id = ++weakId;
+    f();
+    for (let i = from; i < list.length; i++) list[i].weak = id;
+  }
   door(x: number, y: number, z: number, w: number, h: number, yaw: number, swing: 1 | -1) {
     const [wx, wz] = this.w(x, z), a = this.yaw + yaw, tint = [0x8f7355, 0x7c5f43, 0x6f7a6a, 0x8a4a3a][Math.floor(Math.abs(wx * 3.1 + wz * 1.7)) % 4];
     this.map.doors.push({ x: wx, y: this.oy + y + 0.02, z: wz, yaw: a, w: w - 0.04, h: h - 0.05, swing, tint });
@@ -204,7 +221,7 @@ export class Builder {
   }
   bush(x: number, z: number, scale = 1) {
     const [wx, wz] = this.w(x, z);
-    this.map.bushes.push({ x: wx, y: this.map.height(wx, wz), z: wz, yaw: this.rng.range(0, 6.28), scale });
+    this.map.bushes.push({ x: wx, y: this.map.height(wx, wz), z: wz, yaw: this.rng.range(0, 6.28), scale, v: this.rng.int(3) });
   }
   /** A patch of tall grass. */
   tall(x: number, z: number, r: number, density = 0.8) {
@@ -233,16 +250,18 @@ export class Builder {
       this.map.tall.push({ x: px, y: this.map.height(px, pz), z: pz, yaw: this.rng.range(0, 6.28), scale: this.rng.range(0.95, 1.15) });
     }
   }
-  /** Post and rail fence between two points, following the ground. Bullets pass, players climb over. */
+  /** Post and rail fence between two points, following the ground. Bullets pass, players climb over, vehicles break it. */
   fence(x0: number, z0: number, x1: number, z1: number, tint = 0xb09a7c) {
     const l = Math.hypot(x1 - x0, z1 - z0), n = Math.max(1, Math.round(l / 2.4)), yaw = Math.atan2(-(z1 - z0), x1 - x0), s = l / n;
     for (let i = 0; i <= n; i++) {
       const t = i / n, x = lerp(x0, x1, t), z = lerp(z0, z1, t);
-      this.box(x, this.ground(x, z) - 0.3, z, 0.12, 1.45, 0.12, "planks", tint, { solid: false, yaw });
-      if (i === n) break;
-      const mx = lerp(x0, x1, t + 0.5 / n), mz = lerp(z0, z1, t + 0.5 / n), y = this.ground(mx, mz);
-      for (const h of [0.42, 0.86]) this.box(mx, y + h, mz, s, 0.1, 0.05, "planks", tint, { solid: false, yaw });
-      this.box(mx, y - 0.4, mz, s, 1.45, 0.14, "planks", tint, { vis: false, soft: true, yaw });
+      this.weak(() => {
+        this.box(x, this.ground(x, z) - 0.3, z, 0.12, 1.45, 0.12, "planks", tint, { solid: false, yaw });
+        if (i === n) return;
+        const mx = lerp(x0, x1, t + 0.5 / n), mz = lerp(z0, z1, t + 0.5 / n), y = this.ground(mx, mz);
+        for (const h of [0.42, 0.86]) this.box(mx, y + h, mz, s, 0.1, 0.05, "planks", tint, { solid: false, yaw });
+        this.box(mx, y - 0.4, mz, s, 1.45, 0.14, "planks", tint, { vis: false, soft: true, yaw });
+      });
     }
   }
   /** Waist-high wall that stops bullets. */
