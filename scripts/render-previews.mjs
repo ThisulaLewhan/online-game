@@ -11,13 +11,13 @@ const { chromium } = createRequire(process.env.PLAYWRIGHT_FROM ?? import.meta.ur
 const url = process.argv[2] ?? "http://localhost:3000", what = process.argv[3], only = process.argv.slice(4);
 const out = new URL("../apps/web/public/", import.meta.url), file = (p) => decodeURIComponent(new URL(p, out).pathname).replace(/^\/([A-Z]:)/, "$1");
 
-/** where the camera stands and what it looks at; heights are above the ground */
+/** where the camera stands and what it looks at, in metres from the first place of the map; heights are above the ground */
 const VIEWS = {
-  island: [[74, 24, 66], [-6, 4, -20]],
-  valley: [[-108, 15, 88], [-66, 2, 6]],
-  desert: [[56, 17, 68], [0, 3, 6]],
+  island: [[68, 24, 84], [-12, 4, -2]],
+  valley: [[-24, 15, 76], [18, 2, -6]],
+  desert: [[56, 17, 56], [0, 3, -6]],
   urban: [[23, 13, 74], [21, 4, -10]],
-  mountain: [[58, 44, 26], [2, 2, -26]],
+  mountain: [[46, 44, 50], [-10, 2, -2]],
 };
 
 /**
@@ -35,7 +35,7 @@ const MODES = {
   sniper: { map: "mountain", eye: [-1.5, 0.75, 2.9], look: [0.2, 0.3, 0], cast: [[0, 0, 28, "sniper", 4, 4, { f: PRONE | AIM, s: 2 }]] },
   chamber: { map: "urban", eye: [0.55, 1.6, 2.3], look: [-0.15, 1.35, 0], cast: [[0, 0, 12, "pistol", 1, 1, { f: AIM }]] },
   survival: { map: "mountain", eye: [-0.9, 1.5, 4.2], look: [0.3, 0.7, -0.6], cast: [[-0.4, 0.3, 40, "ak", 2, 2, { f: AIM }], [1.9, -1.1, 110, "fists", 5, 5, { dead: 1 }]] },
-  classic: { map: "island", at: [22, 62], yaw: 0.35, eye: [0, 36, 12], look: [1, 33, 0], cast: [[-2.8, 0, 200, "fists", 0, 0, { f: CHUTE, y: 33.4 }], [4.4, -9, 190, "fists", 1, 1, { f: CHUTE, y: 32.4 }], [10, -26, 185, "fists", 2, 0, { f: CHUTE, y: 30.5 }]] },
+  classic: { map: "island", at: [16, 80], yaw: 0.35, eye: [0, 36, 12], look: [1, 33, 0], cast: [[-2.8, 0, 200, "fists", 0, 0, { f: CHUTE, y: 33.4 }], [4.4, -9, 190, "fists", 1, 1, { f: CHUTE, y: 32.4 }], [10, -26, 185, "fists", 2, 0, { f: CHUTE, y: 30.5 }]] },
   blitz: { map: "desert", eye: [0.5, 1.3, 4.6], look: [0, 1.7, -2], cast: [[-0.8, 0.8, 12, "pistol", 3, 3, { f: SPRINT, v: 6.7 }], [2.8, -5, -10, "fists", 0, 0, { f: CHUTE, y: 1.4 }]] },
 };
 
@@ -48,10 +48,10 @@ await page.evaluate(() => window.__dz.settings.setState({ quality: "high", adapt
 await page.waitForFunction(() => window.__dz.game.getState().worldReady, null, { timeout: 60000 });
 const save = async (data, path, size, opts) => { await sharp(Buffer.from(data.split(",")[1], "base64")).resize(size).webp(opts).toFile(file(path)); console.log(path); };
 
-const room = () => page.evaluate(async () => { const d = window.__dz; if (!d.net.state?.players) await d.net.create({ map: "island", mode: "ffa", minPlayers: 1, duration: 5, target: 10, respawn: 3, area: 0, weapons: 127, shrink: false }); });
+const room = () => page.evaluate(async () => { const d = window.__dz; if (!d.net.state?.players) await d.net.create({ map: "island", size: "L", mode: "ffa", minPlayers: 1, duration: 5, target: 10, respawn: 3, area: 0, weapons: 127, shrink: false }); });
 const goTo = async (id) => {
-  await page.evaluate((map) => window.__dz.net.send("settings", { map }), id);
-  await page.waitForFunction((map) => window.__dz.game.getState().mapReady === map && !window.__dz.game.getState().mapLoading, id, { timeout: 60000 });
+  await page.evaluate((map) => window.__dz.net.send("settings", { map, size: "L" }), id);
+  await page.waitForFunction((map) => window.__dz.game.getState().mapReady === `${map}-L` && !window.__dz.game.getState().mapLoading, id, { timeout: 60000 });
 };
 
 if (!what || what === "maps") {
@@ -62,7 +62,8 @@ if (!what || what === "maps") {
     if (only.length && !only.includes(id)) continue;
     await goTo(id);
     const data = await page.evaluate(async ([eye, look]) => {
-      const d = window.__dz, e = d.engine, h = (p) => d.session.world.map.height(p[0], p[2]) + p[1];
+      const d = window.__dz, e = d.engine, m = d.session.world.map, o = m.pois[0], h = (p) => m.height(p[0], p[2]) + p[1];
+      for (const p of [eye, look]) { p[0] += o.x; p[2] += o.z; }
       e.clearActors();
       // Hold the camera still for a few frames so shadows, trees and grass settle around it, then read the last one.
       const real = [e.lobby, e.setFov]; let n = 0, data;
@@ -82,7 +83,7 @@ if (!what || what === "modes") {
     if (only.length && !only.includes(id)) continue;
     await goTo(scene.map);
     const data = await page.evaluate(async (S) => {
-      const d = window.__dz, e = d.engine, T = d.three, w = d.session.world, st = d.themes[S.map].stage, yaw = S.yaw ?? st.yaw, [cx, cz] = S.at ?? [st.x, st.z];
+      const d = window.__dz, e = d.engine, T = d.three, w = d.session.world, st = d.theme.stage, yaw = S.yaw ?? st.yaw, [cx, cz] = S.at ? [w.map.pois[0].x + S.at[0], w.map.pois[0].z + S.at[1]] : [st.x, st.z];
       const place = (right, up, near) => { const x = cx - Math.cos(yaw) * right - Math.sin(yaw) * near, z = cz + Math.sin(yaw) * right - Math.cos(yaw) * near; return [x, up, z]; };
       const base = w.map.height(cx, cz), made = [];
       const cast = S.cast.map(([right, near, turn, weapon, look, band, o]) => {

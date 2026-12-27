@@ -1,5 +1,4 @@
-import { CELL, GRID_N, MAP_HALF } from "./constants";
-import type { MapId } from "./maps";
+import type { MapId, MapSize } from "./maps";
 import { clamp, lerp, type Rng } from "./rng";
 
 export type MatId = "plaster" | "concrete" | "planks" | "corrugated" | "roof" | "brick" | "metal";
@@ -42,8 +41,19 @@ export interface Tall { x: number; y: number; z: number; yaw: number; scale: num
 export interface Poi { name: string; x: number; z: number; r: number }
 export interface Spot { x: number; y: number; z: number }
 
+/** A bridge over a river, from bank to bank. */
+export interface Bridge { ax: number; az: number; bx: number; bz: number; y: number; w: number }
+/** Square of evenly spaced samples centred on the map: metres across, half of that, samples per side, metres between them. */
+export interface Grid { span: number; half: number; n: number; cell: number }
+
 export interface GameMap {
   id: MapId;
+  size: MapSize;
+  /** id and size together */
+  key: string;
+  grid: Grid;
+  /** how much higher the hills are than on the small map */
+  lift: number;
   /** nobody can walk further than this from the centre */
   radius: number;
   /** highest ground, so rays that climb past it can stop early */
@@ -66,6 +76,7 @@ export interface GameMap {
   roads: [number, number][][];
   /** footpaths, drawn thinner than roads */
   trails: [number, number][][];
+  bridges: Bridge[];
   lootSpots: Spot[];
   doors: Door[];
   ladders: Ladder[];
@@ -73,15 +84,13 @@ export interface GameMap {
   height: (x: number, z: number) => number;
 }
 
-export const gi = (ix: number, iz: number) => iz * GRID_N + ix;
-
 /** Samples the two triangles of a grid cell exactly as they are drawn, so feet meet the visible ground. */
-export function sampleGrid(g: Float32Array, x: number, z: number) {
-  const fx = clamp((x + MAP_HALF) / CELL, 0, GRID_N - 1.0001);
-  const fz = clamp((z + MAP_HALF) / CELL, 0, GRID_N - 1.0001);
+export function sampleGrid({ half, cell, n }: Grid, g: Float32Array, x: number, z: number) {
+  const fx = clamp((x + half) / cell, 0, n - 1.0001);
+  const fz = clamp((z + half) / cell, 0, n - 1.0001);
   const ix = Math.floor(fx), iz = Math.floor(fz);
-  const u = fx - ix, v = fz - iz;
-  const a = g[gi(ix, iz)], b = g[gi(ix + 1, iz)], c = g[gi(ix, iz + 1)], d = g[gi(ix + 1, iz + 1)];
+  const u = fx - ix, v = fz - iz, i = iz * n + ix;
+  const a = g[i], b = g[i + 1], c = g[i + n], d = g[i + n + 1];
   return u + v <= 1 ? a + (b - a) * u + (c - a) * v : d + (c - d) * (1 - u) + (b - d) * (1 - v);
 }
 
@@ -90,9 +99,12 @@ export class Builder {
     public map: GameMap, public rng: Rng,
     private ox = 0, public oy = 0, private oz = 0, private yaw = 0,
   ) {}
+  /** Called for every structure placed straight from this builder. It may send one to another map, to leave it out. */
+  part?: (n: number) => GameMap;
+  private parts = 0;
   at(x: number, z: number, yaw = 0): Builder {
     const [wx, wz] = this.w(x, z);
-    return new Builder(this.map, this.rng, wx, this.oy, wz, this.yaw + yaw);
+    return new Builder(this.part?.(this.parts++) ?? this.map, this.rng, wx, this.oy, wz, this.yaw + yaw);
   }
   up(y: number): Builder { return new Builder(this.map, this.rng, this.ox, this.oy + y, this.oz, this.yaw); }
   w(x: number, z: number): [number, number] {

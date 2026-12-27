@@ -1,5 +1,5 @@
 import {
-  CROUCH_HEIGHT, DOOR_RANGE, DROP_HEIGHT, MAX_HP, PICKUP_RANGE, PLAYER_RADIUS, PRONE_HEIGHT, STAND_HEIGHT, STEP_DT, STEP_HEIGHT,
+  BREATH_S, CROUCH_HEIGHT, DOOR_RANGE, DROP_HEIGHT, MAX_HP, PICKUP_RANGE, PLAYER_RADIUS, PRONE_HEIGHT, STAND_HEIGHT, STEP_DT, STEP_HEIGHT, SWIM_DEPTH, SWIM_FLOAT, WATER_LEVEL,
 } from "./constants";
 import type { Box, Cyl, GameMap } from "./map";
 import { BTN } from "./protocol";
@@ -16,8 +16,10 @@ const CLIMB_V = 2.7, REACH = 0.62;
 const EDGE = 0.22;
 /** Pause between landing and the next jump, so holding the key does not bounce. */
 const JUMP_PAUSE = 0.14;
-/** Water is waist deep at most: nobody drowns, they just wade. */
-const WADE_FLOOR = -1.15;
+/** Metres per second in water: steady, hurried, and up or down. */
+const SWIM_V = 2.2, SWIM_FAST = 3, SINK_V = 2;
+/** Highest edge above the surface a swimmer can pull up onto. */
+const CLIMB_OUT = 0.9;
 export const CHUTE_ALT = 48;
 
 export interface MoveState {
@@ -35,16 +37,22 @@ export interface MoveState {
   climb: boolean;
   /** knocked down: crawling is all that is left */
   down: boolean;
+  /** in water too deep to stand in */
+  swim: boolean;
+  /** seconds of breath left */
+  air: number;
   /** downward speed at the last touchdown, consumed by the server for fall damage */
   impact: number;
 }
 
 export const newMoveState = (x: number, y: number, z: number, mode: number = MODE.GROUND): MoveState => ({
-  x, y, z, vx: 0, vy: 0, vz: 0, grounded: false, mode, stance: 0, vault: 0, cool: 0, climb: false, down: false, impact: 0,
+  x, y, z, vx: 0, vy: 0, vz: 0, grounded: false, mode, stance: 0, vault: 0, cool: 0, climb: false, down: false, swim: false, air: BREATH_S, impact: 0,
 });
+/** Whether the mouth is under water. */
+export const submerged = (s: { y: number; swim: boolean }) => s.swim && s.y + STAND_HEIGHT - 0.2 < WATER_LEVEL;
 export const heightOf = (stance: number) => (stance <= 1 ? STAND_HEIGHT + (CROUCH_HEIGHT - STAND_HEIGHT) * stance : CROUCH_HEIGHT + (PRONE_HEIGHT - CROUCH_HEIGHT) * (stance - 1));
 
-const CELL = 8, SIDE = 128, OFF = (CELL * SIDE) / 2;
+const CELL = 8, SIDE = 204, OFF = (CELL * SIDE) / 2;
 
 /**
  * Collision world with a uniform grid as broad phase. The map part never changes and is shared between rooms;
@@ -78,11 +86,11 @@ export class World {
     this.doors = new Uint8Array(map.doors.length);
     this.doorBox = new Int32Array(map.doors.length).fill(-1);
     this.boxes.forEach((b, i) => { if (b.door !== undefined) this.doorBox[b.door] = i; });
-    const bc: number[][] = Array.from({ length: SIDE * SIDE }, () => []);
-    const cc: number[][] = Array.from({ length: SIDE * SIDE }, () => []);
-    const put = (cells: number[][], i: number, x: number, z: number, ex: number, ez: number) => {
+    // Most of a large map is empty, and every empty cell shares one list.
+    const none = new Int32Array(0), bc: (number[] | undefined)[] = new Array(SIDE * SIDE).fill(undefined), cc = [...bc];
+    const put = (cells: (number[] | undefined)[], i: number, x: number, z: number, ex: number, ez: number) => {
       const x0 = this.ci(x - ex), x1 = this.ci(x + ex), z0 = this.ci(z - ez), z1 = this.ci(z + ez);
-      for (let cz = z0; cz <= z1; cz++) for (let cx = x0; cx <= x1; cx++) cells[cz * SIDE + cx].push(i);
+      for (let cz = z0; cz <= z1; cz++) for (let cx = x0; cx <= x1; cx++) (cells[cz * SIDE + cx] ??= []).push(i);
     };
     // Cells are padded by the player radius so a lookup of one cell is enough when moving.
     this.boxes.forEach((b, i) => {
@@ -90,8 +98,8 @@ export class World {
       put(bc, i, b.x, b.z, ex + PLAYER_RADIUS + 0.1, ez + PLAYER_RADIUS + 0.1);
     });
     this.cyls.forEach((c, i) => put(cc, i, c.x, c.z, c.r + PLAYER_RADIUS + 0.1, c.r + PLAYER_RADIUS + 0.1));
-    this.boxCells = bc.map((a) => Int32Array.from(a));
-    this.cylCells = cc.map((a) => Int32Array.from(a));
+    this.boxCells = bc.map((a) => (a ? Int32Array.from(a) : none));
+    this.cylCells = cc.map((a) => (a ? Int32Array.from(a) : none));
     this.stampB = new Int32Array(this.boxes.length);
     this.stampC = new Int32Array(this.cyls.length);
     const hide = (x: number, z: number, r: number, from: number) => { const k = this.cell(x, z), l = this.cover.get(k); if (l) l.push([x, z, r, from]); else this.cover.set(k, [[x, z, r, from]]); };
@@ -124,7 +132,7 @@ export class World {
 
   /** Highest surface at or below `maxY` under a small footprint. */
   groundAt(x: number, z: number, maxY: number, foot = 0.22) {
-    let g = Math.max(this.map.height(x, z), WADE_FLOOR);
+    let g = this.map.height(x, z);
     const k = this.cell(x, z);
     const list = this.boxCells[k];
     for (let j = 0, n = list.length + this.movers.length; j < n; j++) {
@@ -192,7 +200,7 @@ export class World {
 
   /** Height of something ahead that can be climbed over or through, or null. */
   private ledge(s: MoveState, wx: number, wz: number): number | null {
-    const own = this.groundAt(s.x, s.z, s.y + 0.1), max = s.y + (s.grounded ? VAULT_MAX : VAULT_AIR);
+    const own = s.swim ? s.y : this.groundAt(s.x, s.z, s.y + 0.1), max = s.swim ? WATER_LEVEL + CLIMB_OUT : s.y + (s.grounded ? VAULT_MAX : VAULT_AIR);
     for (const d of [0.45, 0.65, 0.85]) {
       const x = s.x + wx * d, z = s.z + wz * d, top = this.groundAt(x, z, max, 0.1);
       if (top - own <= STEP_HEIGHT || top <= this.map.height(x, z) + 0.05 || top < s.y - 0.35) continue;
@@ -334,6 +342,9 @@ export class World {
     const wl = Math.hypot(wx, wz);
     if (wl > 0) { wx /= wl; wz /= wl; }
 
+    if (s.swim) { this.swim(s, buttons, wx, wz, wl > 0); return; }
+    if (s.air < BREATH_S) s.air = Math.min(BREATH_S, s.air + dt * 5);
+
     let speed: number, accel: number;
     if (s.mode === MODE.FREEFALL) { speed = 17; accel = 14; }
     else if (s.mode === MODE.CHUTE) { speed = 9.5; accel = 9; }
@@ -346,7 +357,7 @@ export class World {
       if (aim) speed = Math.min(speed, 2.7);
       if (buttons & BTN.SLOW) speed = Math.min(speed, 1.9);
       if (s.down) speed = Math.min(speed, 0.85);
-      if (s.y < -0.35) speed *= 0.55;
+      if (s.y < WATER_LEVEL - 0.35) speed *= 0.55;
       accel = s.grounded ? (wl > 0 ? 38 : 46) : 11;
       if (s.vault > 0) { speed = 3.7; accel = 60; }
       const goal = s.vault > 0 ? Math.min(1, Math.max(want, 1)) : want, rate = (s.vault > 0 ? 14 : Math.max(goal, s.stance) > 1 ? 3 : 6) * dt;
@@ -418,6 +429,13 @@ export class World {
       s.vy += clamp(goal - s.vy, -22 * dt, 40 * dt);
     }
 
+    // Whoever ends up in deep water starts to swim, however they got there. It breaks any fall.
+    if (s.y < WATER_LEVEL - SWIM_DEPTH && this.map.height(s.x, s.z) < WATER_LEVEL - SWIM_DEPTH) {
+      if (s.mode !== MODE.GROUND) { s.vx *= 0.3; s.vz *= 0.3; }
+      s.mode = MODE.GROUND; s.swim = true; s.grounded = false; s.vault = 0; s.vy = Math.max(s.vy, -9); s.vx *= 0.6; s.vz *= 0.6;
+      return;
+    }
+
     const wasGrounded = s.grounded, y0 = s.y;
     let ny = s.y + s.vy * dt;
     if (s.vy > 0) {
@@ -431,6 +449,37 @@ export class World {
       if (s.mode !== MODE.GROUND) { s.mode = MODE.GROUND; s.vx *= 0.4; s.vz *= 0.4; }
       s.y = ground; s.vy = 0; s.grounded = true;
     } else { s.y = Math.max(ny, ground); s.grounded = false; }
+  }
+
+  /** One step in deep water. Crouching dives, jumping comes up, and doing neither lets the body float back to the surface. */
+  private swim(s: MoveState, buttons: number, wx: number, wz: number, moving: boolean) {
+    const dt = STEP_DT, top = WATER_LEVEL - SWIM_FLOAT, up = !!(buttons & BTN.JUMP) && !s.down, dive = !up && !s.down && !!(buttons & (BTN.CROUCH | BTN.PRONE));
+    s.climb = false; s.grounded = false; s.vault = 0;
+    s.stance = Math.max(0, s.stance - 4 * dt); s.cool = Math.max(0, s.cool - dt);
+    const speed = moving ? (s.down ? 0.7 : buttons & BTN.SPRINT && buttons & BTN.FWD ? SWIM_FAST : SWIM_V) : 0;
+    const dvx = wx * speed - s.vx, dvz = wz * speed - s.vz, dv = Math.hypot(dvx, dvz), k = dv > 7 * dt ? (7 * dt) / dv : 1;
+    s.vx += dvx * k; s.vz += dvz * k;
+    if (up && moving && !s.cool && s.y > top - 0.25) {
+      const over = this.ledge(s, wx, wz);
+      if (over !== null) { s.swim = false; s.vault = VAULT_S; s.cool = 0.3; s.vy = Math.sqrt(2 * GRAVITY * (Math.max(0, over - s.y) + 0.07)); s.y += s.vy * dt; return; }
+    }
+    s.x += s.vx * dt; s.z += s.vz * dt;
+    const d = Math.hypot(s.x, s.z);
+    if (d > this.map.radius) { s.x *= this.map.radius / d; s.z *= this.map.radius / d; }
+    const h = heightOf(s.stance);
+    this.pushOut(s, h);
+
+    // Near the surface the pull upward fades, so the body settles instead of bouncing.
+    const goal = dive ? -SINK_V : up ? Math.min(SINK_V, (top - s.y) * 6) : clamp((top - s.y) * 3, -3, 1.1);
+    s.vy += clamp(goal - s.vy, -9 * dt, 22 * dt);
+    let ny = s.y + s.vy * dt;
+    if (s.vy > 0) { const c = this.ceiling(s.x, s.z, s.y + h, ny + h); if (c < Infinity) { ny = Math.min(ny, c - h - 0.001); s.vy = 0; } }
+    const g = this.groundAt(s.x, s.z, s.y + STEP_HEIGHT);
+    if (ny <= g) { ny = g; s.vy = Math.max(0, s.vy); }
+    s.y = ny;
+    // Feet touch where it is shallow enough to stand.
+    if (g > WATER_LEVEL - SWIM_DEPTH + 0.05 && s.y <= g + 0.02) { s.swim = false; s.grounded = true; s.vy = 0; }
+    s.air = submerged(s) ? Math.max(0, s.air - dt) : Math.min(BREATH_S, s.air + dt * 5);
   }
 
   /** Distance to the first solid surface along a unit ray, or `max`. */
@@ -584,7 +633,8 @@ export const fallDamage = (impact: number) => (impact > 13.6 ? Math.min(MAX_HP, 
 /** Evenly spread drop points on a ring, rotated per match. */
 export function dropPoint(i: number, n: number, spin: number, mapRadius = 288): [number, number, number] {
   const a = spin + (i / Math.max(1, n)) * Math.PI * 2, r = mapRadius * 0.37;
-  return [Math.cos(a) * r, DROP_HEIGHT, Math.sin(a) * r];
+  // The large map is a longer glide in every direction.
+  return [Math.cos(a) * r, mapRadius > 600 ? DROP_HEIGHT * 1.5 : DROP_HEIGHT, Math.sin(a) * r];
 }
 
 /**

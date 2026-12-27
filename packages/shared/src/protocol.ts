@@ -11,7 +11,7 @@ export const BTN = {
 
 /** Bits of the public per-player animation state. */
 export const FLAG = {
-  CROUCH: 1, AIM: 2, SPRINT: 4, GROUND: 8, RELOAD: 16, HEAL: 32, FREEFALL: 64, CHUTE: 128, PRONE: 256, VAULT: 512, CLIMB: 1024, DOWN: 2048, RIDE: 4096, BUSY: 8192,
+  CROUCH: 1, AIM: 2, SPRINT: 4, GROUND: 8, RELOAD: 16, HEAL: 32, FREEFALL: 64, CHUTE: 128, PRONE: 256, VAULT: 512, CLIMB: 1024, DOWN: 2048, RIDE: 4096, BUSY: 8192, SWIM: 16384,
 } as const;
 
 /** [seq, buttons, yaw, pitch] */
@@ -34,6 +34,8 @@ export interface AckMsg {
   c: number; v: number; k: number;
   /** on a ladder, knocked down */
   l: boolean; d: boolean;
+  /** swimming, seconds of breath left */
+  w: boolean; a: number;
   /** the vehicle this player drives, as the server has it */
   r?: DriveState;
 }
@@ -66,7 +68,7 @@ export interface BoomMsg { k: BoomKind; x: number; y: number; z: number; r: numb
 export type UseKind = "door" | "ride" | "seat" | "revive" | "refuel" | "help";
 export interface UseMsg { k: UseKind; id: string }
 export type DropWhat = "slot0" | "slot1" | "vest" | "helmet" | "medkit" | "frag" | "smoke" | "fuelcan" | AmmoId;
-export type KillCause = WeaponId | "zone" | "fall" | "left" | "bleed" | "crash" | BoomKind;
+export type KillCause = WeaponId | "zone" | "fall" | "left" | "bleed" | "crash" | "water" | BoomKind;
 
 export interface ShotMsg {
   id: string;
@@ -78,7 +80,7 @@ export interface ShotMsg {
   k: number[];
 }
 export interface HitMsg { dmg: number; head: boolean; killed: boolean; /** knocked by this hit */ down?: boolean; /** a vehicle, not a person */ veh?: boolean; x: number; y: number; z: number }
-export interface DamageMsg { dmg: number; x: number; z: number; src: "gun" | "zone" | "fall" | "bleed" | "boom" }
+export interface DamageMsg { dmg: number; x: number; z: number; src: "gun" | "zone" | "fall" | "bleed" | "boom" | "water" }
 export interface KillMsg { killer: string; victim: string; killerId: string; victimId: string; weapon: KillCause; head: boolean; /** knocked, not out yet */ down: boolean; place: number; /** ms until the victim returns, 0 when out for good */ back: number }
 export interface ResultRow { id: string; name: string; place: number; kills: number; deaths: number; score: number; team: number; damage: number; survived: number }
 export interface ResultMsg {

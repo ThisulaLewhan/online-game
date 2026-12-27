@@ -26,7 +26,7 @@ const server = new Server({
   },
 });
 // Building a map holds up every room for a moment, so all of them are built before anyone connects.
-for (const id of MAP_IDS) getWorld(id);
+for (const id of MAP_IDS) for (const size of ["L", "S"] as const) getWorld(id, size);
 server.define(ROOM_NAME, BattleRoom);
 await server.listen(port, "0.0.0.0");
 console.log(`DROPZONE server listening on :${port}`);

@@ -1,10 +1,11 @@
 import * as THREE from "three";
-import { MAP_SIZE } from "@dropzone/shared";
 import { noiseGLSL } from "./textures";
 import { HAZE, SUN_DIR, THEMES, type Theme } from "./themes";
 
 
 export const time = { value: 0 };
+/** colour of everything too far away to see under water */
+export const UNDER = new THREE.Color("#1c4a4d");
 
 export function paintSky(mat: THREE.ShaderMaterial, t: Theme) {
   const u = mat.uniforms;
@@ -58,16 +59,29 @@ export function makeEnvironment(gl: THREE.WebGLRenderer, t: Theme) {
   return rt;
 }
 
-export function makeWater(heightTex: THREE.Texture, size: number) {
+/** `span` is what the height texture covers, `size` how far the water reaches. */
+export function makeWater(heightTex: THREE.Texture, span: number, size: number) {
   const mat = new THREE.ShaderMaterial({
-    transparent: true, depthWrite: false,
+    transparent: true, depthWrite: false, side: THREE.DoubleSide,
     uniforms: { uTime: time, uSun: { value: SUN_DIR }, uHaze: { value: HAZE }, uH: { value: heightTex }, uFog: { value: 0.002 } },
     vertexShader: `varying vec3 vW; void main(){ vec4 w = modelMatrix*vec4(position,1.0); vW = w.xyz; gl_Position = projectionMatrix*viewMatrix*w; }`,
     fragmentShader: `${noiseGLSL}
+      #define UNDER vec3(${UNDER.r.toFixed(4)},${UNDER.g.toFixed(4)},${UNDER.b.toFixed(4)})
       varying vec3 vW; uniform float uTime, uFog; uniform vec3 uSun, uHaze; uniform sampler2D uH;
       float wave(vec2 p){ float t=uTime; return vnoise(p*0.22+vec2(t*0.16,t*0.11))*1.0 + vnoise(p*0.55-vec2(t*0.22,-t*0.17))*0.45 + vnoise(p*1.5+vec2(-t*0.4,t*0.5))*0.16; }
       void main(){
-        vec2 uv = vW.xz/${MAP_SIZE.toFixed(1)}+0.5;
+        if (cameraPosition.y < 0.0) {
+          // From below: a bright, restless sheet overhead that fades into the murk.
+          vec3 D = vW - cameraPosition; float l = length(D), w0 = wave(vW.xz*1.6);
+          float open = smoothstep(0.25, 0.75, abs(D.y)/l);
+          vec3 u = mix(vec3(0.05,0.2,0.21), vec3(0.34,0.56,0.55), open*0.8 + (w0-0.8)*0.35);
+          u = mix(u, UNDER, 1.0-exp(-l*l*0.0022));
+          gl_FragColor = vec4(u, 1.0);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+          return;
+        }
+        vec2 uv = vW.xz/${span.toFixed(1)}+0.5;
         float bed = (uv.x<0.0||uv.y<0.0||uv.x>1.0||uv.y>1.0) ? -9.0 : texture2D(uH, uv).r;
         float depth = max(-bed, 0.0);
         vec3 V = cameraPosition - vW; float dist = length(V); V /= dist;

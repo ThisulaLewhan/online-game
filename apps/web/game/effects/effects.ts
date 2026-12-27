@@ -94,6 +94,8 @@ export class Effects {
     this.puff(x + r() * 0.4, y, z + r() * 0.4, r() * 0.5, 1.6 + Math.random(), r() * 0.5, 1.4 + amount, 0.25, 1 + amount, 0.5, d, d, d, 0.22 + amount * 0.4);
     if (fire) for (let i = 0; i < 2; i++) this.puff(x + r() * 0.9, y - 0.1 + r() * 0.3, z + r() * 0.9, r() * 0.4, 1.8 + Math.random() * 1.4, r() * 0.4, 0.45, 0.42, 0.2, 0, 3.4, 1.25, 0.25, 0.75);
   }
+  /** Spray thrown up from the surface; `big` is 1 for a jump in. */
+  splash(x: number, z: number, big: number) { const n = Math.round(4 + 12 * big); for (let i = 0; i < n; i++) { const a = Math.random() * 6.28, v = (0.5 + Math.random()) * (0.6 + big * 1.3); this.puff(x + Math.cos(a) * 0.2, 0.05, z + Math.sin(a) * 0.2, Math.cos(a) * v, (0.8 + Math.random() * 2) * (0.5 + big), Math.sin(a) * v, 0.35 + big * 0.35, 0.05 + big * 0.05, 0.35, -8, 0.72, 0.8, 0.8, 0.5); } }
   dust(x: number, y: number, z: number, n: number) { for (let i = 0; i < n; i++) { const a = Math.random() * 6.28; this.puff(x, y + 0.05, z, Math.cos(a) * 1.1, 0.35, Math.sin(a) * 1.1, 0.8, 0.12, 0.6, 0, 0.42, 0.37, 0.28, 0.22); } }
 
   update(dt: number) {

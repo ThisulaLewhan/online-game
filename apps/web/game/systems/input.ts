@@ -20,6 +20,8 @@ class Input {
   /** set on press, cleared by whoever consumes it */
   clicked = false;
   locked = false;
+  /** the full map is open on a desktop: the mouse belongs to the map, the keys still move the player */
+  mapping = false;
   /** 0 standing, 1 crouched, 2 lying down. Each control press switches it; nothing has to be held. */
   stance: 0 | 1 | 2 = 0;
   /** standing up with the jump control must not also jump until it is pressed again */
@@ -47,8 +49,9 @@ class Input {
     const lock = () => {
       if (this.touch) return;
       this.locked = document.pointerLockElement === el;
-      if (!this.locked) { this.release(); }
       const g = useGame.getState();
+      if (this.mapping && !this.locked) { this.fire = this.aim = this.clicked = false; this.cook = this.hurl = null; return; }
+      if (!this.locked) this.release(); else if (g.mapOpen) g.set({ mapOpen: false });
       if (g.screen === "lobby" && g.lobby && g.lobby.phase !== "lobby" && !g.result) g.set({ paused: !this.locked });
     };
     const move = (e: MouseEvent) => {
@@ -76,6 +79,13 @@ class Input {
     };
     const up = (e: MouseEvent) => { if (this.touch) return; if (e.button === 0) this.fire = false; if (e.button === 2) this.aim = false; };
     const kd = (e: KeyboardEvent) => {
+      if (this.mapping) {
+        if (e.code === "KeyM" || e.code === "Escape") { if (!e.repeat) useGame.getState().set({ mapOpen: false }); return; }
+        if (!/^(Key[WASD]|Shift(Left|Right)|Space)$/.test(e.code)) return;
+        e.preventDefault();
+        if (!e.repeat) { this.keys.add(e.code); if (e.code === "Space") this.pressJump(); }
+        return;
+      }
       if (!this.locked) return;
       if (e.code === "Tab" || e.code === "Space" || e.altKey) e.preventDefault();
       if (e.repeat) return;
@@ -96,13 +106,27 @@ class Input {
     const ku = (e: KeyboardEvent) => { this.keys.delete(e.code); if (e.code === "KeyG") this.letGo("frag"); if (e.code === "KeyT") this.letGo("smoke"); if (e.code === "Space") this.rising = false; if (e.code === "Tab") useGame.getState().set({ board: false }); };
     const blur = () => this.release();
     const menu = (e: Event) => e.preventDefault();
+    const chart = useGame.subscribe((s, was) => { if (s.mapOpen !== was.mapOpen) this.chart(s.mapOpen); });
     document.addEventListener("pointerlockchange", lock); document.addEventListener("mousemove", move); document.addEventListener("mousedown", down); document.addEventListener("mouseup", up); document.addEventListener("wheel", wheel, { passive: true });
     window.addEventListener("keydown", kd); window.addEventListener("keyup", ku); window.addEventListener("blur", blur); el.addEventListener("contextmenu", menu);
     return () => {
+      chart();
       document.removeEventListener("pointerlockchange", lock); document.removeEventListener("mousemove", move); document.removeEventListener("mousedown", down); document.removeEventListener("mouseup", up); document.removeEventListener("wheel", wheel);
       window.removeEventListener("keydown", kd); window.removeEventListener("keyup", ku); window.removeEventListener("blur", blur); el.removeEventListener("contextmenu", menu);
       this.release();
     };
+  }
+  /** Opening the map lets go of the pointer, closing it takes the pointer back. */
+  private chart(open: boolean) {
+    if (this.touch) return;
+    if (open) { if (this.locked) { this.mapping = true; document.exitPointerLock?.(); } return; }
+    if (!this.mapping) return;
+    this.mapping = false;
+    const g = useGame.getState();
+    if (this.locked || g.result || g.screen !== "lobby" || !g.lobby || g.lobby.phase === "lobby") return;
+    // If the browser will not give the pointer back, the menu asks for a click.
+    const fail = () => { if (!this.locked) { this.release(); useGame.getState().set({ paused: true }); } };
+    try { const p = this.el?.requestPointerLock() as unknown as Promise<void> | undefined; if (p?.catch) p.catch(fail); } catch { fail(); }
   }
   lock() {
     if (isTouch()) { this.engageTouch(); void enterGameView(); return; }
@@ -123,6 +147,7 @@ class Input {
   }
   /** Gives control back to the page, however it was taken. */
   unlock() {
+    this.mapping = false;
     if (this.touch) { this.touch = this.locked = false; this.release(); }
     document.exitPointerLock?.();
   }

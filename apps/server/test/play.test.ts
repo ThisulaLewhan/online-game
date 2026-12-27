@@ -27,7 +27,7 @@ const poi = (b: Bot, i = 0) => b.world.map.pois[i];
 const yard = (b: Bot, dx = 0, dz = 0): [number, number, number] => { const p = poi(b), x = p.x + 4 + dx, z = p.z + 13 + dz; return [x, b.world.map.height(x, z), z]; };
 
 it.concurrent("opens, shuts and breaks doors for everyone", async () => {
-  const all = await match(2, "blitz"), [a, b] = all, i = a.world.map.doors.findIndex((d) => d.w > 1.2), d = a.world.map.doors[i], nx = Math.sin(d.yaw), nz = Math.cos(d.yaw), far: [number, number, number] = [d.x + nx * 9, d.y, d.z + nz * 9];
+  const all = await match(2, "blitz"), [a, b] = all, i = a.world.map.doors.findIndex((d) => d.w > 1.2 && a.world.clear(d.x + Math.sin(d.yaw) * 9, d.z + Math.cos(d.yaw) * 9, 0.6, d.y + 0.4, d.y + 1.8) && a.world.raycast(d.x + Math.sin(d.yaw) * 9, d.y + 1.4, d.z + Math.cos(d.yaw) * 9, -Math.sin(d.yaw), 0, -Math.cos(d.yaw), 9) > 8.5), d = a.world.map.doors[i], nx = Math.sin(d.yaw), nz = Math.cos(d.yaw), far: [number, number, number] = [d.x + nx * 9, d.y, d.z + nz * 9];
   a.use("door", i); await sleep(200);
   expect(b.state.doors.size).toBe(0); // out of reach
   a.test({ at: [d.x + nx * 1.2, d.y, d.z + nz * 1.2] }); await until(() => a.ack && Math.hypot(a.ack.x - d.x, a.ack.z - d.z) < 2);
@@ -211,13 +211,41 @@ it("spreads items differently every match, always in a building where someone ca
   for (let k = 0; k < 2; k++) {
     const [a] = await match(1, "classic", undefined, k ? "island" : "island"), w = a.world;
     const items = [...a.state.loot.values()] as any[]; expect(items.length).toBeGreaterThan(200); expect(a.state.vehicles.size).toBeGreaterThan(8);
-    layouts.push(items.map((l) => `${l.x.toFixed(1)},${l.z.toFixed(1)}`)); ends.push([a.state.zone.nx, a.state.zone.nz]);
+    layouts.push(items.map((l) => `${l.x.toFixed(1)},${l.z.toFixed(1)}`)); const z = a.state.zone;
+    // At the start nobody is told where the zone goes: the next circle is still the present one.
+    expect([z.nx, z.nz, z.nr]).toEqual([z.x, z.z, z.r]); expect(z.until).toBeGreaterThan(a.state.time + 5000);
+    ends.push([z.nx, z.nz]);
     const buried = items.filter((l) => !w.clear(l.x, l.z, 0.12, l.y + 0.15, l.y + 0.5)); expect(buried.length).toBeLessThan(items.length * 0.02);
     // under a roof, every one of them
     expect(items.filter((l) => w.raycast(l.x, l.y + 1.3, l.z, 0, 1, 0, 14, false) >= 14)).toHaveLength(0);
     await leave([a]);
   }
   const same = new Set(layouts[0]); expect(layouts[1].filter((p) => same.has(p)).length).toBeLessThan(layouts[1].length * 0.15);
-  expect(Math.hypot(ends[0][0] - ends[1][0], ends[0][1] - ends[1][1])).toBeGreaterThan(0.5);
   expect(BOOMS.frag.r).toBeGreaterThan(5); expect(VEHICLES.bike.seats).toHaveLength(2);
 }, 30000);
+
+/** A spot in the middle of the river, well clear of the bridge. */
+const river = (b: Bot, off = 30): [number, number, number] => { const q = b.world.map.bridges[0], l = Math.hypot(q.bx - q.ax, q.bz - q.az), dx = (q.bx - q.ax) / l, dz = (q.bz - q.az) / l; return [(q.ax + q.bx) / 2 - dz * off, 0, (q.az + q.bz) / 2 + dx * off]; };
+it.concurrent("swims, dives and drowns, and everyone sees it", async () => {
+  const all = await match(2, "blitz", undefined, "valley"), [a, b] = all, seen = () => b.state.players.get(a.room.sessionId), [x, , z] = river(a);
+  a.test({ at: [x, -1.5, z], inv: { medkits: 2 } }); await press(a, 0, 900);
+  expect(a.ack!.w).toBeTruthy(); expect(seen().flags & FLAG.SWIM).toBeTruthy(); expect(a.ack!.y).toBeGreaterThan(-1.9);
+  // hands are busy: no shots, no grenades, no bandages
+  a.shootAt(x + 9, 2, z); a.room.send("throw", { k: "frag", yaw: 0, pitch: 0, p: 1 }); a.room.send("heal"); await press(a, 0, 400);
+  expect(b.shots).toHaveLength(0); expect(b.nades).toHaveLength(0);
+  await press(a, BTN.CROUCH, 2500);
+  expect(a.ack!.y).toBeLessThan(-4); expect(seen().y).toBeLessThan(-3.5); expect(a.me.hp).toBe(MAX_HP);
+  // last breath
+  a.test({ at: [x, -6, z], air: 0.4 });
+  const end = Date.now() + 14000; while (a.me.alive && Date.now() < end) { a.input(BTN.CROUCH, 0); await sleep(33); }
+  expect(a.me.alive).toBe(false); await until(() => b.kills.length, 2000, "the news"); expect(b.kills[0].weapon).toBe("water"); expect(b.kills[0].killerId).toBeFalsy();
+  await leave(all);
+}, 40000);
+
+it.concurrent("shows the first safe zone only after a while", async () => {
+  const [a] = await match(1, "blitz"), z = a.state.zone, first = [z.x, z.z, z.r], from = Date.now();
+  expect([z.nx, z.nz, z.nr]).toEqual(first); expect(z.until).toBeGreaterThan(a.state.time);
+  await until(() => z.nr < z.r, 60000, "the first circle");
+  expect(Date.now() - from).toBeGreaterThan(8000); expect([z.x, z.z, z.r]).toEqual(first); expect(Math.hypot(z.nx - z.x, z.nz - z.z) + z.nr).toBeLessThanOrEqual(z.r + 0.01);
+  await leave([a]);
+}, 75000);

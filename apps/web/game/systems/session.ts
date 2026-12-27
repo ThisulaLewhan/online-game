@@ -1,6 +1,6 @@
 import {
-  DOOR, FLAG, INTERP_DELAY_MS, MODE, MODES, STEP_DT, VEHICLES, driveSpeed, driveStep, getWorld, lerp, nadeStep, newHull, newMoveState, seatAt, setHull, wrapAngle,
-  type Box, type BoomMsg, type DriveState, type Nade, type NadeMsg, type VehicleDef, type World, type AckMsg, type DamageMsg, type HitMsg, type InvMsg, type InputTuple, type KillMsg, type MapId, type PickedMsg, type MoveState, type ResultMsg, type ShotMsg, type SpawnMsg, type WeaponId,
+  BREATH_S, DOOR, FLAG, INTERP_DELAY_MS, MODE, MODES, STEP_DT, VEHICLES, driveSpeed, driveStep, getWorld, lerp, nadeStep, newHull, newMoveState, seatAt, setHull, wrapAngle,
+  type Box, type BoomMsg, type DriveState, type Nade, type NadeMsg, type VehicleDef, type World, type AckMsg, type DamageMsg, type HitMsg, type InvMsg, type InputTuple, type KillMsg, type MapId, type MapSize, type PickedMsg, type MoveState, type ResultMsg, type ShotMsg, type SpawnMsg, type WeaponId,
 } from "@dropzone/shared";
 import { net, type NetEvents, type NetState, type NetVehicle } from "@/lib/net";
 import { nextKey, useGame } from "@/stores/game";
@@ -19,11 +19,11 @@ export interface Flying { id: number; k: NadeMsg["k"]; n: Nade; until: number; o
 /** Everything about the running match that changes too often for React. */
 class Session implements NetEvents {
   /** The map on screen. The engine changes it once the next one is ready. */
-  mapId: MapId = "island";
+  mapId: MapId = "island"; size: MapSize = "L";
   private own: World | null = null; private of: World | null = null;
   /** This player's copy of the map, with doors and vehicles as they stand now. */
   get world(): World {
-    const w = getWorld(this.mapId);
+    const w = getWorld(this.mapId, this.size);
     if (this.of !== w || !this.own) { this.of = w; this.own = w.fork(); this.ajar.clear(); this.cars.clear(); }
     return this.own;
   }
@@ -46,7 +46,7 @@ class Session implements NetEvents {
   jolt = 0;
   busyEnd = 0; busyMs = 0; busyKind: InvMsg["busy"] = "";
   /** false while the room has moved on to a map this browser is still building */
-  private get here() { return !net.state?.map || net.state.map === this.mapId; }
+  private get here() { return !net.state?.map || (net.state.map === this.mapId && net.state.size === this.size); }
 
   // --- local player ---
   prev: MoveState = newMoveState(0, 0, 0);
@@ -203,7 +203,7 @@ class Session implements NetEvents {
   /** Puts this player into their seat. */
   sit(p: CarPose, def: VehicleDef) {
     const [x, y, z] = seatAt(p, def, this.seat), c = this.cur;
-    Object.assign(c, { x, y, z, vx: -Math.sin(p.yaw) * p.speed, vy: 0, vz: -Math.cos(p.yaw) * p.speed, grounded: true, mode: MODE.GROUND, stance: 1, vault: 0, climb: false, impact: 0 });
+    Object.assign(c, { x, y, z, vx: -Math.sin(p.yaw) * p.speed, vy: 0, vz: -Math.cos(p.yaw) * p.speed, grounded: true, mode: MODE.GROUND, stance: 1, vault: 0, climb: false, swim: false, air: BREATH_S, impact: 0 });
     this.prev = { ...c };
   }
 
@@ -243,7 +243,7 @@ class Session implements NetEvents {
 
   ack(a: AckMsg) {
     this.pending = this.pending.filter((p) => p[0] > a.q);
-    const s: MoveState = { x: a.x, y: a.y, z: a.z, vx: a.vx, vy: a.vy, vz: a.vz, grounded: a.g, mode: a.m, stance: a.c, vault: a.v, cool: a.k, climb: a.l, down: a.d, impact: 0 };
+    const s: MoveState = { x: a.x, y: a.y, z: a.z, vx: a.vx, vy: a.vy, vz: a.vz, grounded: a.g, mode: a.m, stance: a.c, vault: a.v, cool: a.k, climb: a.l, down: a.d, swim: a.w, air: a.a, impact: 0 };
     if (!this.here) { this.cur = s; this.prev = { ...s }; this.pending = []; return; }
     const car = this.ride ? this.cars.get(this.ride) : null;
     if (a.r && car) {
@@ -263,6 +263,8 @@ class Session implements NetEvents {
     const dx = this.cur.x - s.x, dy = this.cur.y - s.y, dz = this.cur.z - s.z, d = Math.hypot(dx, dy, dz);
     // Being knocked down or helped up changes no position, so it has to be taken over by itself.
     if (s.down !== this.cur.down) { this.cur.down = this.prev.down = s.down; }
+    if (s.swim !== this.cur.swim) this.cur.swim = this.prev.swim = s.swim;
+    if (Math.abs(s.air - this.cur.air) > 0.25) this.cur.air = s.air;
     if (d < 0.002) return;
     this.corrections++;
     if (d < 4) { this.err.x += dx; this.err.y += dy; this.err.z += dz; } else this.err = { x: 0, y: 0, z: 0 };
@@ -295,7 +297,7 @@ class Session implements NetEvents {
   damage(m: DamageMsg) {
     const angle = m.src === "gun" || m.src === "boom" ? Math.atan2(m.x - this.cur.x, -(m.z - this.cur.z)) + input.yaw : null;
     useGame.getState().set({ hurt: { key: nextKey(), angle, dmg: m.dmg } });
-    if (m.src === "zone") sfx.burn(); else if (m.src === "bleed") sfx.heart(); else sfx.hurt();
+    if (m.src === "zone") sfx.burn(); else if (m.src === "bleed") sfx.heart(); else if (m.src === "water") sfx.choke(); else sfx.hurt();
   }
   kill(m: KillMsg) {
     const g = useGame.getState(), e = { ...m, key: nextKey() };

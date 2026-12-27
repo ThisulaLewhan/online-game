@@ -1,5 +1,5 @@
 import { MAX_PLAYERS } from "./constants";
-import { MAPS, type MapId } from "./maps";
+import { MAPS, isMapSize, layoutOf, type MapId, type MapSize } from "./maps";
 import { ZONE_SECONDS } from "./zone";
 import { ALL_CLASSES, CLASS_IDS, GUNS, WEAPONS, type GunId } from "./weapons";
 
@@ -61,6 +61,7 @@ export const RANDOM_AREA = -1;
 /** Everything the host can change in the lobby. 0 means "no limit" for duration and target. */
 export interface MatchSettings {
   map: MapId;
+  size: MapSize;
   mode: GameModeId;
   minPlayers: number;
   duration: number;
@@ -76,7 +77,7 @@ export interface MatchSettings {
 
 export const defaultSettings = (mode: GameModeId): MatchSettings => {
   const m = MODES[mode];
-  return { map: "island", mode, minPlayers: 2, duration: m.duration, target: m.target, respawn: m.respawn, area: 0, weapons: ALL_CLASSES, shrink: false };
+  return { map: "island", size: "L", mode, minPlayers: 2, duration: m.duration, target: m.target, respawn: m.respawn, area: 0, weapons: ALL_CLASSES, shrink: false };
 };
 
 /** Applies a request from the network to valid settings. Anything malformed or not allowed in the mode is ignored. */
@@ -90,7 +91,13 @@ export function mergeSettings(cur: MatchSettings, raw: unknown): MatchSettings {
   }
   // Locations belong to a map, so a new map starts at its first one.
   if (typeof o.map === "string" && Object.hasOwn(MAPS, o.map) && o.map !== s.map) { s.map = o.map as MapId; if (s.area !== RANDOM_AREA) s.area = 0; }
-  const areas = MAPS[s.map].areas.length;
+  if (isMapSize(o.size) && o.size !== s.size) {
+    // The same place has another number on the other size, and may not be there at all.
+    const name = s.area === RANDOM_AREA ? "" : layoutOf(s.map, s.size).areas[s.area];
+    s.size = o.size;
+    if (name) s.area = Math.max(0, layoutOf(s.map, s.size).areas.indexOf(name));
+  }
+  const areas = layoutOf(s.map, s.size).areas.length;
   const m = MODES[s.mode], int = (v: unknown): v is number => Number.isInteger(v);
   const one = (list: readonly number[], v: unknown): v is number => int(v) && list.includes(v);
   if (int(o.minPlayers)) s.minPlayers = Math.max(1, Math.min(MAX_PLAYERS, o.minPlayers));

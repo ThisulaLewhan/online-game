@@ -7,7 +7,7 @@ export type Screen = "menu" | "create" | "join" | "howto" | "settings" | "lobby"
 export interface LobbyPlayer { id: string; name: string; slot: number; ready: boolean; connected: boolean; loaded: boolean; team: number }
 export interface LobbyInfo extends MatchSettings { code: string; phase: Phase; hostId: string; players: LobbyPlayer[] }
 
-export interface Rank { id: string; name: string; slot: number; team: number; score: number; kills: number; deaths: number; alive: boolean }
+export interface Rank { id: string; name: string; slot: number; team: number; score: number; kills: number; deaths: number; alive: boolean; /** health of team mates and yourself, null for anyone else */ hp: number | null; down: boolean }
 export interface Hud {
   mode: GameModeId;
   /** seconds on the match timer, or null without one */
@@ -28,6 +28,8 @@ export interface Hud {
   /** Hold the zone: who has the spot, seconds until it moves, metres to its edge, and which way it is from the view (radians, left is positive) */
   hold: { team: number; fight: boolean; left: number; far: number; turn: number } | null;
   elapsed: number; altitude: number | null; heading: number;
+  /** in the water, and air left in the lungs, 0..1 */
+  swim: boolean; air: number;
   loot: { id: string; kind: string; n: number; y: number } | null;
   reload: number; heal: number;
   spread: number; blocked: boolean; aiming: boolean; stance: 0 | 1 | 2;
@@ -57,8 +59,8 @@ interface GameStore {
   back: Screen;
   loaded: number;
   worldReady: boolean;
-  /** the map this browser has ready, and the one it is building */
-  mapReady: MapId | null;
+  /** the map this browser has ready, as map and size in one word, and the one it is building */
+  mapReady: string | null;
   mapLoading: MapId | null;
   busy: string | null;
   error: string | null;
@@ -90,7 +92,7 @@ interface GameStore {
 export const EMPTY_HUD: Hud = {
   mode: "classic", timeLeft: null, goal: 0, ranks: [], teams: [0, 0], back: 0, safe: false, onTarget: false, scoped: false, sighted: false, sight: "iron", breath: 1, holding: false, nextGun: null,
   hp: MAX_HP, armor: 0, helmet: 0, alive: 0, kills: 0, zoneText: "", zoneTime: 0, shrinking: false, outside: false, hold: null, elapsed: 0, altitude: null, heading: 0,
-  loot: null, reload: 0, heal: 0, spread: 0, blocked: false, aiming: false, stance: 0, watching: null, fps: 0, ping: 0, vestLevel: 0, lidLevel: 0, use: null, also: null, ride: null, down: false, help: null, busy: null, cook: null, fallen: [],
+  swim: false, air: 1, loot: null, reload: 0, heal: 0, spread: 0, blocked: false, aiming: false, stance: 0, watching: null, fps: 0, ping: 0, vestLevel: 0, lidLevel: 0, use: null, also: null, ride: null, down: false, help: null, busy: null, cook: null, fallen: [],
 };
 let key = 1;
 export const nextKey = () => key++;

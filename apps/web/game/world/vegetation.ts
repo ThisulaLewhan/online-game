@@ -182,7 +182,20 @@ export function makeVegetation(map: GameMap, tex: Textures, q: QualitySpec, them
     sway(m, amt);
     return m;
   };
-  group.add(makeTall(map, theme, q.antialias));
+  /** parts with a place of their own, hidden beyond a distance */
+  const patches: { m: THREE.Object3D; x: number; z: number; far: number }[] = [];
+  const tall = makeTall(map, theme, q.antialias); group.add(tall);
+  for (const m of tall.children as THREE.InstancedMesh[]) { const c = m.boundingSphere!.center; patches.push({ m, x: c.x, z: c.z, far: Math.max(q.view, 420) + 60 }); }
+  const scatter = <T extends { x: number; z: number }>(list: T[], geo: THREE.BufferGeometry, mat: THREE.Material, far: number, place: (t: T) => THREE.Matrix4, shadow: boolean) => {
+    const cells = new Map<string, T[]>(), S = 200;
+    for (const t of list) { const k = `${Math.floor(t.x / S)},${Math.floor(t.z / S)}`, l = cells.get(k); if (l) l.push(t); else cells.set(k, [t]); }
+    for (const l of cells.values()) {
+      const m = new THREE.InstancedMesh(geo, mat, l.length);
+      l.forEach((t, i) => m.setMatrixAt(i, place(t)));
+      m.computeBoundingSphere(); m.receiveShadow = true; m.castShadow = shadow; group.add(m);
+      patches.push({ m, x: m.boundingSphere!.center.x, z: m.boundingSphere!.center.z, far: far + m.boundingSphere!.radius });
+    }
+  };
   const has = (k: number) => map.trees.some((t) => t.kind === k), leafTex = foliageTexture("leaf");
   const bark = new THREE.MeshStandardMaterial({ map: tex.d.bark, normalMap: tex.n.bark ?? null, roughness: 0.95, color: "#d9c8b4" });
   const N = map.trees.length;
@@ -197,17 +210,12 @@ export function makeVegetation(map: GameMap, tex: Textures, q: QualitySpec, them
   const M = map.trees.map((t) => new THREE.Matrix4().compose(new V(t.x, t.y, t.z), new THREE.Quaternion().setFromAxisAngle(new V(0, 1, 0), t.yaw), new V(t.scale, t.scale * (0.92 + ((t.x * 7.3) % 1) * 0.12), t.scale)));
   const tint = map.trees.map((t) => { const a = noise2(t.x * 0.09, t.z * 0.09, 4) * 0.12, b = noise2(t.x * 1.7, t.z * 1.7, 5) * 0.1; const w = THREE.MathUtils.smoothstep(t.y, theme.snow - 8, theme.snow + 6); return new THREE.Color(1 + a + b + w * 1.6, 1 + b + w * 1.25, 0.95 + b - a + w * 2.2); });
 
-  const bush = new THREE.InstancedMesh(bushGeo(), leafMat(leafTex, theme.leaves, 0.03), map.bushes.length);
-  map.bushes.forEach((b, i) => bush.setMatrixAt(i, new THREE.Matrix4().compose(new V(b.x, b.y, b.z), new THREE.Quaternion().setFromAxisAngle(new V(0, 1, 0), b.yaw), new V(b.scale, b.scale * 0.85, b.scale))));
-  bush.frustumCulled = false; bush.receiveShadow = true; group.add(bush);
+  const turn = (yaw: number) => new THREE.Quaternion().setFromAxisAngle(new V(0, 1, 0), yaw);
+  scatter(map.bushes, bushGeo(), leafMat(leafTex, theme.leaves, 0.03), q.view * 0.6, (b) => new THREE.Matrix4().compose(new V(b.x, b.y, b.z), turn(b.yaw), new V(b.scale, b.scale * 0.85, b.scale)), false);
 
   // rocks
   const rockMat = new THREE.MeshStandardMaterial({ map: tex.d.boulder, normalMap: tex.n.boulder ?? null, roughness: 0.94, color: theme.stone });
-  for (let v = 0; v < 3 && map.rocks.length; v++) {
-    const list = map.rocks.filter((r) => r.v === v), m = new THREE.InstancedMesh(rockGeo(v), rockMat, list.length);
-    list.forEach((r, i) => m.setMatrixAt(i, new THREE.Matrix4().compose(new V(r.x, r.y, r.z), new THREE.Quaternion().setFromAxisAngle(new V(0, 1, 0), r.yaw), new V(r.sx, r.sy, r.sz))));
-    m.castShadow = m.receiveShadow = true; m.frustumCulled = false; group.add(m);
-  }
+  for (let v = 0; v < 3 && map.rocks.length; v++) scatter(map.rocks.filter((r) => r.v === v), rockGeo(v), rockMat, q.view, (r) => new THREE.Matrix4().compose(new V(r.x, r.y, r.z), turn(r.yaw), new V(r.sx, r.sy, r.sz)), true);
 
   let last = new V(1e9, 0, 0), fwd = new V(), lastZoom = 1;
   const dir = new V();
@@ -219,17 +227,19 @@ export function makeVegetation(map: GameMap, tex: Textures, q: QualitySpec, them
     if (!force && zoom === lastZoom && cam.position.distanceToSquared(last) < 6 && dir.dot(fwd) > (zoom > 1 ? 0.9995 : 0.985)) return;
     lastZoom = zoom;
     last.copy(cam.position); fwd.copy(dir);
-    const near2 = q.treeNear * q.treeNear, count = [[0, 0], [0, 0], [0, 0]];
+    for (const p of patches) p.m.visible = Math.hypot(p.x - last.x, p.z - last.z) < p.far;
+    const near2 = q.treeNear * q.treeNear, far2 = (q.view * 1.1) ** 2, count = [[0, 0], [0, 0], [0, 0]];
     for (let i = 0; i < N; i++) {
       const t = map.trees[i], dx = t.x - last.x, dz = t.z - last.z, d2 = dx * dx + dz * dz;
+      if (d2 > far2) continue;
       if (d2 > 1600 && dx * dir.x + dz * dir.z < -Math.abs(dir.y) * 200 - 10) continue;
       const lod = d2 < near2 || (zoom > 1 && d2 < near2 * zoom * zoom && (dx * dir.x + dz * dir.z) ** 2 > d2 * 0.93 && dx * dir.x + dz * dir.z > 0) ? 0 : 1, s = kinds[t.kind]![lod], j = count[t.kind][lod]++;
       s.leaves.setMatrixAt(j, M[i]); s.wood.setMatrixAt(j, M[i]); s.leaves.setColorAt(j, tint[i]);
     }
     kinds.forEach((k, a) => k?.forEach((s, b) => {
       s.leaves.count = s.wood.count = count[a][b];
-      s.leaves.instanceMatrix.needsUpdate = s.wood.instanceMatrix.needsUpdate = true;
-      if (s.leaves.instanceColor) s.leaves.instanceColor.needsUpdate = true;
+      // Thousands of trees, a few hundred in view: send only those.
+      if (count[a][b]) for (const at of [s.leaves.instanceMatrix, s.wood.instanceMatrix, s.leaves.instanceColor!]) { at.clearUpdateRanges(); at.addUpdateRange(0, count[a][b] * at.itemSize); at.needsUpdate = true; }
     }));
   };
   return { group, update };

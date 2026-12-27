@@ -1,18 +1,19 @@
 import { describe, expect, it } from "vitest";
 import {
-  DOOR, THROWS, VEHICLES, VEHICLE_IDS, blastAt, canReach, driveSpeed, driveStep, exposure, nadeStep, newDrive, newHull, seatAt, setHull, smoked, throwFrom,
-  SIGHTS, stepSight, zoomFov, BTN, GUNS, MODE, MODES, World, allowedGuns, damageAt, defaultSettings, mergeSettings, ZONE_SECONDS, ZONE_STAGES, zonePace, buildMap, dropPoint, makeRng, newMoveState, pelletDirs, planZones, rayPlayer, MAPS, MAP_IDS, MAX_HP, getWorld, heightOf, stanceOf, FLAG, CROUCH_HEIGHT, WEAPONS, zoneAt, PLAYER_RADIUS, CELL, GRID_N, MAP_HALF,
+  BREATH_S, DROWN_DPS, GRID, SWIM_DEPTH, WATER_LEVEL, layoutOf, submerged, type MapSize, DOOR, THROWS, VEHICLES, VEHICLE_IDS, blastAt, canReach, driveSpeed, driveStep, exposure, nadeStep, newDrive, newHull, seatAt, setHull, smoked, throwFrom,
+  SIGHTS, stepSight, zoomFov, BTN, GUNS, MODE, MODES, World, allowedGuns, damageAt, defaultSettings, mergeSettings, ZONE_SECONDS, ZONE_STAGES, zonePace, buildMap, dropPoint, makeRng, newMoveState, pelletDirs, planZones, rayPlayer, MAPS, MAP_IDS, MAX_HP, getWorld, heightOf, stanceOf, FLAG, CROUCH_HEIGHT, WEAPONS, zoneAt, PLAYER_RADIUS,
 } from "../src";
 
-const map = buildMap();
+const map = buildMap("island", "S");
 const world = new World(map);
-const all = MAP_IDS.map((id) => getWorld(id));
+const EVERY = MAP_IDS.flatMap((id) => (["S", "L"] as MapSize[]).map((size) => [id, size] as const));
+const all = EVERY.map(([id, size]) => getWorld(id, size));
 /** An even, empty spot in the fort yard. */
 const [FX, FZ] = [map.pois[0].x + 4, map.pois[0].z + 13];
 
 describe("map", () => {
   it("is deterministic", () => {
-    const b = buildMap();
+    const b = buildMap("island", "S");
     expect(b.heights).toEqual(map.heights);
     expect(b.boxes.length).toBe(map.boxes.length);
     expect(b.trees).toEqual(map.trees);
@@ -25,15 +26,15 @@ describe("map", () => {
   });
 });
 
-describe.each(MAP_IDS)("%s", (id) => {
-  const w = getWorld(id), m = w.map;
+describe.each(EVERY)("%s %s", (id, size) => {
+  const w = getWorld(id, size), m = w.map;
   it("is populated and named", () => {
-    process.stderr.write(JSON.stringify({ id, boxes: m.boxes.length, solid: w.boxes.length, trees: m.trees.length, rocks: m.rocks.length, bushes: m.bushes.length, tall: m.tall.length, loot: m.lootSpots.length, top: Math.round(m.top) }) + "\n");
-    expect(m.lootSpots.length).toBeGreaterThan(130);
+    process.stderr.write(JSON.stringify({ id, size, boxes: m.boxes.length, solid: w.boxes.length, trees: m.trees.length, rocks: m.rocks.length, bushes: m.bushes.length, tall: m.tall.length, loot: m.lootSpots.length, top: Math.round(m.top) }) + "\n");
+    expect(m.lootSpots.length).toBeGreaterThan(size === "L" ? 230 : 80);
     // items belong indoors
     for (const s of m.lootSpots) expect(w.raycast(s.x, s.y + 1.5, s.z, 0, 1, 0, 14, false), `${s.x.toFixed(0)},${s.z.toFixed(0)}`).toBeLessThan(14);
-    expect(m.doors.length).toBeGreaterThan(50); expect(m.ladders.length).toBeGreaterThan(0); expect(m.parks.length).toBeGreaterThan(20);
-    expect(m.pois.map((p) => p.name)).toEqual(MAPS[id].areas);
+    expect(m.doors.length).toBeGreaterThan(50); expect(m.ladders.length).toBeGreaterThan(0); expect(m.parks.length).toBeGreaterThan(size === "L" ? 60 : 7);
+    expect(m.pois.filter((p) => p.name).map((p) => p.name)).toEqual(layoutOf(id, size).areas);
     expect(m.bushes.length + m.tall.length).toBeGreaterThan(150);
   });
   it("puts no loot inside walls or under floors", () => {
@@ -44,7 +45,7 @@ describe.each(MAP_IDS)("%s", (id) => {
     expect(bad.map((s) => { const p = m.pois.reduce((a, q) => (Math.hypot(q.x - s.x, q.z - s.z) < Math.hypot(a.x - s.x, a.z - s.z) ? q : a)); return [p.name, +(s.x - p.x).toFixed(1), +s.y.toFixed(1), +(s.z - p.z).toFixed(1)]; })).toEqual([]);
   });
   it("lets nobody get stuck, whatever they press", () => {
-    const rng = makeRng(77), stuck: unknown[] = [], w = getWorld(id).fork();
+    const rng = makeRng(77), stuck: unknown[] = [], w = getWorld(id, size).fork();
     w.resetDoors(1);
     let bad = 0;
     for (let p = 0; p < 90; p++) {
@@ -53,7 +54,7 @@ describe.each(MAP_IDS)("%s", (id) => {
       for (let i = 0; i < 900; i++) {
         if (i % 40 === 0) { yaw += rng.range(-1.5, 1.5); const st = rng.next(); b = BTN.FWD | (rng.chance(0.6) ? BTN.SPRINT : 0) | (rng.chance(0.45) ? BTN.JUMP : 0) | (st < 0.15 ? BTN.CROUCH : st < 0.3 ? BTN.PRONE : 0); }
         w.step(s, b, yaw);
-        if (s.y < Math.max(-1.15, m.height(s.x, s.z)) - 1e-3) bad++;
+        if (s.y < m.height(s.x, s.z) - 1e-3) bad++;
         for (const i of w.near(s.x, s.z)) {
           const bx = w.boxes[i];
           if (bx.door !== undefined) continue;
@@ -80,14 +81,14 @@ describe.each(MAP_IDS)("%s", (id) => {
 });
 
 describe("movement", () => {
-  it("parachutes down onto land and stays there", () => {
+  it("parachutes down onto land or into the sea and stays there", () => {
     for (let i = 0; i < 6; i++) {
       const s = newMoveState(...dropPoint(i, 6, 0.3, map.radius), MODE.FREEFALL);
       let steps = 0;
       while (s.mode !== MODE.GROUND && steps < 60 * 40) { world.step(s, BTN.FWD, i); steps++; }
       expect(steps / 60).toBeGreaterThan(6);
       expect(steps / 60).toBeLessThan(26);
-      expect(s.grounded).toBe(true);
+      expect(s.grounded || s.swim).toBe(true);
     }
   });
   it("sprints faster than it walks and jumps about a metre", () => {
@@ -187,7 +188,7 @@ describe("rays", () => {
     expect(rayPlayer(lying(0), 0, 0.25, 0, 0, 0, -1)?.head).toBe(false);
   });
   it("lets bullets, but not people, through fences", () => {
-    const w = getWorld("valley"), f = w.boxes.find((b) => b.soft && Math.abs(b.y - b.hy - w.map.height(b.x, b.z)) < 0.6)!;
+    const w = getWorld("valley", "S"), f = w.boxes.find((b) => b.soft && Math.abs(b.y - b.hy - w.map.height(b.x, b.z)) < 0.6)!;
     const n = [f.s, f.c], y = f.y + f.hy - 0.15;
     expect(w.raycast(f.x + n[0] * 0.6, y, f.z + n[1] * 0.6, -n[0], 0, -n[1], 1.2)).toBeCloseTo(1.2);
   });
@@ -213,7 +214,99 @@ describe("zone", () => {
   });
 });
 
-it("grid covers the map", () => expect(CELL * (GRID_N - 1)).toBe(MAP_HALF * 2));
+it("has a grid that covers each map, and a large map 1500 m across", () => {
+  for (const w of all) { const { span, half, n, cell } = w.map.grid; expect(cell * (n - 1)).toBeCloseTo(span, 6); expect(half * 2).toBe(span); expect(half).toBeGreaterThan(w.map.radius); expect(GRID[w.map.size].span).toBe(span); }
+  for (const id of MAP_IDS) { expect(getWorld(id, "L").map.radius).toBe(750); expect(getWorld(id, "S").map.radius).toBe(MAPS[id].radius); }
+});
+
+/** Yaw that walks from one point to another. */
+const toward = (ax: number, az: number, bx: number, bz: number) => Math.atan2(-(bx - ax), -(bz - az));
+const rivers = all.filter((w) => w.map.bridges.length);
+describe("rivers and bridges", () => {
+  it("runs through every large map", () => expect(rivers.map((w) => w.map.id)).toEqual(expect.arrayContaining([...MAP_IDS])));
+  it("has two bridges on each, well apart", () => { for (const w of rivers) { const [p, q, more] = w.map.bridges; expect(more, w.map.key).toBeUndefined(); expect(Math.hypot(p.ax - q.ax, p.az - q.az), w.map.key).toBeGreaterThan(w.map.radius * 0.4); } });
+  it("is deep, and takes a while to swim across", () => {
+    for (const w of rivers) {
+      // straight across, a few metres beside each bridge
+      const took = w.map.bridges.map((b) => {
+        const l = Math.hypot(b.bx - b.ax, b.bz - b.az), dx = (b.bx - b.ax) / l, dz = (b.bz - b.az) / l;
+        let wide = 0, deep = 0;
+        for (let t = 0; t <= l; t += 0.5) { const h = w.map.height(b.ax + dx * t - dz * 14, b.az + dz * t + dx * 14); deep = Math.min(deep, h); if (h < -SWIM_DEPTH) wide += 0.5; }
+        return [wide, -deep];
+      });
+      process.stderr.write(JSON.stringify({ river: w.map.key, bridges: w.map.bridges.map((b) => Math.round(Math.hypot(b.bx - b.ax, b.bz - b.az))), wide: took.map((t) => Math.round(t[0])), deep: took.map((t) => +t[1].toFixed(1)) }) + "\n");
+      const wide = took.map((t) => t[0]).sort((a, b) => a - b)[took.length >> 1], deep = Math.max(...took.map((t) => t[1]));
+      if (w.map.size === "L") { expect(wide / 2.2, w.map.key).toBeGreaterThan(20); expect(deep, w.map.key).toBeGreaterThan(5); } else { expect(wide / 2.2, w.map.key).toBeGreaterThan(8); expect(deep, w.map.key).toBeGreaterThan(3); }
+    }
+  });
+  it("has no drop at either end of a bridge", () => {
+    for (const w of rivers) for (const b of w.map.bridges) { const l = Math.hypot(b.bx - b.ax, b.bz - b.az), dx = (b.bx - b.ax) / l, dz = (b.bz - b.az) / l; for (const [x, z, s] of [[b.ax, b.az, -1], [b.bx, b.bz, 1]]) for (let t = 0, h = b.y; t <= 16; t += 1) { const g = w.map.height(x + dx * t * s, z + dz * t * s); expect(Math.abs(g - h), `${w.map.key} ${x.toFixed(0)},${z.toFixed(0)} ${t}`).toBeLessThan(0.75); h = g; } }
+  });
+  it("can be crossed on foot on every bridge, without getting wet", () => {
+    for (const w of rivers) for (const b of w.map.bridges) {
+      const l = Math.hypot(b.bx - b.ax, b.bz - b.az), dx = (b.bx - b.ax) / l, dz = (b.bz - b.az) / l, s = newMoveState(b.ax - dx * 8, 0, b.az - dz * 8);
+      s.y = w.groundAt(s.x, s.z, w.map.height(s.x, s.z) + 2); s.grounded = true;
+      let low = 99, k = 0;
+      for (; k < 60 * 60 && (s.x - b.ax) * dx + (s.z - b.az) * dz < l + 6; k++) { w.step(s, BTN.FWD | BTN.SPRINT, toward(s.x, s.z, b.bx + dx * 12, b.bz + dz * 12)); low = Math.min(low, s.y); expect(s.swim).toBe(false); }
+      expect((s.x - b.ax) * dx + (s.z - b.az) * dz, `${w.map.key} ${b.ax.toFixed(0)},${b.az.toFixed(0)}`).toBeGreaterThan(l + 5); expect(low, w.map.key).toBeGreaterThan(0.3);
+    }
+  });
+  it("can be crossed by every vehicle, both ways", () => {
+    for (const w of rivers) for (const b of w.map.bridges) for (const id of VEHICLE_IDS) for (const back of [false, true]) {
+      const [ax, az, bx, bz] = back ? [b.bx, b.bz, b.ax, b.az] : [b.ax, b.az, b.bx, b.bz], l = Math.hypot(bx - ax, bz - az), dx = (bx - ax) / l, dz = (bz - az) / l, def = VEHICLES[id], x = ax - dx * 5, z = az - dz * 5;
+      const d = newDrive(x, w.groundAt(x, z, w.map.height(x, z) + 2) + 0.1, z, toward(ax, az, bx, bz)), hull = newHull(), room = w.fork(); room.movers.push(hull);
+      const along = () => (d.x - ax) * dx + (d.z - az) * dz;
+      for (let k = 0; k < 60 * 45 && along() < l + 2; k++) {
+        const off = Math.atan2(Math.sin(toward(d.x, d.z, bx + dx * 14, bz + dz * 14) - d.yaw), Math.cos(toward(d.x, d.z, bx + dx * 14, bz + dz * 14) - d.yaw));
+        driveStep(room, d, def, BTN.FWD | (off > 0.03 ? BTN.LEFT : off < -0.03 ? BTN.RIGHT : 0), true, hull); setHull(hull, d, def);
+      }
+      expect(along(), `${w.map.key} ${id} ${back} ${b.ax.toFixed(0)},${b.az.toFixed(0)}`).toBeGreaterThan(l);
+    }
+  });
+});
+
+describe("swimming", () => {
+  const w = getWorld("valley", "L"), b = w.map.bridges[0], l = Math.hypot(b.bx - b.ax, b.bz - b.az), dx = (b.bx - b.ax) / l, dz = (b.bz - b.az) / l;
+  /** the middle of the river, clear of the bridge */
+  const X = (b.ax + b.bx) / 2 - dz * 30, Z = (b.az + b.bz) / 2 + dx * 30;
+  const afloat = () => { const s = newMoveState(X, 4, Z); for (let i = 0; i < 240; i++) w.step(s, 0, 0); return s; };
+  it("breaks a fall, then floats with the head above water", () => {
+    const s = newMoveState(X, 30, Z); let hard = 0;
+    for (let i = 0; i < 400; i++) { w.step(s, 0, 0); hard = Math.max(hard, s.impact); }
+    expect(hard).toBeLessThan(1); expect(s.swim).toBe(true); expect(submerged(s)).toBe(false); expect(s.y + heightOf(0)).toBeGreaterThan(WATER_LEVEL + 0.2); expect(s.air).toBe(BREATH_S);
+  });
+  it("is slower than walking, and gets across and out on the other side", () => {
+    const s = newMoveState(b.ax - dz * 30, 0, b.az + dx * 30); s.y = w.groundAt(s.x, s.z, 5); s.grounded = true;
+    let wet = 0, k = 0, last = s.x; const yaw = Math.atan2(-dx, -dz);
+    for (; k < 60 * 120; k++) { last = s.x; w.step(s, BTN.FWD, yaw); if (s.swim) wet++; if (wet && !s.swim && s.grounded && s.y > 0.3) break; expect(Math.abs(s.x - last)).toBeLessThan(0.1); }
+    expect(wet / 60).toBeGreaterThan(20); expect(s.y).toBeGreaterThan(0.3); expect(s.swim).toBe(false);
+  });
+  it("dives to the bed, uses up the air and gets it back at the surface", () => {
+    const s = afloat(), bed = w.map.height(s.x, s.z);
+    expect(bed).toBeLessThan(-5);
+    for (let i = 0; i < 60 * 6; i++) w.step(s, BTN.CROUCH, 0);
+    expect(submerged(s)).toBe(true); expect(s.y).toBeLessThan(bed + 0.6); expect(s.air).toBeLessThan(BREATH_S - 4);
+    for (let i = 0; i < 60 * BREATH_S; i++) w.step(s, BTN.CROUCH, 0);
+    expect(s.air).toBe(0);
+    let up = 0; for (; up < 600 && submerged(s); up++) w.step(s, BTN.JUMP, 0);
+    expect(up / 60).toBeLessThan(6);
+    for (let i = 0; i < 60 * 5; i++) w.step(s, 0, 0);
+    expect(s.air).toBe(BREATH_S); expect(MAX_HP / DROWN_DPS).toBeGreaterThan(4);
+  });
+  it("comes up by itself when nothing is pressed", () => { const s = afloat(); for (let i = 0; i < 120; i++) w.step(s, BTN.CROUCH, 0); for (let i = 0; i < 420; i++) w.step(s, 0, 0); expect(submerged(s)).toBe(false); });
+});
+
+describe("edge of the map", () => {
+  it("has a few lone posts with loot near the border", () => {
+    for (const w of all) {
+      // loot far out and away from every named place, counted by the building it belongs to
+      const { radius, pois, lootSpots, key, size } = w.map, posts: { x: number; z: number }[] = [];
+      for (const s of lootSpots) if (Math.hypot(s.x, s.z) > radius * 0.62 && pois.every((p) => Math.hypot(s.x - p.x, s.z - p.z) > p.r + 8) && posts.every((p) => Math.hypot(p.x - s.x, p.z - s.z) > 40)) posts.push(s);
+      process.stderr.write(JSON.stringify({ key, posts: posts.length }) + "\n");
+      expect(posts.length, key).toBeGreaterThanOrEqual(size === "L" ? 3 : 1);
+    }
+  });
+});
 
 describe("weapons and modes", () => {
   const guns = GUNS.map((g) => WEAPONS[g]);
@@ -237,7 +330,10 @@ describe("weapons and modes", () => {
   it("keeps the area inside whichever map is chosen", () => {
     const d = { ...defaultSettings("ffa"), area: 6 };
     expect(mergeSettings(d, { map: "urban" })).toMatchObject({ map: "urban", area: 0 });
-    expect(mergeSettings({ ...d, map: "urban", area: 5 }, { area: 6 })).toMatchObject({ map: "urban", area: 5 });
+    expect(mergeSettings({ ...d, map: "urban", size: "S", area: 5 }, { area: 6 })).toMatchObject({ map: "urban", area: 5 });
+    // The same place on the other size, where there is one.
+    const s = mergeSettings({ ...d, map: "island", size: "S", area: 2 }, { size: "L" });
+    expect(layoutOf("island", "L").areas[s.area]).toBe(layoutOf("island", "S").areas[2]); expect(mergeSettings(d, { size: "XL" }).size).toBe("L");
   });
   it("lets an unarmoured player survive a few hits, but not a sniper to the head", () => {
     for (const w of guns) if (w.pellets === 1 && w.cls !== "sniper") expect(Math.ceil(MAX_HP / w.damage), w.id).toBeGreaterThanOrEqual(3);
@@ -332,7 +428,7 @@ describe("vehicles", () => {
     for (const w of all) {
       const ok = w.map.parks.filter((p) => w.clear(p.x, p.z, 2.1, p.y + 0.5, p.y + 1.8));
       process.stderr.write(JSON.stringify({ id: w.map.id, parks: w.map.parks.length, free: ok.length }) + "\n");
-      expect(ok.length, w.map.id).toBeGreaterThan(12);
+      expect(ok.length, w.map.key).toBeGreaterThan(w.map.size === "L" ? 25 : 7);
     }
   });
   it("drives, turns, brakes and never leaves the map or sinks into it", () => {

@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { MapId } from "@dropzone/shared";
+import type { GameMap, MapId, World } from "@dropzone/shared";
 
 type RGB = [number, number, number];
 /** Everything that makes one map look different from another. Colours in shader code are linear, hex strings are sRGB. */
@@ -30,9 +30,9 @@ export interface Theme {
   grade: { lift: RGB; gain: RGB; saturation: number; contrast: number };
   /** top-down map: open ground, forest, high ground */
   chart: { ground: RGB; forest: RGB; high: RGB; road: string };
-  /** where the squad stands in the lobby */
+  /** where the squad stands in the lobby, from the middle of the first place on the map */
   stage: { x: number; z: number; yaw: number };
-  /** slow orbit behind the menus: centre, radius, height */
+  /** slow orbit behind the menus: centre and heights as seen from the first place, and radius */
   view: { x: number; z: number; r: number; y: number; look: number };
 }
 
@@ -47,7 +47,7 @@ export const THEMES: Record<MapId, Theme> = {
     leaves: "#dfe6bd", needles: "#d3e0c6", stone: "#c3c8c6", water: true, beyond: null,
     grade: { lift: [0, 0.004, 0.01], gain: [1.03, 1, 0.96], saturation: 1.05, contrast: 1.05 },
     chart: { ground: [132, 136, 90], forest: [90, 104, 66], high: [150, 146, 120], road: "#cdbf98" },
-    stage: { x: 17, z: 27, yaw: 2.356 }, view: { x: 0, z: -15, r: 118, y: 46, look: 7 },
+    stage: { x: 12, z: 42, yaw: 2.356 }, view: { x: -5, z: 0, r: 118, y: 38, look: -1 },
   },
   valley: {
     ...green, tints: { ground: [0.62, 1.34, 0.46], under: [0.6, 0.78, 0.42], dirt: [0.74, 0.8, 0.82], road: [0.8, 0.84, 0.84], rock: [0.86, 0.88, 0.86] },
@@ -58,7 +58,7 @@ export const THEMES: Record<MapId, Theme> = {
     leaves: "#d2ecaa", needles: "#c6dfb4", stone: "#bcc3b4", water: true, beyond: { color: "#5d7046", rise: 60 },
     grade: { lift: [0, 0.006, 0.004], gain: [1.03, 1.02, 0.94], saturation: 1.14, contrast: 1.03 },
     chart: { ground: [122, 146, 78], forest: [72, 98, 52], high: [138, 146, 104], road: "#d8c9a0" },
-    stage: { x: -63, z: 24, yaw: 5.105 }, view: { x: -40, z: 10, r: 96, y: 44, look: 8 },
+    stage: { x: 7, z: 14, yaw: 5.105 }, view: { x: 30, z: 0, r: 96, y: 36, look: 0 },
   },
   desert: {
     ground: 4, under: 4, tints: { ground: [1.62, 1.28, 0.86], under: [1.5, 1.16, 0.76], dirt: [1.18, 1, 0.78], road: [1.3, 1.12, 0.9], rock: [1.45, 1.06, 0.78] }, paved: 0.25,
@@ -69,7 +69,7 @@ export const THEMES: Record<MapId, Theme> = {
     leaves: "#cfc790", needles: "#cfd0a0", stone: "#e2b88c", water: false, beyond: { color: "#b98d5c", rise: 55 },
     grade: { lift: [0.008, 0.003, 0], gain: [1.05, 1, 0.92], saturation: 1.04, contrast: 1.07 },
     chart: { ground: [206, 178, 128], forest: [190, 160, 112], high: [172, 126, 86], road: "#efe0b8" },
-    stage: { x: 6, z: 56, yaw: 3.927 }, view: { x: 0, z: 10, r: 92, y: 40, look: 6 },
+    stage: { x: 6, z: 46, yaw: 3.927 }, view: { x: 0, z: 0, r: 92, y: 34, look: 0 },
   },
   urban: {
     ground: 2, under: 1, tints: { ground: [0.9, 0.92, 0.96], under: [0.62, 0.7, 0.45], dirt: [0.98, 0.98, 1], road: [0.4, 0.42, 0.46], rock: [0.9, 0.9, 0.92] }, paved: 0.9,
@@ -80,7 +80,7 @@ export const THEMES: Record<MapId, Theme> = {
     leaves: "#d8d3a0", needles: "#c8d0b4", stone: "#b9b9b4", water: false, beyond: { color: "#77756c", rise: 26 },
     grade: { lift: [0.002, 0.005, 0.012], gain: [1.03, 0.99, 0.94], saturation: 0.86, contrast: 1.08 },
     chart: { ground: [150, 148, 140], forest: [120, 130, 100], high: [150, 148, 140], road: "#77777a" },
-    stage: { x: 22.5, z: 9, yaw: Math.PI * 1.03 }, view: { x: 0, z: 0, r: 74, y: 40, look: 4 },
+    stage: { x: 22.5, z: 9, yaw: Math.PI * 1.03 }, view: { x: 0, z: 0, r: 74, y: 36, look: 0 },
   },
   mountain: {
     ...green, tints: { ground: [0.72, 0.98, 0.64], under: [0.58, 0.62, 0.46], dirt: [0.7, 0.78, 0.86], road: [0.74, 0.8, 0.88], rock: [0.86, 0.92, 1.04] },
@@ -94,6 +94,35 @@ export const THEMES: Record<MapId, Theme> = {
     stage: { x: 19, z: -4, yaw: -2.2 }, view: { x: 10, z: -20, r: 104, y: 78, look: 44 },
   },
 };
+
+/** The look of one map at one size: water where a river runs, higher snow on higher hills, and positions in the world. */
+export function themeOf(map: GameMap): Theme {
+  const t = THEMES[map.id], river = map.bridges.length > 0, large = map.size === "L", p = map.pois[0], y = map.height(p.x, p.z);
+  return {
+    ...t, water: t.water || river, beach: river && t.beach < 0 && map.id !== "urban" ? 1.2 : t.beach, snow: t.snow < 900 ? t.snow * map.lift : t.snow,
+    fog: t.fog * (large ? 0.78 : 1), beyond: t.beyond && { ...t.beyond, rise: t.beyond.rise * (large ? 1.6 : 1) },
+    stage: { ...t.stage, x: p.x + t.stage.x, z: p.z + t.stage.z }, view: { ...t.view, x: p.x + t.view.x, z: p.z + t.view.z, y: y + t.view.y, look: y + t.view.look },
+  };
+}
+
+/** The spot nearest to the planned one where the lobby squad and the camera in front of it have nothing in their way. */
+export function clearStage(world: World, stage: Theme["stage"]): Theme["stage"] {
+  const { yaw } = stage, fx = -Math.sin(yaw), fz = -Math.cos(yaw), rx = Math.cos(yaw), rz = -Math.sin(yaw);
+  const open = (x: number, z: number) => {
+    const y = world.map.height(x, z);
+    if (y < 1) return false;
+    for (let out = -4.7; out <= 7; out += 1.3) for (let side = -3.2; side <= 3.2; side += 1.6) {
+      const px = x + fx * out + rx * side, pz = z + fz * out + rz * side;
+      if (Math.abs(world.map.height(px, pz) - y) > 0.55 || !world.clear(px, pz, 0.8, y + 0.65, y + 2.4)) return false;
+    }
+    return true;
+  };
+  for (let d = 0; d <= 60; d += 2) for (let i = 0, n = d ? 12 : 1; i < n; i++) {
+    const a = (i / n) * Math.PI * 2, x = stage.x + Math.cos(a) * d, z = stage.z + Math.sin(a) * d;
+    if (open(x, z)) return { x, z, yaw };
+  }
+  return stage;
+}
 
 /** Read by every shader that needs the sun or the horizon. Changing map changes these in place. */
 export const SUN_DIR = new THREE.Vector3(...THEMES.island.sun).normalize();

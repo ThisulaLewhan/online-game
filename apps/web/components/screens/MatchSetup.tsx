@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import {
-  CLASS_IDS, CLASS_NAMES, MAX_PLAYERS, MAPS, MODES, RANDOM_AREA, RESPAWNS, WEAPONS, durationsOf, goalOf, targetsOf, gunLadder,
+  CLASS_IDS, CLASS_NAMES, MAX_PLAYERS, MODES, RANDOM_AREA, RESPAWNS, WEAPONS, durationsOf, goalOf, layoutOf, targetsOf, gunLadder,
   type GameModeId, type MatchSettings,
 } from "@dropzone/shared";
 import { ItemImage } from "../hud/items";
@@ -56,7 +56,7 @@ export default function MatchSetup({ value: s, onChange, disabled, startOpen, ma
   if (open && !disabled) return <ModeList value={s.mode} onPick={pick} />;
   return (
     <div className="space-y-5">
-      <div className={mapElsewhere ? "hidden tall:block" : ""}><MapCard value={s.map} onPick={disabled ? undefined : (map) => onChange({ map })} /></div>
+      <div className={mapElsewhere ? "hidden tall:block" : ""}><MapCard value={s.map} size={s.size} onPick={disabled ? undefined : onChange} /></div>
       <div className="border-l-4 border-ember bg-steel/70">
         <ModeImage id={s.mode} className="aspect-[2/1] w-full short:aspect-[5/2]" />
         <div className="flex items-start gap-3 px-4 py-3">
@@ -80,7 +80,7 @@ export default function MatchSetup({ value: s, onChange, disabled, startOpen, ma
               <label className="block">
                 <span className="mb-2 block text-ash">Location</span>
                 <select className="field" value={s.area} onChange={(e) => onChange({ area: Number(e.target.value) })}>
-                  {MAPS[s.map].areas.map((name, i) => <option key={name} value={i}>{name}</option>)}
+                  {layoutOf(s.map, s.size).areas.map((name, i) => <option key={name} value={i}>{name}</option>)}
                   <option value={RANDOM_AREA}>Random each match</option>
                 </select>
               </label>
@@ -121,7 +121,7 @@ function Facts({ s }: { s: MatchSettings }) {
     else if (m.hasTarget) rows.push([points(s), label(s.target, "No limit")]);
     if (m.respawns) rows.push(["Respawn", `${s.respawn} s`]);
     if (s.mode === "survival") rows.push(["Arena edge", s.shrink ? "Closes in" : "Stays put"]);
-    rows.push(["Location", s.area === RANDOM_AREA ? "Random" : MAPS[s.map].areas[s.area]]);
+    rows.push(["Location", s.area === RANDOM_AREA ? "Random" : layoutOf(s.map, s.size).areas[s.area]]);
   }
   if (m.picksWeapons) rows.push(["Weapons", !off.length ? "All" : `No ${off.map((c) => CLASS_NAMES[c].replace(/^[A-Z](?=[a-z])/, (x) => x.toLowerCase())).join(", ")}`]);
   return (

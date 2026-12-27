@@ -2,7 +2,7 @@
 
 import dynamic from "next/dynamic";
 import { useEffect, useState } from "react";
-import { MAPS } from "@dropzone/shared";
+import { MAPS, mapKey } from "@dropzone/shared";
 import { net } from "@/lib/net";
 import { useGame } from "@/stores/game";
 import { detectQuality, useSettings } from "@/stores/settings";
@@ -60,9 +60,9 @@ export default function GameShell({ inviteCode }: { inviteCode?: string }) {
 /** Covers the first load, and a map change that catches someone after the match has begun. */
 function Loading() {
   const mapLoading = useGame((s) => s.mapLoading), ready = useGame((s) => s.mapReady);
-  const want = useGame((s) => s.lobby?.map), playing = useGame((s) => !!s.lobby && s.lobby.phase !== "lobby");
-  const up = useGame((s) => s.worldReady) && !(playing && want !== ready);
-  const loaded = useGame((s) => s.loaded), map = mapLoading ?? want ?? ready ?? "island";
+  const want = useGame((s) => s.lobby?.map), wantKey = useGame((s) => s.lobby && mapKey(s.lobby.map, s.lobby.size)), playing = useGame((s) => !!s.lobby && s.lobby.phase !== "lobby");
+  const up = useGame((s) => s.worldReady) && !(playing && wantKey !== ready);
+  const loaded = useGame((s) => s.loaded), map = mapLoading ?? want ?? "island";
   const [gone, setGone] = useState(false);
   useEffect(() => {
     if (!up) { setGone(false); return; }

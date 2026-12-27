@@ -1,5 +1,5 @@
 import {
-  AMMO, ARMOR_VALUE, AUTO_RANGE, MAX_CANS, MAX_FRAGS, MAX_MEDKITS, MAX_SMOKES, WEAPONS, isAmmo, isHelmet, isWeapon, canReach, sees,
+  AMMO, ARMOR_VALUE, AUTO_RANGE, MAX_CANS, MAX_FRAGS, MAX_MEDKITS, MAX_SMOKES, WATER_LEVEL, WEAPONS, isAmmo, isHelmet, isWeapon, canReach, sees,
   type ArmorId, type DropWhat, type GunId, type LootKind, type PickedMsg, type Rng, type Spot, type World, type ZoneCircle,
 } from "@dropzone/shared";
 import { LootState, type RoomState } from "../schemas/state";
@@ -10,7 +10,8 @@ let nextId = 1;
 export function dropLoot(state: RoomState, world: World, kind: LootKind, n: number, x: number, y: number, z: number) {
   const l = new LootState();
   l.kind = kind; l.n = n; l.x = x; l.z = z;
-  l.y = world.groundAt(x, z, y + 0.7);
+  // What falls into a river floats.
+  l.y = Math.max(world.groundAt(x, z, y + 0.7), WATER_LEVEL - 0.1);
   const id = String(nextId++);
   state.loot.set(id, l);
   return id;
@@ -43,13 +44,13 @@ export function strew(w: World, rng: Rng, s: Spot): Spot {
   return s;
 }
 /** Finds laid out in a full royale match; guns bring ammunition on top. */
-const ROLLS = 270;
+const ROLLS = { S: 270, L: 460 };
 export function scatterLoot(state: RoomState, world: World, rng: Rng, fill: number, guns: GunId[]) {
   const calibres = new Set(guns.map((g) => WEAPONS[g].ammo));
   const table = TABLE.filter(([k]) => (isWeapon(k) ? guns.includes(k) : !isAmmo(k) || calibres.has(k)));
   state.loot.clear();
   // Every item is in a building. Maps with fewer rooms put more in each, so all of them hold about the same.
-  const spots = world.map.lootSpots, each = Math.min(2.2, Math.max(0.75, (ROLLS * fill) / spots.length));
+  const spots = world.map.lootSpots, each = Math.min(2.2, Math.max(0.75, (ROLLS[world.map.size] * fill) / spots.length));
   const places = spots.flatMap((s) => Array.from({ length: Math.floor(each) + (rng.chance(each % 1) ? 1 : 0) }, () => strew(world, rng, s)));
   for (const s of places) {
     const kind = draw(rng, table);
@@ -57,7 +58,7 @@ export function scatterLoot(state: RoomState, world: World, rng: Rng, fill: numb
       const w = WEAPONS[kind];
       dropLoot(state, world, kind, w.mag, s.x, s.y, s.z);
       // A gun always comes with a spare magazine or two.
-      const a = rng.next() * 6.28, x = s.x + Math.cos(a) * 0.55, z = s.z + Math.sin(a) * 0.55, ok = lies(world, x, z, s.y) && sees(world, s.x, s.y + 0.6, s.z, x, s.y + 0.5, z, 0.02);
+      const a = rng.next() * 6.28, x = s.x + Math.cos(a) * 0.55, z = s.z + Math.sin(a) * 0.55, ok = lies(world, x, z, s.y) && roofed(world, x, s.y, z) && sees(world, s.x, s.y + 0.6, s.z, x, s.y + 0.5, z, 0.02);
       dropLoot(state, world, w.ammo!, AMMO[w.ammo!].pickup, ok ? x : s.x, s.y, ok ? z : s.z);
     } else dropLoot(state, world, kind, isAmmo(kind) ? AMMO[kind].pickup : kind in ARMOR_VALUE ? ARMOR_VALUE[kind as ArmorId] : 1, s.x, s.y, s.z);
   }

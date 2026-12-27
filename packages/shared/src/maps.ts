@@ -1,69 +1,128 @@
+export type Place = [name: string, x: number, z: number, radius: number, blend: number];
+export type MapSize = "S" | "L";
+export const MAP_SIZES: Record<MapSize, { name: string; note: string }> = {
+  L: { name: "Large", note: "1500 m across. Rivers, long bridges and more places. Bring a car." },
+  S: { name: "Small", note: "About 500 m across. Everything is a short run away." },
+};
+export const isMapSize = (v: unknown): v is MapSize => v === "S" || v === "L";
+
 /** What a lobby needs to know about every map. The ground and buildings themselves come from worldgen.ts. */
 export interface MapInfo {
   name: string;
   environment: string;
-  size: string;
   blurb: string;
   features: string[];
   seed: number;
-  /** playable radius in metres */
+  /** playable radius in metres of the small map. Places, rivers and ground shapes are drawn for this size. */
   radius: number;
-  /** ground shapes, places and roads are drawn small and laid out this many times larger */
-  scale: number;
-  /** [name, x, z, radius, blend] */
-  places: [string, number, number, number, number][];
+  /** [name, x, z, radius, blend]. The first `small` of them are on the small map. */
+  places: Place[];
+  small: number;
   /** pairs of places joined by a road, then by a footpath */
   roads: [number, number][];
   trails: [number, number][];
-  areas: string[];
+  /** middle line of the river, how far the shore is from it, how deep it gets, and how wide its valley is */
+  river?: { line: [number, number][]; half: Partial<Record<MapSize, number>>; deep: Partial<Record<MapSize, number>>; bank: number };
+  /** hills of the large map are this many times higher */
+  lift: number;
 }
-
-const def = (m: Omit<MapInfo, "areas">): MapInfo => ({
-  ...m, areas: m.places.map((p) => p[0]), radius: Math.round(m.radius * m.scale),
-  places: m.places.map(([name, x, z, r, blend]) => [name, x * m.scale, z * m.scale, r, blend]),
-});
+export const LARGE_RADIUS = 750;
 
 export const MAPS = {
-  island: def({
-    name: "Military Island", environment: "Coastal military", size: "Large, 806 m across",
-    blurb: "A walled fort in the middle, villages along the coast and long roads through the forest. Bring a car.",
-    features: ["Fort with hangars and watchtowers", "Bunkers and an abandoned garrison", "Radar station on the north hill", "Beaches and pine forest"],
-    seed: 7741, radius: 288, scale: 1.4,
-    places: [["Fort Kestrel", 5, -15, 58, 34], ["Marrow", -130, 68, 42, 26], ["Saltby", 98, 122, 38, 26], ["Dunmoor Farm", 142, -62, 34, 24], ["Old Garrison", -128, -88, 32, 24], ["Radar Hill", 28, -165, 20, 22], ["South Landing", -28, 172, 27, 20], ["Halden", 66, 58, 34, 24], ["Quarry Camp", -54, -156, 27, 22]],
-    roads: [[0, 1], [0, 2], [0, 3], [0, 4], [0, 5], [1, 6], [2, 6], [2, 3], [1, 4], [0, 7], [7, 2], [8, 4], [8, 5]], trails: [[3, 5], [0, 6], [7, 3]],
-  }),
-  valley: def({
-    name: "Green Valley", environment: "Farmland and forest", size: "Large, 750 m across",
-    blurb: "A shallow river between wooded hills. Tall grass and hedgerows hide anyone willing to crawl.",
-    features: ["Fields of tall grass", "River with fords and bridges", "Two villages, a chapel and a mill", "Dense forest on both slopes"],
-    seed: 5210, radius: 250, scale: 1.5,
-    places: [["Ashford", -70, 10, 42, 24], ["Mill Crossing", -2, -95, 30, 22], ["Cooper's Farm", 86, 70, 34, 24], ["Chapel Hill", -120, -110, 26, 24], ["Timber Yard", 130, -24, 30, 24], ["Long Meadow", -64, 130, 34, 24], ["South Ford", -24, 184, 26, 20], ["Riverside", 58, 2, 34, 22], ["Eastfield", 66, -158, 28, 24]],
-    roads: [[0, 1], [0, 2], [2, 4], [4, 1], [1, 3], [0, 5], [5, 6], [2, 6], [3, 0], [0, 7], [7, 4], [7, 2], [8, 1], [8, 4]], trails: [[3, 1], [5, 2], [8, 3]],
-  }),
-  desert: def({
-    name: "Desert Outpost", environment: "Desert", size: "Large, 720 m across",
+  island: {
+    name: "Military Island", environment: "Coastal military",
+    blurb: "A walled fort in the middle, villages along the coast and a river that cuts the island in two.",
+    features: ["Fort with hangars and watchtowers", "Bunkers and an abandoned garrison", "Radar station on the north hill", "Beaches, pine forest and a container port"],
+    seed: 7741, radius: 288, small: 7, lift: 1.5,
+    places: [
+      ["Fort Kestrel", 5, -15, 58, 34], ["Marrow", -130, 68, 42, 26], ["Saltby", 98, 122, 38, 26], ["Dunmoor Farm", 142, -62, 34, 24], ["Old Garrison", -128, -88, 32, 24], ["Radar Hill", 28, -165, 20, 22], ["South Landing", -28, 172, 27, 20],
+      ["Halden", 62, 35, 34, 24], ["Quarry Camp", -54, -156, 27, 22], ["Westhaven", -196, -62, 36, 26], ["Eastwick", 186, 80, 40, 26], ["Port Farrow", 104, -160, 40, 26], ["Fisher's Row", -98, 158, 32, 24],
+    ],
+    roads: [[0, 1], [0, 2], [0, 3], [0, 4], [0, 5], [1, 6], [2, 6], [2, 3], [1, 4], [0, 7], [8, 4], [8, 5], [9, 4], [10, 2], [11, 5], [11, 3], [12, 6], [12, 1]], trails: [[3, 5], [0, 6], [7, 3], [9, 8]],
+    river: { line: [[-330, -14], [-240, -16], [-170, -10], [-105, 2], [-62, 42], [-24, 86], [28, 104], [84, 88], [132, 50], [180, 22], [240, 14], [330, 10]], half: { L: 52 }, deep: { L: 8 }, bank: 40 },
+  },
+  valley: {
+    name: "Green Valley", environment: "Farmland and forest",
+    blurb: "A deep river between wooded hills, crossed by long bridges. Tall grass and hedgerows hide anyone willing to crawl.",
+    features: ["Fields of tall grass", "A river you have to swim or cross by bridge", "Villages, a chapel and a mill", "Dense forest on both slopes"],
+    seed: 5210, radius: 250, small: 7, lift: 1.35,
+    places: [
+      ["Ashford", -70, 10, 42, 24], ["Mill Crossing", 10, -95, 30, 22], ["Cooper's Farm", 86, 70, 34, 24], ["Chapel Hill", -120, -110, 26, 24], ["Timber Yard", 130, -24, 30, 24], ["Long Meadow", -64, 130, 34, 24], ["South Ford", -30, 184, 26, 20],
+      ["Riverside", 58, 2, 34, 22], ["Eastfield", 66, -158, 28, 24], ["Westmoor", -176, 16, 34, 26], ["Hollow Farm", 172, 78, 34, 24], ["Northgate", -96, -188, 34, 24], ["Kiln Works", 132, -108, 36, 26], ["Southbank", 82, 162, 36, 24],
+    ],
+    roads: [[0, 1], [0, 2], [2, 4], [4, 1], [1, 3], [0, 5], [5, 6], [2, 6], [3, 0], [0, 7], [7, 4], [7, 2], [8, 1], [9, 0], [9, 5], [10, 2], [10, 4], [11, 3], [11, 8], [12, 4], [12, 8], [13, 2]], trails: [[3, 1], [5, 2], [8, 3], [13, 6]],
+    river: { line: Array.from({ length: 34 }, (_, i): [number, number] => { const z = -330 + i * 20; return [Math.sin(z * 0.012) * 34, z]; }), half: { S: 20, L: 54 }, deep: { S: 5, L: 8 }, bank: 34 },
+  },
+  desert: {
+    name: "Desert Outpost", environment: "Desert",
     blurb: "Open sand between compounds, so crossing takes timing. Long shots pay off here.",
-    features: ["Khadra, a mud-brick town with roof access", "Airstrip and warehouse depot", "Ruined fort", "Mesas, boulders and dry riverbeds"],
-    seed: 3307, radius: 240, scale: 1.5,
-    places: [["Khadra", 0, 10, 46, 26], ["Depot 9", 125, -60, 38, 24], ["Qasr Ruins", -130, -70, 34, 24], ["Airstrip", -95, 108, 48, 26], ["Fuel Stop", 110, 92, 28, 22], ["Rock Gate", 15, -152, 28, 24], ["Wadi Camp", -74, -150, 27, 24], ["Tarif", 22, 128, 34, 24]],
-    roads: [[0, 1], [0, 2], [0, 3], [0, 4], [0, 5], [1, 4], [2, 6], [6, 5], [7, 0], [7, 3], [7, 4]], trails: [[2, 3], [1, 5]],
-  }),
-  urban: def({
-    name: "Urban Warfare", environment: "Abandoned city", size: "Medium, 480 m across",
+    features: ["Khadra, a mud-brick town with roof access", "Airstrip and warehouse depot", "Ruined fort", "Mesas, boulders and a wide river lined with palms"],
+    seed: 3307, radius: 240, small: 6, lift: 1.4,
+    places: [
+      ["Khadra", 0, 10, 46, 26], ["Depot 9", 125, -60, 38, 24], ["Qasr Ruins", -130, -70, 34, 24], ["Airstrip", -95, 108, 48, 26], ["Fuel Stop", 110, 92, 28, 22], ["Rock Gate", 15, -152, 28, 24],
+      ["Wadi Camp", -74, -150, 27, 24], ["Tarif", 22, 132, 34, 24], ["Salt Works", -178, 66, 38, 26], ["Bir Nakhla", 158, 18, 34, 24], ["Refinery", 140, -142, 40, 26], ["Caravan Halt", 56, 194, 34, 24],
+    ],
+    roads: [[0, 1], [0, 2], [0, 3], [0, 4], [0, 5], [1, 4], [2, 5], [2, 6], [6, 5], [7, 0], [7, 3], [7, 4], [8, 3], [8, 2], [9, 1], [9, 4], [10, 1], [10, 5], [11, 7], [11, 4]], trails: [[2, 3], [1, 5]],
+    river: { line: [[-330, 14], [-240, 4], [-170, 12], [-110, 22], [-58, 54], [-16, 74], [30, 72], [62, 42], [74, -4], [70, -62], [76, -122], [88, -200], [98, -330]], half: { L: 50 }, deep: { L: 7 }, bank: 46 },
+  },
+  urban: {
+    name: "Urban Warfare", environment: "Abandoned city",
     blurb: "City blocks at close range. Clear flats room by room or cross between roofs on plank bridges.",
-    features: ["Flats with stairs up to every roof", "Plank bridges between rooftops", "Hospital, market hall and rail yard", "Wrecked cars and street barricades"],
-    seed: 9120, radius: 240, scale: 1,
-    places: [["Central Square", 0, 0, 36, 0], ["Station Road", 92, -46, 36, 0], ["Old Quarter", -92, 46, 36, 0], ["Market Hall", 0, 92, 36, 0], ["Hospital", -46, -92, 36, 0], ["Rail Yard", 92, 92, 36, 0]],
+    features: ["Flats with stairs up to every roof", "Plank bridges between rooftops", "Hospital, market hall and rail yard", "On the large map, a river through the city and open outskirts"],
+    seed: 9120, radius: 240, small: 6, lift: 1,
+    places: [
+      ["Central Square", 0, 0, 36, 0], ["Station Road", 92, -46, 36, 0], ["Old Quarter", -92, 46, 36, 0], ["Market Hall", 0, 92, 36, 0], ["Hospital", -46, -92, 36, 0], ["Rail Yard", 92, 92, 36, 0],
+      ["Docks", 46, 276, 36, 0], ["Power Station", -276, -92, 36, 0], ["Northfield", 138, -322, 36, 0], ["East Heights", 322, 46, 36, 0], ["Southbank", -184, 322, 36, 0],
+    ],
     roads: [], trails: [],
-  }),
-  mountain: def({
-    name: "Mountain Base", environment: "Alpine", size: "Large, 696 m across",
+    river: { line: [[-900, 207], [900, 207]], half: { L: 34 }, deep: { L: 7 }, bank: 8 },
+  },
+  mountain: {
+    name: "Mountain Base", environment: "Alpine",
     blurb: "A base on a snow-capped summit with roads winding up to it. Whoever holds the top sees everything below.",
-    features: ["Summit station with sniper lookouts", "Concrete tunnel hall", "Cliff barracks and cable depot", "Pine forest below the snow line"],
-    seed: 1864, radius: 240, scale: 1.45,
-    places: [["Summit Station", 10, -20, 30, 30], ["Cliff Barracks", -118, 44, 36, 26], ["Tunnel Gate", 104, 74, 32, 26], ["Pine Camp", -72, -136, 28, 24], ["Cable Depot", 122, -98, 34, 24], ["Signal Ridge", -14, 146, 24, 24], ["Lowerfell", 28, -158, 34, 26], ["Lodge", -146, -58, 27, 24]],
-    roads: [[0, 1], [0, 2], [1, 3], [3, 4], [4, 2], [2, 5], [5, 1], [6, 3], [6, 4], [7, 1], [7, 3]], trails: [[0, 3], [0, 6], [0, 5]],
-  }),
-};
+    features: ["Summit station with sniper lookouts", "Concrete tunnel hall", "Cliff barracks and cable depot", "Pine forest below the snow line, and a cold river round the summit"],
+    seed: 1864, radius: 240, small: 6, lift: 1.5,
+    places: [
+      ["Summit Station", 10, -20, 30, 30], ["Cliff Barracks", -118, 44, 36, 26], ["Tunnel Gate", 108, 78, 32, 26], ["Pine Camp", -72, -136, 28, 24], ["Cable Depot", 122, -98, 34, 24], ["Signal Ridge", -14, 146, 24, 24],
+      ["Lowerfell", 28, -158, 34, 26], ["Lodge", -146, -62, 27, 24], ["Quarry", 186, 34, 34, 26], ["Frostholm", -62, -62, 34, 26], ["Hangar North", -30, -196, 34, 24], ["South Pass", 62, 172, 32, 24],
+    ],
+    roads: [[0, 1], [0, 2], [1, 3], [3, 4], [4, 2], [2, 5], [5, 1], [6, 3], [6, 4], [7, 1], [7, 3], [8, 2], [8, 4], [9, 0], [9, 7], [9, 3], [10, 3], [10, 6], [11, 5], [11, 2]], trails: [[0, 3], [0, 6], [0, 5]],
+    river: { line: [[-330, -10], [-240, -14], [-170, -8], [-110, -2], [-70, 20], [-42, 66], [6, 92], [50, 82], [76, 36], [104, -14], [160, -34], [240, -26], [330, -20]], half: { L: 46 }, deep: { L: 8 }, bank: 80 },
+  },
+} satisfies Record<string, MapInfo>;
 export type MapId = keyof typeof MAPS;
 export const MAP_IDS = Object.keys(MAPS) as MapId[];
+
+/** One map at one size, in metres. */
+export interface Layout {
+  id: MapId; size: MapSize;
+  /** playable radius */
+  radius: number;
+  /** ground shapes, places and roads are laid out this many times larger than drawn; buildings are not */
+  scale: number;
+  lift: number;
+  places: Place[];
+  /** names of the places, in the order the lobby lists them */
+  areas: string[];
+  roads: [number, number][];
+  trails: [number, number][];
+  river: { line: [number, number][]; half: number; deep: number; bank: number } | null;
+}
+const layouts = new Map<string, Layout>();
+/** Tells two built maps apart. */
+export const mapKey = (id: MapId, size: MapSize) => `${id}-${size}`;
+export function layoutOf(id: MapId, size: MapSize = "L"): Layout {
+  const key = mapKey(id, size), have = layouts.get(key);
+  if (have) return have;
+  const m: MapInfo = MAPS[id], big = size === "L", n = big ? m.places.length : m.small, radius = big ? LARGE_RADIUS : m.radius;
+  // City blocks have one size, so a larger city has more of them instead.
+  const scale = big && id !== "urban" ? radius / m.radius : 1, places = m.places.slice(0, n).map(([name, x, z, r, blend]): Place => [name, x * scale, z * scale, r, blend]);
+  const both = (l: [number, number][]) => l.filter(([a, b]) => a < n && b < n), r = m.river, half = r?.half[size];
+  const out: Layout = {
+    id, size, radius, scale, lift: big ? m.lift : 1, places, areas: places.map((p) => p[0]), roads: both(m.roads), trails: both(m.trails),
+    river: r && half ? { line: r.line.map(([x, z]) => [x * scale, z * scale]), half, deep: r.deep[size]!, bank: r.bank } : null,
+  };
+  layouts.set(key, out);
+  return out;
+}
+export const acrossOf = (id: MapId, size: MapSize) => `${layoutOf(id, size).radius * 2} m across`;

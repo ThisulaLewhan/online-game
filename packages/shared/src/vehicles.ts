@@ -51,6 +51,8 @@ export function seatAt(d: { x: number; y: number; z: number; yaw: number; pitch:
 }
 
 const G = 18;
+/** Below this level the engine is under water. */
+export const SUNK = -1.15;
 /**
  * One fixed step of a vehicle. Shared by the server and the driver's browser, like walking is. `power` is false when
  * the tank is empty or the engine is gone; then it rolls to a stop.
@@ -59,9 +61,11 @@ export function driveStep(w: World, d: DriveState, def: VehicleDef, buttons: num
   const dt = STEP_DT, keep = w.skip;
   w.skip = self;
   d.hit = 0;
+  // An engine under water is no use to anyone.
+  if (d.y < SUNK) power = false;
   const gas = power && buttons & BTN.FWD ? 1 : 0, back = buttons & BTN.BACK ? 1 : 0, turn = (buttons & BTN.LEFT ? 1 : 0) - (buttons & BTN.RIGHT ? 1 : 0), hand = !!(buttons & BTN.JUMP);
   let fx = -Math.sin(d.yaw), fz = -Math.cos(d.yaw), v = d.vx * fx + d.vz * fz, side = d.vx * -fz + d.vz * fx;
-  const wade = d.y < -0.45, road = d.y - w.map.height(d.x, d.z) > 0.12 || sampleGrid(w.map.road, d.x, d.z) > 0.3, top = def.top * (wade ? 0.25 : road ? 1 : def.rough);
+  const wade = d.y < -0.45, road = d.y - w.map.height(d.x, d.z) > 0.12 || sampleGrid(w.map.grid, w.map.road, d.x, d.z) > 0.3, top = def.top * (wade ? 0.25 : road ? 1 : def.rough);
 
   const goal = (turn * def.turn) / (1 + Math.pow(Math.abs(v) / 10, 1.5));
   d.steer += clamp(goal - d.steer, -2.4 * dt, 2.4 * dt);

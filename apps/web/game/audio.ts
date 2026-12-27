@@ -4,7 +4,7 @@ import { useSettings } from "@/stores/settings";
 /** Every sound is synthesised, so there is nothing to download. The context starts on the first user gesture. */
 class Sfx {
   private ctx: AudioContext | null = null;
-  private out!: GainNode;
+  private out!: GainNode; private lid!: BiquadFilterNode;
   private noise!: AudioBuffer;
   private wind: GainNode | null = null;
   private windLp: BiquadFilterNode | null = null;
@@ -16,7 +16,8 @@ class Sfx {
     const comp = c.createDynamicsCompressor();
     comp.threshold.value = -14; comp.ratio.value = 5; comp.attack.value = 0.002; comp.release.value = 0.16;
     this.out = c.createGain();
-    this.out.connect(comp).connect(c.destination);
+    this.lid = c.createBiquadFilter(); this.lid.type = "lowpass"; this.lid.frequency.value = 20000;
+    this.out.connect(this.lid).connect(comp).connect(c.destination);
     this.noise = c.createBuffer(1, c.sampleRate * 2, c.sampleRate);
     const d = this.noise.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
@@ -81,6 +82,15 @@ class Sfx {
     this.tone(d, t, 0.13, p[2], 42, 1.0);
     this.burst(d, t + 0.025, p[3] * 2.6, "lowpass", 900 - far * 400, 120, 0.3 + far * 0.25);
   }
+  /** Under water only the low end of every sound gets through. */
+  muffle(on: boolean) { if (this.ctx) this.lid.frequency.setTargetAtTime(on ? 520 : 20000, this.ctx.currentTime, on ? 0.05 : 0.12); }
+  /** Somebody going into the water; `v` is how fast. */
+  splash(at: [number, number, number] | null, v: number) { const c = this.ctx; if (!c) return; const d = this.dest(at, Math.min(0.9, 0.22 + v * 0.07), 7, 1.1), t = c.currentTime; this.burst(d, t, 0.3, "bandpass", 1500, 420, 1, 0.5); this.burst(d, t + 0.05, 0.6, "highpass", 2600, 4200, 0.28); this.tone(d, t, 0.18, 120, 45, 0.5); }
+  /** One stroke, or a step in shallow water. */
+  swim(at: [number, number, number] | null, wade = false) { const c = this.ctx; if (!c) return; const d = this.dest(at, at ? 0.4 : 0.22, 4, 1.4), t = c.currentTime, f = 700 + Math.random() * 350; this.burst(d, t, wade ? 0.18 : 0.42, "bandpass", f, f * 1.9, 0.7, 0.8); if (wade) this.burst(d, t + 0.02, 0.12, "highpass", 2400, 3600, 0.15); }
+  gasp() { const c = this.ctx; if (!c) return; const d = this.dest(null, 0.55), t = c.currentTime; this.burst(d, t, 0.45, "bandpass", 900, 2300, 0.8, 1.6); this.burst(d, t + 0.6, 0.5, "bandpass", 1500, 700, 0.45, 1.4); }
+  choke() { const c = this.ctx; if (!c) return; const d = this.dest(null, 0.8), t = c.currentTime; for (let i = 0; i < 4; i++) this.tone(d, t + i * 0.09, 0.08, 190 + Math.random() * 160, 420, 0.5); this.tone(d, t, 0.3, 80, 50, 0.7); }
+
   step(at: [number, number, number] | null, hard: boolean, run: boolean) {
     const c = this.ctx; if (!c) return;
     const t = c.currentTime, d = this.dest(at, (run ? 0.42 : 0.22) * (at ? 1.5 : 0.7), 2.6, 1.5);

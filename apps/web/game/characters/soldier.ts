@@ -107,6 +107,8 @@ export class Soldier {
   private armor = 3; private lid = 3;
   private arms: THREE.BufferGeometry | null = null; private whole: THREE.BufferGeometry; private armCount: number; private shadows: boolean;
   /** fires on each footfall */
+  /** in the water 0..1, how far the body is laid forward, and the arm strokes so far */
+  private wet = 0; private swimLean = 0; private stroke = 0;
   onStep: (() => void) | null = null;
   readonly muzzle = new THREE.Vector3();
   private spot: THREE.Mesh | null = null;
@@ -191,11 +193,12 @@ export class Soldier {
       this.weapon = s.weapon; this.sight = sight;
       if (s.weapon !== "fists") this.gun.geometry = (sight ? gunWith(s.weapon, sight) : guns()[s.weapon]).geo;
     }
-    const climbing = !!(f & FLAG.CLIMB) && s.alive, down = !!(f & FLAG.DOWN) && s.alive, busy = !!(f & FLAG.BUSY) && s.alive, ride = s.alive ? s.ride ?? null : null;
+    const climbing = !!(f & FLAG.CLIMB) && s.alive, swims = !!(f & FLAG.SWIM) && s.alive, down = !!(f & FLAG.DOWN) && s.alive && !swims, busy = !!(f & FLAG.BUSY) && s.alive, ride = s.alive ? s.ride ?? null : null;
     this.climb = ease(this.climb, climbing ? 1 : 0, 12); this.kneel = ease(this.kneel, busy ? 1 : 0, 9); this.hurt = ease(this.hurt, down ? 1 : 0, 7); this.wind = ease(this.wind, s.cook ? 1 : 0, 12); this.seated = ride ? 1 : 0;
+    this.wet = ease(this.wet, swims ? 1 : 0, 7);
     this.tossed += dt;
     // Some things need both hands; the weapon is away while they last.
-    const armed = this.weapon !== "fists" && !climbing && !down && !busy && !ride?.grips, model = armed ? (sight ? gunWith(this.weapon as GunId, sight) : guns()[this.weapon as GunId]) : null;
+    const armed = this.weapon !== "fists" && !climbing && !swims && !down && !busy && !ride?.grips, model = armed ? (sight ? gunWith(this.weapon as GunId, sight) : guns()[this.weapon as GunId]) : null;
     const speed = Math.hypot(s.vx, s.vz), sprint = f & FLAG.SPRINT && speed > 4.8 ? 1 : 0;
     this.busyAim = Math.max(0, this.busyAim - dt);
     this.aim = ease(this.aim, f & FLAG.AIM || this.busyAim > 0 ? 1 : 0, 13);
@@ -223,7 +226,7 @@ export class Soldier {
     const moving = speed > 0.25 && s.alive ? 1 : 0;
     let dir = moving ? Math.atan2(-rx, -rz) : 0, back = 1;
     if (Math.abs(dir) > 1.75) { dir = wrapAngle(dir + Math.PI); back = -1; }
-    const st = ride ? 0 : Math.max(s.stance, this.kneel), pr = clamp(st - 1, 0, 1), up = 1 - pr;
+    const st = ride || swims ? 0 : Math.max(s.stance, this.kneel), pr = clamp(st - 1, 0, 1), up = 1 - pr;
     if (pr > 0.4) dir = 0;
     if (ride) this.legYaw = clamp(wrapAngle(ride.yaw - s.yaw), -1.7, 1.7); else this.legYaw += wrapAngle(dir - this.legYaw) * (1 - Math.exp(-10 * dt));
     this.lean = ease(this.lean, (-rz / 7) * 0.24 * up, 7); this.strafe = ease(this.strafe, (rx / 7) * 0.12 * up, 7);
@@ -245,11 +248,17 @@ export class Soldier {
 
     if (ride) hips.set(0, ride.hip, 0.04);
     if (this.climb > 0.01) this.rung += (s.vy * dt) / 0.6;
+    // Swimming: upright and paddling on the spot, stretched out when moving. The shoulders stay where they are.
+    const glide = clamp(speed / 2.2, 0, 1), wet = this.wet;
+    this.swimLean = ease(this.swimLean, lerp(0.22, 1.12, glide), 5);
+    if (swims) { const was = this.stroke; this.stroke += dt * lerp(0.55, 0.62 + speed * 0.09, glide); if (glide > 0.3 && Math.floor(was) !== Math.floor(this.stroke)) this.onStep?.(); }
+    const tip = this.swimLean * wet;
 
     // Lying down turns the whole figure face down: its own "up" then points ahead and its front at the ground.
     const slope = (s.tilt ?? 0) * pr;
     this.body.rotation.set(-Math.PI / 2 * pr + slope, 0, 0);
     this.body.position.set(0, 0.19 * pr, 1.15 * pr).applyAxisAngle(AXIS, slope);
+    if (tip > 0.001) { this.body.rotation.x -= tip; this.body.position.y += 1.45 * (1 - Math.cos(tip)) - 0.05 * wet; this.body.position.z += 1.45 * Math.sin(tip); }
     // Knocked down: dragging along on one side.
     if (this.hurt > 0.01) { this.body.rotation.z = 0.32 * this.hurt * pr; this.body.position.y += 0.03 * this.hurt * pr; }
     if (this.dead > 0) {
@@ -278,7 +287,7 @@ export class Soldier {
     this.set(B.hips, hips, hipsQ); this.set(B.spine, spine, spineQ); this.set(B.chest, chest, chestQ);
     // The cheek goes down to the stock when aiming a long gun.
     const cheek = long ? this.aim * up * (1 - this.reload * 0.7) : 0;
-    const headP = at(cheek * 0.016, 1.525 + breathe * 0.3, -cheek * 0.012), headQ = new Q().copy(E(s.pitch * 0.75 * (1 - topple) - this.heal * 0.35 - this.reload * 0.3 - curl * 0.6 + pr * 1.25 + topple * (this.forward ? 0.35 : -0.2), blade * 0.12 + glance + limp * 0.7, -this.strafe * 0.3 - cheek * 0.17));
+    const headP = at(cheek * 0.016, 1.525 + breathe * 0.3, -cheek * 0.012), headQ = new Q().copy(E(s.pitch * 0.75 * (1 - topple) - this.heal * 0.35 - this.reload * 0.3 - curl * 0.6 + pr * 1.25 + tip * 0.85 + topple * (this.forward ? 0.35 : -0.2), blade * 0.12 + glance + limp * 0.7, -this.strafe * 0.3 - cheek * 0.17));
     this.set(B.head, headP, headQ);
 
     // legs
@@ -305,6 +314,11 @@ export class Soldier {
         // one foot on each rung, left and right in turn
         const u = this.rung + (side > 0 ? 0 : 0.5), v = u - Math.floor(u);
         foot.lerp(new V(side * 0.13, 0.2 + (1 - v) * 0.42, -0.3), this.climb); toe = lerp(toe, 0.25, this.climb);
+      }
+      if (wet > 0.01) {
+        // a slow kick, both legs almost straight
+        const kick = Math.sin((this.stroke * 2 + (side > 0 ? 0 : 0.5)) * Math.PI * 2);
+        foot.lerp(new V(side * 0.13, hips.y - lerp(0.68, 0.78, glide) + Math.abs(kick) * 0.05, 0.1 + kick * lerp(0.16, 0.2, glide)), wet); toe = lerp(toe, -0.9, wet);
       }
       const pole = new V(-sy + side * (ride ? ride.wide : 0) + side * (0.12 + cr * 0.35 + pr * 1.6 + topple * 1.4 + sag * 1.2), 0, -cy);
       this.limb(th, sh, root, foot, TH, SH, pole, -1);
@@ -376,6 +390,11 @@ export class Soldier {
     if (this.climb > 0.01) for (const [h, side] of [[handR, 1], [handL, -1]] as const) {
       const u = this.rung + (side > 0 ? 0.5 : 0), v = u - Math.floor(u);
       h.lerp(t1.set(side * 0.17, 1.38 + (1 - v) * 0.42, -0.4), this.climb);
+    }
+    if (wet > 0.01) for (const [h, side] of [[handR, 1], [handL, -1]] as const) {
+      // Breast stroke: reach ahead, pull out to the sides, back under the chest.
+      const u = this.stroke - Math.floor(this.stroke), a = u * Math.PI * 2, reach = (1 + Math.cos(a)) / 2, wide = Math.max(0, Math.sin(a));
+      h.lerp(at(side * lerp(0.36 + 0.12 * Math.sin(a), 0.1 + 0.44 * wide, glide), lerp(1.16, lerp(1.28, 1.86, reach), glide), lerp(-0.3 - 0.05 * Math.cos(a), -0.24, glide)), wet);
     }
     if (ride?.grips) { handR.set(...ride.grips[0]); handL.set(...ride.grips[1]); }
     if (this.kneel > 0.01) { const w = Math.sin(this.clock * 5.5) * 0.045; handR.lerp(at(0.09, 1.0 + w, -0.42), this.kneel); handL.lerp(at(-0.09, 0.98 - w * 0.6, -0.4), this.kneel); }

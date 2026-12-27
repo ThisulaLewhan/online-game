@@ -46,6 +46,8 @@ Aim assist pulls the view slightly toward an opponent who is almost under the cr
 
 The host picks the map in the lobby. Everyone sees the choice, and each browser loads only the chosen map.
 
+Every map comes in two sizes, chosen next to it in the lobby. Large (L), the default, is 1500 m across; Small (S) is about 500 to 600 m, for quick matches. All large maps, and the small Green Valley, have a deep river with two long bridges. Every map has a few lone buildings with loot near its edge.
+
 | Map | Setting | Plays like |
 | --- | --- | --- |
 | Military Island | Coast, base and radar hill | A bit of everything |
@@ -74,13 +76,17 @@ In the team modes a player who runs out of health is knocked down first. They cr
 
 Items lie inside buildings only. Walking over something useful picks it up: bullets for the guns you carry, a better vest or helmet, med kits, grenades, and a gun if a hand is free. Everything else, and anything you dropped yourself, takes `E` or a tap. You can carry 4 med kits, 3 frag grenades, 3 smoke grenades, 1 fuel can, and 300 5.56, 200 7.62, 300 9 mm, 84 .50 and 80 shells.
 
-The safe zone is drawn on the map only, blue for its edge and white for where it closes next.
+The small map is at the top left with your team, and then everyone else, listed under it. `M` opens the full map: drag to move it, turn the wheel to zoom. `W` `A` `S` `D` still walk while it is open.
+
+The safe zone is drawn on the map only, blue for its edge and white for where it closes next. The first white circle appears about halfway through the first wait, not at the start.
 
 Items, vehicles and the path of the safe zone are different every match. The server decides all of it, and also checks that an item is on the same floor and not behind a wall before anyone can take it.
 
 Vehicle data lives in `packages/shared/src/vehicles.ts`, explosives in `explosives.ts`.
 
 ## Moving and fighting
+
+Deep water is for swimming. `C` dives, `Space` comes up. You can hold your breath for 20 seconds, then you lose health until you surface. Nobody can shoot, throw, reload or heal while swimming, and crossing a river on a large map takes 20 seconds or more. Bridges are quicker and easier to watch. Vehicles do not float.
 
 `C` crouches and `Z` lies down. Both are toggles, and Space gets you up again. Lower is slower, steadier and a smaller target. Jump at a low wall or an open window to climb over it.
 
@@ -124,7 +130,8 @@ The game picks touch controls and lighter graphics by itself when a finger is th
 | Weapon boxes, Med box | Switch weapon, heal |
 | Low figure, flat figure | Crouch, lie down. Tap again to get up |
 | Item card | Pick up the nearest item |
-| Small map | Open the full map |
+| Small map | Open the full map. Drag to move it, pinch to zoom |
+| Jump, crouch in water | Come up, dive |
 
 **Customize controls** in Settings, also reachable from the menu during a match, moves, resizes and fades every control and switches between right- and left-handed. A control dropped on the map, the weapon panel or another control slides to the nearest free place. Upright and sideways each keep their own layout. Layouts are saved on the device; Reset followed by Save brings back the defaults.
 

@@ -535,3 +535,53 @@ export function wayside(b: Builder, kind: number, dusty: boolean) {
 export const circle = (n: number, r: number, f: (x: number, z: number, a: number, i: number) => void) => { for (let i = 0; i < n; i++) { const a = (i / n) * TAU; f(Math.cos(a) * r, Math.sin(a) * r, a, i); } };
 /** Two crossed containers, one on top of the other. */
 export function stack(b: Builder, x: number, z: number) { container(b.at(x, z), 0x8b4d3b); container(b.at(x, z, 0.35).up(2.62), 0x6d7a68); }
+/** Container port or river docks: stacks, two sheds and room to drive between them. */
+export function port(b: Builder) {
+  hangar(b.at(-14, -14), 0x8fa0a6, true); hangar(b.at(14, 15, Math.PI), 0x9c5a45); block(b.at(16, -16, Math.PI), "brick", 0xd9d0c4);
+  stack(b, -16, 8); stack(b, -8, 17); stack(b, 1, 3); container(b.at(-20, 20, 1.5), 0xb08a3f); container(b.at(4, -6, 0.1), 0x3f6478); container(b.at(-4, 9, 1.57), 0x59724f);
+  truck(b, 9, 0, 0.2); crates(b.at(-6, -3)); crates(b.at(22, 2)); barrel(b, 0, -14); barrel(b, 0.8, -14.4); lamp(b, 6, -11); lamp(b, -11, 1); sandbags(b, 20, -5, 0.2);
+  b.park(8, 6, 1.5); b.park(-2, -20, 0);
+}
+/** Turbine hall, tanks and an office. */
+export function plant(b: Builder) {
+  hangar(b.at(-7, -9), 0x9a8f7a, true); block(b.at(13, 9, -Math.PI / 2), "concrete", 0xc9ccc6);
+  for (const [x, z] of [[-14, 11], [-8, 13], [12, -13]]) { b.prop("silo", x, 0, z); b.cyl(x, 0, z, 2.4, 9.5); }
+  for (const z of [6, 7.2]) b.box(0, 2.6, z, 16, 0.4, 0.4, "metal", 0x8a8f88, { solid: false }); for (const x of [-6, 0, 6]) b.box(x, 0, 6.6, 0.25, 2.8, 1.8, "metal", 0x6b7f78);
+  container(b.at(1, 14, 0.1), 0x59724f); crates(b.at(3, -1)); barrier(b, -1, 2, 0.6); truck(b, 14, -4, 1.4); b.prop("mast", -17, 0, 4); b.hid(-17, 0, 4, 1.2, 18, 1.2);
+}
+/** A lone building or two at the edge of the map, for whoever goes that far. */
+export function outpost(b: Builder, kind: number, dusty: boolean) {
+  if (kind === 0) { bunker(b.at(-5, 2)); tower(b.at(9, -4, 0.4)); sandbags(b, -3, -7, 0.1); container(b.at(7, 8, 0.4), 0x6d7a68); }
+  else if (kind === 1) { shed(b.at(-3, 4, 0.05)); stack(b, 9, 4); crates(b.at(2, -5)); car(b, -9, -5, 0.4, 0x6f6a48); }
+  else if (kind === 2) { if (dusty) mudhouse(b.at(-4, 2, 0.1), 10, 7.5); else house(b.at(-4, 2, 0.1), 10, 7.4); hide(b.at(8, 6, -2)); logs(b, 7, -4, 0.4); well(b, -9, -8); }
+  else { block(b.at(-4, 2, 0.05), dusty ? "concrete" : "brick", dusty ? 0xe0c9a0 : 0xd9d0c4); ruin(b.at(9, 3, 1.5), 9, 6); barrier(b, 5, -7, 0.4); }
+  b.park(1, -11, Math.PI / 2);
+}
+/**
+ * A long road bridge along local x from 0 to `len`, its deck at height 0. Walls along both sides give cover, wrecks and
+ * sandbags break up the view, and a lane always stays open for vehicles.
+ */
+export const BRIDGE_W = 10;
+export function bridge(b: Builder, len: number, deep: number, truss: boolean) {
+  const r = b.rng, W = BRIDGE_W, n = Math.max(2, Math.round(len / 9)), s = len / n, edge = W / 2 - 0.15, dark = 0x74746f, pale = 0xc2beb2, steel = 0x5f7a72;
+  for (let i = 0; i < n; i++) {
+    const x = (i + 0.5) * s;
+    b.box(x, -0.9, 0, s, 0.94, W, "concrete", dark);
+    b.box(x, 0.03, 0, s * 0.42, 0.03, 0.16, "plaster", 0xe8e2cf, { solid: false });
+    for (const q of [-1, 1]) {
+      b.box(x, -1.05, q * edge, s, 2.05, 0.3, "concrete", pale); b.box(x, 1, q * edge, s, 0.1, 0.46, "concrete", 0xd2cec2, { solid: false });
+      if (truss) {
+        b.box(i * s + 0.15, 0.9, q * (edge + 0.02), 0.32, 5.1, 0.32, "metal", steel); b.box(x, 5.9, q * (edge + 0.02), s, 0.36, 0.36, "metal", steel);
+        b.box(x, 3.3, q * (edge + 0.02), s, 0.16, 0.16, "metal", steel);
+      }
+    }
+    if (truss) b.box(i * s + 0.15, 5.9, 0, 0.28, 0.32, W, "metal", steel);
+    else if (i % 3 === 1) lamp(b, x, (i % 2 ? 1 : -1) * (edge - 0.45), i % 2 ? Math.PI : 0);
+    // piers stand in the river bed
+    if (i && i % 2 === 0) { b.box(i * s, -deep, 0, 1.7, deep - 0.9, W - 2.4, "concrete", 0xaaa69a); b.box(i * s, -1.9, 0, 2.3, 1, W - 0.8, "concrete", pale); }
+  }
+  for (let x = 16, side = r.pick([-1, 1]); x < len - 14; x += r.range(17, 26), side = -side) {
+    const k = r.int(4), z = side * 3.4;
+    if (k === 0) car(b, x, z, r.range(-0.25, 0.25), r.pick([0x7d3b32, 0x3d5566, 0x8a8474, 0x4f5b46])); else if (k === 1) sandbags(b, x, z, Math.PI / 2, 3); else if (k === 2) barrier(b, x, z, Math.PI / 2 + r.range(-0.2, 0.2)); else crates(b.at(x, side * 3.6, side > 0 ? 0 : Math.PI));
+  }
+}

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { LOAD_GRACE_MS, MAPS, MAX_PLAYERS, MODES, TEAM_NAMES } from "@dropzone/shared";
+import { LOAD_GRACE_MS, MAPS, MAP_SIZES, MAX_PLAYERS, MODES, TEAM_NAMES } from "@dropzone/shared";
 import { enterGameView, useTouch } from "@/lib/device";
 import { net } from "@/lib/net";
 import { useGame } from "@/stores/game";
@@ -31,7 +31,7 @@ export default function Lobby() {
   const me = useGame((s) => s.me);
   const go = useGame((s) => s.go);
   // A phone that never finishes loading must not hold the room up for good. The server waits as long as this.
-  const slow = lobby?.players.filter((p) => p.connected && !p.loaded) ?? [], slowKey = `${lobby?.map}:${slow.map((p) => p.id)}`;
+  const slow = lobby?.players.filter((p) => p.connected && !p.loaded) ?? [], slowKey = `${lobby?.map}${lobby?.size}:${slow.map((p) => p.id)}`;
   const [patient, setPatient] = useState(true);
   useEffect(() => { setPatient(true); const t = setTimeout(() => setPatient(false), LOAD_GRACE_MS + 500); return () => clearTimeout(t); }, [slowKey]);
   if (!lobby) return null;
@@ -58,7 +58,7 @@ export default function Lobby() {
         </div>
         <div className="flex min-w-0 flex-1 flex-col justify-center px-6 short:px-4 tall:hidden">
           <p className="truncate font-display text-3xl font-bold uppercase leading-none short:text-xl short:leading-none">{mode.name}</p>
-          <p className="mt-1 truncate leading-tight text-ash short:mt-0 short:text-sm">{MAPS[lobby.map].name}, {mode.teams ? "two teams" : "everyone for themselves"}</p>
+          <p className="mt-1 truncate leading-tight text-ash short:mt-0 short:text-sm">{MAPS[lobby.map].name}, {MAP_SIZES[lobby.size].name.toLowerCase()} map, {mode.teams ? "two teams" : "everyone for themselves"}</p>
         </div>
         <nav className="flex items-center gap-2 px-4 [&_.btn]:h-11 [&_.btn]:px-4 short:gap-1.5 short:px-3 short:[&_.btn]:h-10 short:[&_.btn]:px-3 short:[&_.btn]:text-base tall:ml-auto tall:py-2">
           <Btn onClick={() => go("settings")}>Settings</Btn>
@@ -77,7 +77,7 @@ export default function Lobby() {
 
       {/* map, and the button that matters */}
       <aside className="row-span-2 flex flex-col justify-end gap-3 overflow-y-auto p-5 touch:p-3 touch:pb-[calc(var(--sb)+12px)] touch:pr-[calc(var(--sr)+12px)] short:gap-2 tall:fixed tall:inset-x-0 tall:bottom-0 tall:z-10 tall:bg-ink" aria-label="Map and start">
-        <div className="panel p-4 short:p-2 tall:hidden"><MapCard value={lobby.map} onPick={host ? (map) => net.send("settings", { map }) : undefined} /></div>
+        <div className="panel p-4 short:p-2 tall:hidden"><MapCard value={lobby.map} size={lobby.size} onPick={host ? (p) => net.send("settings", p) : undefined} /></div>
         <div>
           <p className="mb-2 flex justify-between bg-ink/75 px-3 py-0.5 font-display text-xl font-semibold tabular-nums short:mb-1 short:text-base" data-testid="ready-count"><span>{ready} of {here.length} ready</span>{lobby.minPlayers > 1 && <span className="text-ash">{lobby.minPlayers} needed</span>}</p>
           {host

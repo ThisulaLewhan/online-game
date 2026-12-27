@@ -1,22 +1,26 @@
 "use client";
 
-import { MODES, TEAM_NAMES } from "@dropzone/shared";
+import { DOWN_HP, MAX_HP, MODES, TEAM_NAMES } from "@dropzone/shared";
 import { useGame, type Hud } from "@/stores/game";
 import { TEAM_COLORS } from "../screens/MatchSetup";
 import { SLOT_COLORS } from "../ui";
 
-/** Live standings of the arena modes. */
+/** Right under the map: team mates with their health first, then everyone else with their score. */
 export function Leaderboard({ hud, touch }: { hud: Hud; touch: boolean }) {
   const me = useGame((s) => s.me);
-  const teams = MODES[hud.mode].teams;
+  const { teams } = MODES[hud.mode], mine = hud.ranks.find((r) => r.id === me)?.team;
+  let list = teams ? [...hud.ranks.filter((r) => r.team === mine), ...hud.ranks.filter((r) => r.team !== mine)] : hud.ranks;
+  // A phone has room for three lines between the map and the controls.
+  if (touch) list = teams ? list.filter((r) => r.team === mine).slice(0, 3) : list.length > 3 ? [...list.slice(0, 3 - Number(list.findIndex((r) => r.id === me) > 2)), ...list.filter((r, i) => r.id === me && i > 2)] : list;
   return (
-    <ol data-testid="ranks" className="w-56 bg-ink/60 py-1 touch:w-[min(7.4rem,calc(50vw-var(--sl)-232px))] tall:w-[7.4rem]">
-      {hud.ranks.map((p, i) => (
-        <li key={p.id} className={`flex items-center gap-2 px-3 text-lg leading-7 touch:gap-1 touch:px-1.5 touch:text-sm touch:leading-5 ${p.id === me ? "bg-bone/20 font-bold" : "font-medium"} ${p.alive ? "" : "opacity-55"}`}>
-          {!touch && <span className="w-4 text-ash tabular-nums">{i + 1}</span>}
-          <i className="h-4 w-1.5 shrink-0 touch:h-3" style={{ background: teams ? TEAM_COLORS[p.team] : SLOT_COLORS[p.slot] }} />
-          <span className="min-w-0 flex-1 truncate">{p.name}</span>
-          <span className="tabular-nums">{p.score}</span>
+    <ol data-testid="ranks" className="w-full bg-ink/65 py-0.5 touch:py-0">
+      {list.map((p) => (
+        <li key={p.id} className={`relative flex items-center gap-2 px-2 text-lg leading-7 touch:gap-1 touch:px-1 touch:text-xs touch:leading-[17px] ${p.id === me ? "bg-bone/20 font-bold" : "font-medium"} ${p.alive ? "" : "opacity-50"}`}>
+          <i className="h-4 w-1.5 shrink-0 touch:h-2.5 touch:w-1" style={{ background: teams ? TEAM_COLORS[p.team] : SLOT_COLORS[p.slot] }} />
+          <span className={`min-w-0 flex-1 truncate ${p.alive ? "" : "line-through"}`}>{p.name}</span>
+          {p.down && <span className="text-base text-ember touch:text-xs">Down</span>}
+          <span className="tabular-nums" aria-label={`Score ${p.score}`}>{p.score}</span>
+          {p.hp !== null && p.alive && <span className="absolute inset-x-0 bottom-0 h-[3px] bg-ink/70 touch:h-0.5" role="meter" aria-label={`Health of ${p.name}`} aria-valuenow={p.hp} aria-valuemin={0} aria-valuemax={MAX_HP}><span className={`block h-full ${p.down || p.hp <= MAX_HP * 0.3 ? "bg-blood" : "bg-[#a9d06a]"}`} style={{ width: `${Math.min(100, (p.hp / (p.down ? DOWN_HP : MAX_HP)) * 100)}%` }} /></span>}
         </li>
       ))}
     </ol>

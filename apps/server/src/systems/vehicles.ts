@@ -1,5 +1,5 @@
 import {
-  STEP_DT, VEHICLES, VEHICLE_IDS, canReach, driveSpeed, driveStep, lerp, newDrive, newHull, seatAt, setHull, wrapAngle,
+  BREATH_S, STEP_DT, VEHICLES, VEHICLE_IDS, canReach, driveSpeed, driveStep, lerp, newDrive, newHull, seatAt, setHull, wrapAngle,
   type Box, type DriveState, type Rng, type VehicleDef, type World, type ZoneCircle,
 } from "@dropzone/shared";
 import { VehicleState, type RoomState } from "../schemas/state";
@@ -127,7 +127,7 @@ export class Garage {
   carry(c: Combatant, v: Vehicle) {
     const [x, y, z] = v.seatPos(c.state.seat), m = c.move;
     m.x = x; m.y = y; m.z = z; m.vx = v.drive.vx; m.vy = 0; m.vz = v.drive.vz;
-    m.grounded = true; m.stance = 1; m.vault = m.cool = 0; m.climb = false; m.impact = 0;
+    m.grounded = true; m.stance = 1; m.vault = m.cool = 0; m.climb = m.swim = false; m.air = BREATH_S; m.impact = 0;
   }
   /** Steps out on whichever side has room, the driver's first. */
   leave(c: Combatant) {

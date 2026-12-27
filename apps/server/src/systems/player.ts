@@ -44,6 +44,8 @@ export class Combatant {
   downBy: Combatant | null = null;
   downWith: KillCause = "bleed";
   bleed = 0;
+  /** milliseconds without air not paid for yet */
+  drown = 0;
   /** when a vehicle may run them over again */
   bumped = 0;
   /** when this player was last asked to load a map */
@@ -71,7 +73,7 @@ export class Combatant {
     this.inv = emptyInventory();
     this.queue = [];
     this.past = [];
-    this.buttons = this.nextFire = this.reloadUntil = this.healUntil = this.safeUntil = this.budget = this.nextThrow = this.nextHelp = this.bleed = this.bumped = 0;
+    this.buttons = this.nextFire = this.reloadUntil = this.healUntil = this.safeUntil = this.budget = this.nextThrow = this.nextHelp = this.bleed = this.bumped = this.drown = 0;
     this.busy = this.downBy = null;
     this.shun.clear();
     if (!back) { this.damage = 0; this.state.kills = this.state.deaths = this.state.score = 0; }
@@ -127,10 +129,11 @@ export class Combatant {
     else if (m.stance > 0.5) f |= FLAG.CROUCH;
     if (m.vault > 0) f |= FLAG.VAULT;
     if (m.climb) f |= FLAG.CLIMB;
+    if (m.swim) f |= FLAG.SWIM;
     if (m.down) f |= FLAG.DOWN;
     if (s.ride) f |= FLAG.RIDE;
     if (this.busy) f |= FLAG.BUSY;
-    if (b & BTN.AIM && !m.down && !m.climb && !(s.ride && s.seat === 0)) f |= FLAG.AIM;
+    if (b & BTN.AIM && !m.down && !m.climb && !m.swim && !(s.ride && s.seat === 0)) f |= FLAG.AIM;
     if (!s.ride && !m.climb && b & BTN.SPRINT && b & BTN.FWD && !(b & (BTN.AIM | BTN.CROUCH | BTN.PRONE)) && m.stance < 0.5) f |= FLAG.SPRINT;
     if (m.grounded) f |= FLAG.GROUND;
     if (this.reloadUntil) f |= FLAG.RELOAD;

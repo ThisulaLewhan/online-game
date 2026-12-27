@@ -17,7 +17,7 @@ export const LOBBY_RECONNECT_S = 20;
 export const MATCH_RECONNECT_S = 45;
 
 /** Bumped whenever client and server must be deployed together. */
-export const PROTOCOL = 4;
+export const PROTOCOL = 5;
 
 export const MAX_HP = 150;
 /** Share of a body hit a vest takes, and of a head hit a helmet takes, until it is used up. */
@@ -36,11 +36,17 @@ export const CROUCH_HEIGHT = 1.28;
 export const PRONE_HEIGHT = 0.7;
 export const STEP_HEIGHT = 0.45;
 
-export const MAP_SIZE = 1000;
-export const MAP_HALF = MAP_SIZE / 2;
-export const GRID_N = 321;
-export const CELL = MAP_SIZE / (GRID_N - 1);
+/** Ground of each map size: metres from edge to edge, and height samples along it. */
+export const GRID = { S: { span: 600, n: 241 }, L: { span: 1600, n: 501 } } as const;
 export const WATER_LEVEL = 0;
+/** A swimmer's feet hang this far below the surface. Shallower water is waded through. */
+export const SWIM_FLOAT = 1.45;
+export const SWIM_DEPTH = 1.25;
+/** Seconds without air before drowning starts, and what it then costs per second. */
+export const BREATH_S = 20;
+export const DROWN_DPS = 14;
+/** Royale modes: share of the first wait that passes before the next safe zone is shown. */
+export const ZONE_REVEAL = 0.5;
 
 export const DROP_HEIGHT = 230;
 export const COUNTDOWN_MS = 4000;

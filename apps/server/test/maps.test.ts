@@ -1,6 +1,6 @@
 import type { ChildProcess } from "node:child_process";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { BTN, FLAG, MAPS, MAP_IDS, MAX_HP, WEAPONS, heightOf, stanceOf, getWorld, type GameModeId, type MapId, type MatchSettings } from "@dropzone/shared";
+import { BTN, FLAG, MAP_IDS, layoutOf, type MapSize, MAX_HP, WEAPONS, heightOf, stanceOf, getWorld, type GameModeId, type MapId, type MatchSettings } from "@dropzone/shared";
 import { Combatant, soak } from "../src/systems/player";
 import { Bot, sleep, startServer, until } from "./harness";
 
@@ -29,12 +29,18 @@ it.concurrent("a new map has to be loaded by everyone before the host can start"
   await until(() => guest.state.map === "urban" && !guest.me.loaded);
   expect(guest.state.area).toBe(3);
   host.loaded();
-  guest.room.send("loaded", "island");
+  guest.room.send("loaded", "island-L"); guest.room.send("loaded", "urban-S");
   host.room.send("start");
   await until(() => host.notices.length);
   expect(host.notices[0]).toBe("Guest is still loading the map");
   guest.loaded();
   await until(() => guest.me.loaded);
+  // The other size of the same map is another map.
+  host.room.send("settings", { size: "S" });
+  await until(() => guest.state.size === "S" && !guest.me.loaded && !host.me.loaded);
+  expect(guest.state.area).toBe(3); expect(guest.world.map.radius).toBeLessThan(300);
+  host.loaded(); guest.loaded();
+  await until(() => guest.me.loaded && host.me.loaded);
   host.room.send("start");
   await until(() => guest.state.phase === "countdown");
   await leave([host, guest]);
@@ -55,12 +61,12 @@ it.concurrent.each(PLAN)("%s plays %s to the end", async (map, mode, area) => {
   await leave(all);
 }, 190000);
 
-it.concurrent.each(MAP_IDS)("battle royale lands everyone and lays out loot on %s", async (map) => {
-  const all = await start(3, { map, mode: "blitz" });
+it.concurrent.each(MAP_IDS.flatMap((id) => [[id, "L"], [id, "S"]] as [MapId, MapSize][]))("battle royale lands everyone and lays out loot on %s %s", async (map, size) => {
+  const all = await start(3, { map, size, mode: "blitz" });
   expect(all[0].state.loot.size).toBeGreaterThan(100);
-  expect(all[0].state.zone.r).toBe(MAPS[map].radius);
+  expect(all[0].state.zone.r).toBe(layoutOf(map, size).radius);
   const loop = setInterval(() => all.forEach((b, i) => b.input(b.ack?.m === 0 ? 0 : BTN.FWD, i * 2)), 33);
-  try { await until(() => all.every((b) => b.ack!.m === 0 && b.ack!.g), 30000, "landing"); } finally { clearInterval(loop); }
+  try { await until(() => all.every((b) => b.ack!.m === 0 && (b.ack!.g || b.ack!.w)), 30000, "landing"); } finally { clearInterval(loop); }
   for (const b of all) { expect(b.ack!.y).toBeGreaterThanOrEqual(b.world.map.height(b.ack!.x, b.ack!.z) - 0.01); expect(b.me.hp).toBeGreaterThan(MAX_HP - 30); /* a landing is free, but someone may slide off a roof edge after it */ }
   await leave(all);
 }, 50000);
@@ -119,7 +125,7 @@ it("vests help the body, helmets help the head, and both wear out", () => {
 });
 
 it("keeps up with a 60 Hz player although server ticks come late, and works off a backlog", () => {
-  const world = getWorld("island"), spot = world.map.pois[0];
+  const world = getWorld("island", "S"), spot = world.map.pois[0];
   const c = new Combatant(null as any, {} as any);
   c.spawn(spot.x, world.map.height(spot.x, spot.z) + 1, spot.z, 0, 0);
   let sent = 0;

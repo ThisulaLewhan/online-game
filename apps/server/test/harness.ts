@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { Client, type Room } from "@colyseus/sdk";
 import {
-  BTN, MODES, ROOM_NAME, getWorld, shotOrigin,
+  BTN, MODES, ROOM_NAME, getWorld, mapKey, shotOrigin,
   type AckMsg, type InputTuple, type InvMsg, type KillMsg, type ResultMsg, type ShotMsg,
 } from "@dropzone/shared";
 
@@ -65,8 +65,8 @@ export class Bot {
   async create(o: object = {}) { this.bind(await new Client(this.url).create(ROOM_NAME, { nickname: this.name, ...o })); await until(() => this.me); this.loaded(); return this; }
   async join(code: string) { this.bind(await new Client(this.url).joinById(code, { nickname: this.name })); await until(() => this.me); this.loaded(); return this; }
   /** Tells the server this client has the chosen map ready, as the page does. */
-  loaded() { this.room.send("loaded", this.state.map); }
-  get world() { return getWorld(this.state.map); }
+  loaded() { this.room.send("loaded", mapKey(this.state.map, this.state.size)); }
+  get world() { return getWorld(this.state.map, this.state.size); }
   get state() { return this.room.state; }
   get me() { return this.state?.players?.get(this.room.sessionId); }
   get others(): any[] { return [...this.state.players.values()].filter((p: any) => p.id !== this.room.sessionId); }

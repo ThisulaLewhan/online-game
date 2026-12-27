@@ -101,6 +101,7 @@ export const RoomState = schema({
   code: t.string(),
   phase: t.string().default("lobby"),
   map: t.string().default("island"),
+  size: t.string().default("L"),
   mode: t.string().default("classic"),
   duration: t.uint8().default(20),
   target: t.uint8().default(0),

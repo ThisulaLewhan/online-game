@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { MAP_HALF, type Box, type Gable, type GameMap, type MatId, type Prop } from "@dropzone/shared";
+import { type Box, type Gable, type GameMap, type MatId, type Prop } from "@dropzone/shared";
 import { Geo } from "./geo";
 import type { TexName, Textures } from "./textures";
 
@@ -93,7 +93,6 @@ export function surfacesOf(map: GameMap): Set<TexName> {
   return out;
 }
 
-const AREA = 88, HALF = MAP_HALF + 20;
 /** Furniture and trim that nobody can make out from far away. */
 const SMALL = new Set(["bed", "table", "shelf", "sofa", "barrel"]);
 
@@ -102,6 +101,7 @@ const SMALL = new Set(["bed", "table", "shelf", "sofa", "barrel"]);
  * live in separate meshes that `update` switches off with distance.
  */
 export function* makeStructures(map: GameMap, tex: Textures, detailRange: number) {
+  const AREA = map.size === "L" ? 116 : 88, HALF = map.grid.half + 20;
   const group = new THREE.Group(), details: { mesh: THREE.Mesh; x: number; z: number; r: number }[] = [];
   const area = (x: number, z: number) => `${Math.floor((x + HALF) / AREA)},${Math.floor((z + HALF) / AREA)}`;
   const bufs = new Map<string, Buf>();

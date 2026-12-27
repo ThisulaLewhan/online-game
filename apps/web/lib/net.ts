@@ -221,8 +221,8 @@ class Net {
     const s = this.state;
     if (!s?.players) return;
     const players = [...s.players.values()].map(({ id, name, slot, ready, connected, loaded, team }) => ({ id, name, slot, ready, connected, loaded, team }));
-    const { map, mode, minPlayers, duration, target, respawn, area, weapons, shrink } = s;
-    const lobby: LobbyInfo = { code: s.code, phase: s.phase, map, mode, minPlayers, duration, target, respawn, area, weapons, shrink, hostId: s.hostId, players };
+    const { map, size, mode, minPlayers, duration, target, respawn, area, weapons, shrink } = s;
+    const lobby: LobbyInfo = { code: s.code, phase: s.phase, map, size, mode, minPlayers, duration, target, respawn, area, weapons, shrink, hostId: s.hostId, players };
     const k = JSON.stringify(lobby);
     if (k === this.lobbyKey) return;
     this.lobbyKey = k;

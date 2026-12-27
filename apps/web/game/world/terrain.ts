@@ -1,14 +1,12 @@
 import * as THREE from "three";
-import { CELL, GRID_N, MAP_HALF, MAP_SIZE, type GameMap } from "@dropzone/shared";
+import { type GameMap } from "@dropzone/shared";
 import type { QualitySpec } from "@/stores/settings";
 import { time as grassTime } from "./env";
 import { TERRAIN_LAYERS, noiseGLSL, type Textures } from "./textures";
 import { HAZE, type Theme } from "./themes";
 
-const CHUNKS = 8;
-
 export function makeTerrain(map: GameMap, tex: Textures, mask: THREE.Texture, q: QualitySpec, theme: Theme) {
-  const N = GRID_N, H = map.heights, group = new THREE.Group();
+  const { n: N, cell: CELL, half: MAP_HALF, span } = map.grid, CHUNKS = map.size === "L" ? 10 : 8, H = map.heights, group = new THREE.Group();
   const at = (x: number, z: number) => H[Math.min(N - 1, Math.max(0, z)) * N + Math.min(N - 1, Math.max(0, x))];
   const mat = new THREE.MeshStandardMaterial({ roughness: 0.96, metalness: 0 });
   mat.onBeforeCompile = (s) => {
@@ -34,7 +32,7 @@ export function makeTerrain(map: GameMap, tex: Textures, mask: THREE.Texture, q:
         }`)
       .replace("#include <map_fragment>", `
         vec2 dx = dFdx(vWp.xz), dy = dFdy(vWp.xz);
-        vec3 mk = texture2D(tMask, vWp.xz/${MAP_SIZE.toFixed(1)}+0.5).rgb;
+        vec3 mk = texture2D(tMask, vWp.xz/${span.toFixed(1)}+0.5).rgb;
         float n1 = vnoise(vWp.xz*0.05), n2 = vnoise(vWp.xz*0.31), n3 = vnoise(vWp.xz*1.7);
         float slope = 1.0 - normalize(vWn).y;
         float jag = (n2-0.5)*0.35 + (n3-0.5)*0.25;
@@ -82,21 +80,21 @@ export function makeTerrain(map: GameMap, tex: Textures, mask: THREE.Texture, q:
         normal = normalize((viewMatrix*vec4(wn,0.0)).xyz);`)
       .replace("#include <aomap_fragment>", "reflectedLight.indirectDiffuse *= gShade; reflectedLight.indirectSpecular *= gShade*gShade;");
   };
-  mat.customProgramCacheKey = () => `terrain-${q.terrainNormals}-${TERRAIN_LAYERS.length}`;
+  mat.customProgramCacheKey = () => `terrain-${q.terrainNormals}-${TERRAIN_LAYERS.length}-${span}`;
 
   const n = (N - 1) / CHUNKS;
   for (let cz = 0; cz < CHUNKS; cz++) for (let cx = 0; cx < CHUNKS; cx++) {
     const v = n + 1, pos = new Float32Array(v * v * 3), nor = new Float32Array(v * v * 3), fo = new Float32Array(v * v * 2);
-    let high = -99;
+    let high = -99, swims = false;
     for (let j = 0; j < v; j++) for (let i = 0; i < v; i++) {
       const gx = cx * n + i, gz = cz * n + j, k = j * v + i, y = at(gx, gz);
-      high = Math.max(high, y);
+      high = Math.max(high, y); swims ||= Math.hypot(gx * CELL - MAP_HALF, gz * CELL - MAP_HALF) < map.radius + 30;
       pos.set([gx * CELL - MAP_HALF, y, gz * CELL - MAP_HALF], k * 3);
       const dx = (at(gx + 1, gz) - at(gx - 1, gz)) / (2 * CELL), dz = (at(gx, gz + 1) - at(gx, gz - 1)) / (2 * CELL), l = Math.hypot(dx, 1, dz);
       nor.set([-dx / l, 1 / l, -dz / l], k * 3);
       fo.set([map.forest[gz * N + gx], map.pad[gz * N + gx]], k * 2);
     }
-    if (high < -8) continue; // open sea bed is never visible
+    if (high < -8 && !swims) continue; // nobody gets to see the open sea bed
     const idx: number[] = [];
     // Diagonal matches sampleGrid() in the shared map code.
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const a = j * v + i, b = a + 1, c = a + v, d = c + 1; idx.push(a, c, b, b, c, d); }
@@ -115,7 +113,7 @@ export function makeTerrain(map: GameMap, tex: Textures, mask: THREE.Texture, q:
 /** Hills past the edge of the grid, stitched to its border so the horizon is never a straight line. */
 export function makeBeyond(map: GameMap, theme: Theme) {
   if (!theme.beyond) return null;
-  const N = GRID_N, edge: [number, number][] = [];
+  const { n: N, cell: CELL, half: MAP_HALF } = map.grid, edge: [number, number][] = [];
   for (let i = 0; i < N - 1; i++) edge.push([i, 0]);
   for (let i = 0; i < N - 1; i++) edge.push([N - 1, i]);
   for (let i = N - 1; i > 0; i--) edge.push([i, N - 1]);
@@ -135,7 +133,7 @@ export function makeBeyond(map: GameMap, theme: Theme) {
 }
 
 /** Real blades around the camera. Instances wrap as the camera moves, so the field is endless but cheap. */
-export function makeGrass(heightTex: THREE.Texture, mask: THREE.Texture, count: number, range: number, theme: Theme) {
+export function makeGrass({ span, n: N, cell }: GameMap["grid"], heightTex: THREE.Texture, mask: THREE.Texture, count: number, range: number, theme: Theme) {
   const g = new THREE.InstancedBufferGeometry();
   const pos: number[] = [], tip: number[] = [];
   let seed = 11;
@@ -168,12 +166,12 @@ export function makeGrass(heightTex: THREE.Texture, mask: THREE.Texture, count: 
       .replace("#include <begin_vertex>", `
         float S = ${(range * 2).toFixed(1)};
         vec2 w = uCam.xz + mod(aOff.xy - uCam.xz, S) - S*0.5;
-        vec2 uv = w/${MAP_SIZE.toFixed(1)}+0.5;
+        vec2 uv = w/${span.toFixed(1)}+0.5;
         // vertices of the height grid sit on texel centres
-        vec2 huv = (uv*${(GRID_N - 1).toFixed(1)}+0.5)/${GRID_N.toFixed(1)};
+        vec2 huv = (uv*${(N - 1).toFixed(1)}+0.5)/${N.toFixed(1)};
         float y = texture2D(uH, huv).r; vec3 mk = texture2D(uM, uv).rgb;
-        float e = 1.0/${GRID_N.toFixed(1)};
-        float sl = length(vec2(texture2D(uH, huv+vec2(e,0.0)).r-y, texture2D(uH, huv+vec2(0.0,e)).r-y))/${CELL.toFixed(2)};
+        float e = 1.0/${N.toFixed(1)};
+        float sl = length(vec2(texture2D(uH, huv+vec2(e,0.0)).r-y, texture2D(uH, huv+vec2(0.0,e)).r-y))/${cell.toFixed(2)};
         float patchy = vnoise(w*0.23), lush = vnoise(w*0.05);
         float d = distance(w, uCam.xz);
         float k = aOff.w*smoothstep(S*0.5, S*0.36, d)*step(mk.b,0.3)*smoothstep(0.62,0.4,sl)*smoothstep(uLv.x-0.5,uLv.x+0.3,y)*smoothstep(uLv.y+1.0,uLv.y-6.0,y)*smoothstep(0.08,0.36,patchy)*mix(0.75,1.35,lush);
@@ -190,6 +188,7 @@ export function makeGrass(heightTex: THREE.Texture, mask: THREE.Texture, count: 
       // Both faces take light from above; a thin blade has no dark side.
       .replace("#include <normal_fragment_begin>", "vec3 normal = normalize((viewMatrix*vec4(0.0,1.0,0.0,0.0)).xyz); vec3 nonPerturbedNormal = normal;");
   };
+  mat.customProgramCacheKey = () => `grass-${span}-${range}`;
   const m = new THREE.Mesh(g, mat);
   m.frustumCulled = false; m.receiveShadow = true;
   return { mesh: m, cam };

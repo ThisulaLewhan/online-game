@@ -1,9 +1,9 @@
 import { Room, ServerError, type Client } from "@colyseus/core";
 import {
   AMMO, ARENA_DPS, BLEED_PER_S, BOOMS, BTN, CAN_FUEL, CAN_HP, CHAMBER_MELEE, COUNTDOWN_MS, DOOR, DOOR_HP, DOWN_HP, DROPPED_MS, HEAL_AMOUNT, HEAL_MS, HOLD_MS, HOLD_RADIUS, LEAVE_KICKED, LOAD_GRACE_MS, LOBBY_RECONNECT_S, LONGEST_MATCH_MS, MATCH_RECONNECT_S, MAX_HP,
-  MAX_PLAYERS, MAX_REWIND_MS, MODE, MODES, PATCH_MS, REFUEL_MS, RESTOCK_MS, REVIVE_HP, REVIVE_MS, REVIVE_RANGE, RIDE_RANGE, SERVER_ERR, SMOKE_MS, SPAWN_SAFE_MS, STEP_DT, THROWS, TEAM_NAMES, TICK_HZ, WEAPONS, allowedGuns, blastAt, byRank, canReach, canUseDoor, cleanNickname, damageAt, driveSpeed, exposure, heightOf, nadeStep, throwFrom, zonePace,
-  dropPoint, fallDamage, goalOf, getWorld, gunLadder, isAmmo, isWeapon, makeRng, mergeSettings, pelletDirs, planZones, shotOrigin, spreadFor, zoneAt,
-  type AckMsg, type BoomKind, type BoomMsg, type DropWhat, type FireMsg, type KillCause, type Nade, type NadeMsg, type ThrowMsg, type UseMsg, type GameModeId, type GunId, type KillMsg, type MapId, type MatchSettings, type Phase, type ResultMsg, type ResultRow, type ShotMsg, type SpawnMsg, type World, type ZoneCircle,
+  MAX_PLAYERS, MAX_REWIND_MS, MODE, MODES, PATCH_MS, REFUEL_MS, RESTOCK_MS, REVIVE_HP, REVIVE_MS, REVIVE_RANGE, RIDE_RANGE, SERVER_ERR, SMOKE_MS, SPAWN_SAFE_MS, STEP_DT, SUNK, THROWS, TEAM_NAMES, TICK_HZ, WEAPONS, ZONE_STAGES, allowedGuns, blastAt, byRank, canReach, canUseDoor, cleanNickname, damageAt, driveSpeed, exposure, heightOf, nadeStep, throwFrom, zonePace,
+  DROWN_DPS, ZONE_REVEAL, dropPoint, fallDamage, goalOf, getWorld, mapKey, gunLadder, isAmmo, isWeapon, makeRng, mergeSettings, pelletDirs, planZones, shotOrigin, spreadFor, zoneAt,
+  type AckMsg, type BoomKind, type BoomMsg, type DropWhat, type FireMsg, type KillCause, type Nade, type NadeMsg, type ThrowMsg, type UseMsg, type GameModeId, type GunId, type KillMsg, type MapId, type MapSize, type MatchSettings, type Phase, type ResultMsg, type ResultRow, type ShotMsg, type SpawnMsg, type World, type ZoneCircle,
 } from "@dropzone/shared";
 import { PlayerState, HoldState, RoomState, SmokeState, ZoneState } from "../schemas/state";
 import { arenaCircle, arenaZone, spawnPoint } from "../systems/arena";
@@ -73,7 +73,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
 
   private get now() { return performance.now() - this.opened; }
   private get phase() { return this.state.phase as Phase; }
-  private get world(): World { return this.room ?? getWorld(this.state.map as MapId); }
+  private get world(): World { return this.room ?? getWorld(this.state.map as MapId, this.state.size as MapSize); }
   private get mode() { return MODES[this.state.mode as GameModeId]; }
   private isHost(c: Client) { return c.sessionId === this.state.hostId; }
 
@@ -146,12 +146,12 @@ export class BattleRoom extends Room<{ state: RoomState }> {
   }
 
   private get settings(): MatchSettings {
-    const { map, mode, minPlayers, duration, target, respawn, area, weapons, shrink } = this.state;
-    return { map: map as MapId, mode: mode as GameModeId, minPlayers, duration, target, respawn, area, weapons, shrink };
+    const { map, size, mode, minPlayers, duration, target, respawn, area, weapons, shrink } = this.state;
+    return { map: map as MapId, size: size as MapSize, mode: mode as GameModeId, minPlayers, duration, target, respawn, area, weapons, shrink };
   }
   private applySettings(raw: unknown) {
     const next = mergeSettings(this.settings, raw);
-    if (next.map !== this.state.map) for (const c of this.combatants.values()) { c.state.loaded = false; c.loadSince = this.now; }
+    if (next.map !== this.state.map || next.size !== this.state.size) for (const c of this.combatants.values()) { c.state.loaded = false; c.loadSince = this.now; }
     for (const k of Object.keys(next) as (keyof MatchSettings)[]) if (this.state[k] !== next[k]) (this.state as any)[k] = next[k];
   }
   private smallerTeam() {
@@ -170,9 +170,9 @@ export class BattleRoom extends Room<{ state: RoomState }> {
       const p = this.state.players.get(client.sessionId);
       if (p && this.phase === "lobby") p.ready = v === true;
     });
-    this.onMessage("loaded", (client, map: unknown) => {
+    this.onMessage("loaded", (client, key: unknown) => {
       const p = this.state.players.get(client.sessionId);
-      if (p && map === this.state.map) p.loaded = true;
+      if (p && key === mapKey(this.state.map as MapId, this.state.size as MapSize)) p.loaded = true;
     });
     this.onMessage("team", (client, t: number) => {
       const p = this.state.players.get(client.sessionId);
@@ -199,7 +199,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     /** Everything a knocked player cannot do. */
     const upright = (fn: (c: Combatant, m: any) => void) => playing((c, m) => { if (!c.move.down) fn(c, m); });
     this.onMessage("fire", upright((c, m) => this.fire(c, m)));
-    this.onMessage("reload", upright((c) => { if (!this.drives(c)) c.startReload(this.now); }));
+    this.onMessage("reload", upright((c) => { if (!this.drives(c) && !c.move.swim) c.startReload(this.now); }));
     this.onMessage("switch", upright((c, slot) => {
       if ((slot !== 0 && slot !== 1) || slot === c.inv.active) return;
       c.cancelActions();
@@ -226,7 +226,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     this.onMessage("throw", upright((c, m) => this.throwNade(c, m)));
     this.onMessage("use", playing((c, m) => this.use(c, m)));
     if (TESTING) this.onMessage("test", playing((c, m) => {
-      if (m.at) { const [x, y, z] = m.at; if (c.state.ride) this.garage.leave(c); Object.assign(c.move, { x, y, z, vx: 0, vy: 0, vz: 0, mode: MODE.GROUND, grounded: true, climb: false, vault: 0 }); c.remember(this.now); }
+      if (m.at) { const [x, y, z] = m.at; if (c.state.ride) this.garage.leave(c); Object.assign(c.move, { x, y, z, vx: 0, vy: 0, vz: 0, mode: MODE.GROUND, grounded: true, climb: false, swim: false, vault: 0 }); if (m.air !== undefined) c.move.air = m.air; c.remember(this.now); }
       if (m.inv) Object.assign(c.inv, m.inv);
       if (m.state) Object.assign(c.state, m.state);
       if (m.points) [this.state.teamA, this.state.teamB] = m.points;
@@ -329,7 +329,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
 
   private throwNade(c: Combatant, m: ThrowMsg) {
     const now = this.now, slot = m?.k === "frag" ? "frags" : m?.k === "smoke" ? "smokes" : null;
-    if (!slot || ![m.yaw, m.pitch, m.p].every(Number.isFinite) || c.move.mode !== MODE.GROUND || c.move.climb || this.drives(c) || now < c.nextThrow || !c.inv[slot]) return;
+    if (!slot || ![m.yaw, m.pitch, m.p].every(Number.isFinite) || c.move.mode !== MODE.GROUND || c.move.climb || c.move.swim || this.drives(c) || now < c.nextThrow || !c.inv[slot]) return;
     c.cancelActions();
     c.inv[slot]--; c.invDirty = true;
     c.nextThrow = now + 700; c.nextFire = Math.max(c.nextFire, now + 450);
@@ -423,7 +423,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
       if (!v.state.s0) this.crash(v, v.coast(this.world, ms));
       const d = v.drive, speed = Math.hypot(d.vx, d.vz);
       if (v.hp > 0 && v.hp < v.def.hp * BURN) this.hurtVehicle(v, (v.def.hp * 0.045 * ms) / 1000, null);
-      if (d.y < -1.6 && v.hp > 0) this.hurtVehicle(v, (v.def.hp * 0.2 * ms) / 1000, null);
+      if (d.y < SUNK && v.hp > 0) this.hurtVehicle(v, (v.def.hp * 0.2 * ms) / 1000, null);
       if (v.hp <= 0 && !v.state.wreck) { v.state.wreck = true; for (const id of v.seats()) { const c = id && this.combatants.get(id); if (c && !this.due.some((q) => q.v === v)) this.getOut(c); } }
       if (speed > RUN_OVER) {
         const c = Math.cos(d.yaw), s = Math.sin(d.yaw), driver = this.combatants.get(v.state.s0) ?? null;
@@ -467,7 +467,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     const rng = (this.rng = makeRng((Math.random() * 2 ** 32) >>> 0));
     s.phase = "countdown";
     s.startAt = this.now + COUNTDOWN_MS;
-    const world = (this.room = getWorld(s.map as MapId).fork());
+    const world = (this.room = getWorld(s.map as MapId, s.size as MapSize).fork());
     this.zones = planZones(rng, world.map.radius, (x, z) => world.map.height(x, z) > 1 && world.clear(x, z, 0.6, world.map.height(x, z) + 0.4, world.map.height(x, z) + 1.6));
     this.garage = new Garage(s, world);
     s.vehicles.clear(); s.doors.clear(); s.smokes.clear();
@@ -481,7 +481,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     this.litter = [];
     s.teamA = s.teamB = 0;
     s.endAt = s.duration && !mode.royale ? s.startAt + s.duration * 60000 * TIME_SCALE : 0;
-    if (mode.royale) { this.garage.scatter(rng, Math.round(6 + world.map.radius / 55)); scatterLoot(s, world, rng, mode.lootFill, this.guns); }
+    if (mode.royale) { this.garage.scatter(rng, Math.round(world.map.size === "L" ? 26 : 11)); scatterLoot(s, world, rng, mode.lootFill, this.guns); }
     else {
       this.arena = arenaCircle(world, s.area, rng); s.loot.clear();
       if (s.mode !== "chamber" && s.mode !== "gungame") this.garage.scatter(rng, 2, this.arena);
@@ -614,6 +614,10 @@ export class BattleRoom extends Room<{ state: RoomState }> {
           c.bleed += (BLEED_PER_S * ms) / 1000;
           if (c.bleed >= 4) { c.bleed -= 4; this.hurt(c, 4, null, "bleed", c.move.x, c.move.z); if (!c.state.alive) continue; }
         }
+        if (c.move.swim && (c.reloadUntil || c.healUntil)) c.cancelActions();
+        // Out of breath: it hurts once a second until they come up.
+        if (!c.move.swim || c.move.air > 0) c.drown = 0;
+        else if ((c.drown += ms) >= 1000) { c.drown -= 1000; this.hurt(c, DROWN_DPS, null, "water", c.move.x, c.move.z); if (!c.state.alive) continue; }
         if (c.reloadUntil && now >= c.reloadUntil) c.finishReload();
         if (c.healUntil && now >= c.healUntil) {
           c.healUntil = 0;
@@ -651,7 +655,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
       if (!c.state.alive || !c.state.connected) continue;
       const m = c.move;
       if (this.phase === "playing") {
-        const ack: AckMsg = { q: c.lastSeq, x: m.x, y: m.y, z: m.z, vx: m.vx, vy: m.vy, vz: m.vz, g: m.grounded, m: m.mode, c: m.stance, v: m.vault, k: m.cool, l: m.climb, d: m.down };
+        const ack: AckMsg = { q: c.lastSeq, x: m.x, y: m.y, z: m.z, vx: m.vx, vy: m.vy, vz: m.vz, g: m.grounded, m: m.mode, c: m.stance, v: m.vault, k: m.cool, l: m.climb, d: m.down, w: m.swim, a: m.air };
         if (this.drives(c)) ack.r = this.garage.of(c)?.drive;
         c.client.send("ack", ack);
       }
@@ -673,6 +677,9 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     const elapsed = s.phase === "playing" ? (now - this.started) / 1000 : 0;
     const z = mode.royale ? zoneAt(this.zones, elapsed, scale)
       : arenaZone(this.arena, s.mode === "survival" && s.shrink, elapsed, TIME_SCALE, (s.duration || 8) * 60, ARENA_DPS);
+    // Nobody is told where the first circle goes until part of the first wait is over.
+    const first = ZONE_STAGES[0].wait * scale * (1 - ZONE_REVEAL), hidden = mode.royale && !z.stage && !z.shrinking && z.endsIn > first;
+    if (hidden) { z.next = { x: z.x, z: z.z, r: z.r }; z.endsIn -= first; }
     const o = s.zone;
     o.x = z.x; o.z = z.z; o.r = z.r;
     o.nx = z.next.x; o.nz = z.next.z; o.nr = z.next.r;
@@ -693,7 +700,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     if (!Array.isArray(d) || d.length !== 3 || !d.every(Number.isFinite) || !Number.isFinite(m.t) || !Number.isInteger(m.s) || !Number.isFinite(m.yaw)) return;
     const len = Math.hypot(d[0], d[1], d[2]);
     if (len < 0.5 || len > 1.5) return;
-    if (c.move.mode !== 0 || c.move.climb || this.drives(c)) return;
+    if (c.move.mode !== 0 || c.move.climb || c.move.swim || this.drives(c)) return;
     // 60 ms of slack absorbs packets that bunch up; the average rate still holds.
     if (now < c.nextFire - 60) return;
     if (w.ammo && c.reloadUntil) return;
@@ -778,7 +785,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     const dealt = Math.min(s.hp, Math.max(1, Math.round(amount)));
     s.hp -= dealt;
     if (by && by !== c) { by.damage += dealt; if (c.healUntil) { c.healUntil = 0; c.invDirty = true; } }
-    c.client.send("damage", { dmg: dealt, x: fx, z: fz, src: src === "zone" || src === "fall" || src === "bleed" ? src : src in BOOMS ? "boom" : src === "crash" ? "fall" : "gun" });
+    c.client.send("damage", { dmg: dealt, x: fx, z: fz, src: src === "zone" || src === "fall" || src === "bleed" || src === "water" ? src : src in BOOMS ? "boom" : src === "crash" ? "fall" : "gun" });
     if (s.hp <= 0) {
       if (this.canGoDown(c)) this.knock(c, by, src, head > 0);
       // Whoever knocked a player down gets the credit, however it ends.

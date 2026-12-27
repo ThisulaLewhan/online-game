@@ -21,8 +21,8 @@ export const ALPHA: [number, number] = [0.25, 1];
 
 const p = (side: "l" | "r", x: number, y: number, size: number): Place => ({ side, x, y, size, alpha: 1 });
 const PHONE: Layout = {
-  stick: p("l", 88, 74, 116), fire: p("r", 124, 92, 80), fire2: p("l", 46, 204, 56), aim: p("r", 49, 141, 62), jump: p("r", 42, 64, 60), crouch: p("r", 194, 44, 52), prone: p("r", 194, 172, 50), reload: p("r", 202, 108, 52),
-  swap: p("r", 125, 168, 48), heal: p("l", 172, 196, 46), zoom: p("r", 46, 206, 50), breath: p("l", 112, 204, 50), loot: p("r", 202, 226, 50),
+  stick: p("l", 88, 74, 116), fire: p("r", 124, 92, 80), fire2: p("l", 46, 171, 56), aim: p("r", 49, 141, 62), jump: p("r", 42, 64, 60), crouch: p("r", 194, 44, 52), prone: p("r", 194, 172, 50), reload: p("r", 202, 108, 52),
+  swap: p("r", 125, 168, 48), heal: p("l", 172, 196, 46), zoom: p("r", 46, 206, 50), breath: p("l", 148, 146, 50), loot: p("r", 202, 226, 50),
   use: p("r", 170, 278, 44), frag: p("r", 248, 140, 46), smoke: p("r", 248, 80, 46),
 };
 const TABLET: Layout = Object.fromEntries(Object.entries(PHONE).map(([k, v]) => [k, { ...v, x: Math.round(v.x * 1.25 + 8), y: Math.round(v.y * 1.25 + 40), size: Math.round(v.size * 1.22) }])) as Layout;
@@ -55,11 +55,11 @@ function touches(a: ControlId, A: Box, b: ControlId, B: Box) {
 }
 const inside = (b: Box, f: Frame) => b.x >= 0 && b.y >= 0 && b.x + b.w <= f.w && b.y + b.h <= f.h;
 
-/** Parts of the screen that controls stay clear of: map, menu and bag, clock, weapons and health, and the middle where you aim. */
+/** Parts of the screen that controls stay clear of: map with the names under it, menu and bag, clock, weapons and health, and the middle where you aim. */
 export function reserved(f: Frame): Box[] {
   const mid = f.w / 2;
   return [
-    { x: 8, y: 6, w: 108, h: 108 },
+    { x: 8, y: 6, w: 108, h: 160 },
     { x: f.w - 56, y: 6, w: 48, h: 102 },
     { x: mid - 105, y: 6, w: 210, h: 32 },
     { x: mid - 104, y: f.h - 112, w: 208, h: 112 },

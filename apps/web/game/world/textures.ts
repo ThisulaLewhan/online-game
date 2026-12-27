@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { lerp } from "@dropzone/shared";
 
 export type TexName = "grass" | "forest" | "dirt" | "rock" | "sand" | "boulder" | "plaster" | "concrete" | "planks" | "corrugated" | "roof" | "brick" | "metal" | "bark";
 export const TERRAIN_LAYERS: TexName[] = ["grass", "forest", "dirt", "rock", "sand"];
@@ -70,19 +71,27 @@ export function groundMask(map: import("@dropzone/shared").GameMap, size: number
   c.fillStyle = "#000"; c.fillRect(0, 0, R, R);
   c.globalCompositeOperation = "lighter";
   c.lineCap = c.lineJoin = "round";
+  const streets = map.roads.filter((r) => r.length === 2), roads = map.roads.filter((r) => r.length > 2);
   for (const [w, a] of [[8.5, 0.3], [6.5, 0.35], [4.6, 0.35]]) {
     c.strokeStyle = `rgba(255,0,0,${a})`; c.lineWidth = w * k;
     const all = new Path2D();
-    for (const r of map.roads) r.forEach(([x, z], i) => (i ? all.lineTo((x + h) * k, (z + h) * k) : all.moveTo((x + h) * k, (z + h) * k)));
+    for (const r of roads) r.forEach(([x, z], i) => (i ? all.lineTo((x + h) * k, (z + h) * k) : all.moveTo((x + h) * k, (z + h) * k)));
     c.stroke(all);
   }
   c.strokeStyle = "rgb(0,0,255)"; c.lineWidth = 5.4 * k;
-  for (const r of map.roads) { c.beginPath(); r.forEach(([x, z], i) => (i ? c.lineTo((x + h) * k, (z + h) * k) : c.moveTo((x + h) * k, (z + h) * k))); c.stroke(); }
+  for (const r of roads) { c.beginPath(); r.forEach(([x, z], i) => (i ? c.lineTo((x + h) * k, (z + h) * k) : c.moveTo((x + h) * k, (z + h) * k))); c.stroke(); }
   c.strokeStyle = "rgba(255,0,0,0.62)"; c.lineWidth = 1.5 * k;
   for (const r of map.trails) { c.beginPath(); r.forEach(([x, z], i) => (i ? c.lineTo((x + h) * k, (z + h) * k) : c.moveTo((x + h) * k, (z + h) * k))); c.stroke(); }
-  if (map.id === "urban") for (let i = -5; i < 5; i++) { const p = ((i + 0.5) * 46 + h) * k; c.fillStyle = "rgb(255,0,255)"; c.fillRect(p - 4.6 * k, 0, 9.2 * k, R); c.fillRect(0, p - 4.6 * k, R, 9.2 * k); }
+  // City streets are straight, paved from edge to edge.
+  c.lineCap = "butt"; c.strokeStyle = "rgb(255,0,255)"; c.lineWidth = 9.2 * k;
+  for (const [a, b] of streets) { c.beginPath(); c.moveTo((a[0] + h) * k, (a[1] + h) * k); c.lineTo((b[0] + h) * k, (b[1] + h) * k); c.stroke(); }
+  // A road that takes a bridge leaves no trace on the river bed.
+  c.globalCompositeOperation = "source-over"; c.strokeStyle = "#000"; c.lineWidth = 13 * k;
+  for (const b of map.bridges) { const l = Math.hypot(b.bx - b.ax, b.bz - b.az), t = Math.min(0.4, 7 / l); c.beginPath(); c.moveTo((lerp(b.ax, b.bx, t) + h) * k, (lerp(b.az, b.bz, t) + h) * k); c.lineTo((lerp(b.bx, b.ax, t) + h) * k, (lerp(b.bz, b.az, t) + h) * k); c.stroke(); }
+  c.globalCompositeOperation = "lighter";
   const blob = (x: number, z: number, r: number, a: number) => {
-    const px = (x + h) * k, pz = (z + h) * k, g = c.createRadialGradient(px, pz, 0, px, pz, r * k);
+    const px = (x + h) * k, pz = (z + h) * k; if (r * k < 0.7) return;
+    const g = c.createRadialGradient(px, pz, 0, px, pz, r * k);
     g.addColorStop(0, `rgba(0,255,0,${a})`); g.addColorStop(1, "rgba(0,255,0,0)");
     c.fillStyle = g; c.fillRect(px - r * k, pz - r * k, r * k * 2, r * k * 2);
   };

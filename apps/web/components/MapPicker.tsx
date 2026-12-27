@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { MAPS, MAP_IDS, type MapId } from "@dropzone/shared";
+import { MAPS, MAP_IDS, MAP_SIZES, acrossOf, type MapId, type MapSize } from "@dropzone/shared";
 import { useGame } from "@/stores/game";
-import { Btn } from "./ui";
+import { Btn, Choice } from "./ui";
 
 /** Screenshots taken in the game itself by scripts/render-previews.mjs. */
 export function MapImage({ id, className = "" }: { id: MapId; className?: string }) {
@@ -12,7 +12,9 @@ export function MapImage({ id, className = "" }: { id: MapId; className?: string
 }
 
 /** The chosen map as everyone in the room sees it. */
-export function MapCard({ value, onPick }: { value: MapId; onPick?: (id: MapId) => void }) {
+type Pick = (p: { map?: MapId; size?: MapSize }) => void;
+const SIZE_OPTIONS = (Object.keys(MAP_SIZES) as MapSize[]).map((id) => ({ id, name: `${MAP_SIZES[id].name} (${id})` }));
+export function MapCard({ value, size, onPick }: { value: MapId; size: MapSize; onPick?: Pick }) {
   const [open, setOpen] = useState(false);
   const m = MAPS[value], loading = useGame((s) => s.mapLoading === value), loaded = useGame((s) => s.loaded), inRoom = useGame((s) => s.screen === "lobby");
   return (
@@ -24,17 +26,20 @@ export function MapCard({ value, onPick }: { value: MapId; onPick?: (id: MapId) 
       <div className="mt-3 flex items-start gap-3 short:mt-1.5 short:items-center short:gap-2">
         <div className="min-w-0 flex-1">
           <p className="font-display text-3xl font-bold uppercase leading-none short:text-xl short:leading-none" data-testid="map-name">{m.name}</p>
-          <p className={`mt-1 text-ash ${loading && inRoom ? "" : "short:hidden"}`}>{loading && inRoom ? `Loading, ${Math.round(loaded * 100)}%` : `${m.environment}. ${m.size}`}</p>
+          <p className={`mt-1 text-ash ${loading && inRoom ? "" : "short:hidden"}`}>{loading && inRoom ? `Loading, ${Math.round(loaded * 100)}%` : `${m.environment}. ${acrossOf(value, size)}`}</p>
         </div>
         <button type="button" className="min-h-11 shrink-0 px-1 font-display text-lg font-semibold underline underline-offset-4" onClick={() => setOpen(true)} data-testid="map-open">{onPick ? <>Change<span className="short:hidden"> map</span></> : "Details"}</button>
       </div>
-      {open && <MapDialog value={value} onPick={onPick} onClose={() => setOpen(false)} />}
+      <div className="mt-3 short:mt-1.5 short:[&_button]:h-10 short:[&_button]:px-1 short:[&_button]:text-base short:[&_legend]:hidden" data-testid="map-size">
+        {onPick ? <Choice label="Map size" value={size} options={SIZE_OPTIONS} onChange={(size) => onPick({ size })} /> : <p className="text-ash">Map size: <span className="text-bone">{MAP_SIZES[size].name}</span></p>}
+      </div>
+      {open && <MapDialog value={value} size={size} onPick={onPick} onClose={() => setOpen(false)} />}
     </div>
   );
 }
 
-function MapDialog({ value, onPick, onClose }: { value: MapId; onPick?: (id: MapId) => void; onClose: () => void }) {
-  const [look, setLook] = useState(value), m = MAPS[look];
+function MapDialog({ value, size: now, onPick, onClose }: { value: MapId; size: MapSize; onPick?: Pick; onClose: () => void }) {
+  const [look, setLook] = useState(value), [size, setSize] = useState(now), m = MAPS[look], across = acrossOf(look, size);
   useEffect(() => setLook(value), [value]);
   useEffect(() => {
     const k = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } };
@@ -50,11 +55,11 @@ function MapDialog({ value, onPick, onClose }: { value: MapId; onPick?: (id: Map
           <div className="mt-4 grid gap-x-12 gap-y-3 text-lg leading-snug lg:grid-cols-[1.1fr_1fr] touch:mt-2 touch:text-base short:hidden">
             <div>
               <p>{m.blurb}</p>
-              <p className="mt-2 text-ash">{m.environment}. {m.size}.</p>
+              <p className="mt-2 text-ash">{m.environment}. {across}.</p>
             </div>
             <ul className="tall:hidden">{m.features.map((f) => <li key={f} className="border-b border-line py-1 first:border-t">{f}</li>)}</ul>
           </div>
-          <p className="mt-1 hidden text-base leading-snug short:block">{m.blurb} <span className="text-ash">{m.size}.</span></p>
+          <p className="mt-1 hidden text-base leading-snug short:block">{m.blurb} <span className="text-ash">{across}.</span></p>
         </div>
       </div>
       <div className="flex w-80 shrink-0 flex-col border-l border-line bg-coal tall:w-full tall:border-l-0 tall:border-t touch:pr-[var(--sr)] short:w-72">
@@ -73,8 +78,9 @@ function MapDialog({ value, onPick, onClose }: { value: MapId; onPick?: (id: Map
             </li>
           ))}
         </ul>
+        {onPick && <div className="border-t border-line px-5 pt-4 touch:px-3 touch:pt-2 short:[&_legend]:hidden"><Choice label="Map size" value={size} options={SIZE_OPTIONS} onChange={setSize} /><p className="mt-2 leading-snug text-ash short:hidden">{MAP_SIZES[size].note}</p></div>}
         <div className="flex gap-3 p-5 touch:gap-2 touch:p-3 touch:pb-[calc(var(--sb)+12px)]">
-          {onPick && <Btn main className="flex-1 px-2" onClick={() => { if (look !== value) onPick(look); onClose(); }} data-testid="map-use">{look === value ? "Keep map" : "Use map"}</Btn>}
+          {onPick && <Btn main className="flex-1 px-2" onClick={() => { if (look !== value || size !== now) onPick({ map: look, size }); onClose(); }} data-testid="map-use">{look === value && size === now ? "Keep map" : "Use map"}</Btn>}
           <Btn className={onPick ? "px-4" : "flex-1"} onClick={onClose}>Close</Btn>
         </div>
       </div>

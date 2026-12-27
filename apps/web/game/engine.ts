@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import {
-  BTN, DOOR, FLAG, GRID_N, HEAL_MS, MAP_HALF, MAP_SIZE, MODE, MODES, PICKUP_RANGE, REVIVE_MS, REVIVE_RANGE, RIDE_RANGE, TEAM_NAMES, THROWS, VEHICLES, WEAPONS, canReach, canUseDoor, seatAt, byRank, clamp, goalOf, gunLadder, heightOf, lerp, loadWorld, pelletDirs, shotOrigin, smoothstep, spreadFor, stanceOf, stepSight, wrapAngle, zoomFov, MAX_HP, SIGHTS,
-  type DropWhat, type FireMsg, type MapId, type Phase, type SightId, type VehicleKind, type WeaponId,
+  BREATH_S, BTN, DOOR, FLAG, HEAL_MS, MODE, MODES, PICKUP_RANGE, REVIVE_MS, REVIVE_RANGE, RIDE_RANGE, TEAM_NAMES, THROWS, VEHICLES, WEAPONS, canReach, canUseDoor, seatAt, byRank, clamp, goalOf, gunLadder, heightOf, lerp, loadWorld, pelletDirs, shotOrigin, smoothstep, spreadFor, stanceOf, stepSight, submerged, wrapAngle, zoomFov, WATER_LEVEL, isMapSize, mapKey, MAX_HP, SIGHTS,
+  type DropWhat, type FireMsg, type MapId, type MapSize, type Phase, type SightId, type VehicleKind, type WeaponId,
 } from "@dropzone/shared";
 import { net, type NetPlayer, type NetState } from "@/lib/net";
 import { EMPTY_HUD, useGame, type Hud, type Use } from "@/stores/game";
@@ -17,19 +17,20 @@ import { session, type Car, type CarPose } from "./systems/session";
 import { VehicleView } from "./vehicles/vehicles";
 import { makeDoors } from "./world/doors";
 import { Post } from "./effects/post";
-import { makeEnvironment, makeSky, makeWater, paintSky, time } from "./world/env";
+import { makeEnvironment, makeSky, makeWater, paintSky, time, UNDER } from "./world/env";
 import { LootView } from "./world/loot";
 import { makeStructures, surfacesOf } from "./world/structures";
 import { makeBeyond, makeGrass, makeTerrain } from "./world/terrain";
 import { groundMask, heightTexture, loadTextures } from "./world/textures";
-import { HAZE, SUN_DIR, THEMES, applyTheme } from "./world/themes";
+import { HAZE, SUN_DIR, applyTheme, clearStage, themeOf, type Theme } from "./world/themes";
 import { makeVegetation } from "./world/vegetation";
 
 const V = THREE.Vector3;
 const FOV = 62;
 /** Everything that belongs to one map and goes away with it. */
 interface Built {
-  id: MapId; group: THREE.Group; env: THREE.WebGLRenderTarget; own: { dispose(): void }[];
+  /** map and size in one word */
+  key: string; theme: Theme; group: THREE.Group; env: THREE.WebGLRenderTarget; own: { dispose(): void }[];
   veg: ReturnType<typeof makeVegetation>; grass: ReturnType<typeof makeGrass> | null; structures: { update(x: number, z: number, zoom?: number): void }; doors: ReturnType<typeof makeDoors>;
 }
 
@@ -39,7 +40,7 @@ export class Engine {
   private hemi!: THREE.HemisphereLight;
   private sky!: THREE.Mesh;
   private built: Built | null = null;
-  private building: MapId | null = null;
+  private building: string | null = null;
   private post: Post | null = null;
   private loot!: LootView;
   private fx = new Effects();
@@ -106,29 +107,29 @@ export class Engine {
   }
 
   /** The map the room is set to, or whichever one is already up. */
-  private get wanted(): MapId { return net.state?.map || this.built?.id || session.mapId; }
+  private get wanted(): string { const s = net.state; return s?.map ? mapKey(s.map, s.size) : this.built?.key ?? mapKey(session.mapId, session.size); }
 
   /**
    * Builds a map next to the one on screen and swaps them when it is complete, pausing between steps so the page
    * keeps responding. If the host picks yet another map meanwhile, the half-built one is thrown away.
    */
-  private async loadMap(id: MapId) {
-    const g = useGame.getState(), { gl, scene, q } = this, theme = THEMES[id];
+  private async loadMap(key: string) {
+    const g = useGame.getState(), { gl, scene, q } = this, [name, s] = key.split("-"), id = name as MapId, size: MapSize = isMapSize(s) ? s : "L";
     const breathe = () => new Promise((r) => setTimeout(r, 0));
-    const step = async (loaded: number) => { g.set({ loaded }); await breathe(); return this.dead || (this.ready && this.wanted !== id); };
-    this.building = id;
+    const step = async (loaded: number) => { g.set({ loaded }); await breathe(); return this.dead || (this.ready && this.wanted !== key); };
+    this.building = key;
     g.set({ mapLoading: id, loaded: 0 });
     const group = new THREE.Group(), own: Built["own"] = [];
     const drop = () => { this.building = null; this.junk(group, own); if (!this.dead) g.set({ mapLoading: null }); };
     try {
-      const world = await loadWorld(id, (p) => g.set({ loaded: p * 0.3 })), map = world.map;
+      const world = await loadWorld(id, size, (p) => g.set({ loaded: p * 0.3 })), map = world.map, theme = themeOf(map);
       if (await step(0.3)) return drop();
       const tex = await loadTextures((f) => g.set({ loaded: 0.3 + f * 0.3 }), q.tex, q.normals, q.terrainNormals, surfacesOf(map));
       if (await step(0.6)) return drop();
-      const hTex = heightTexture(map, GRID_N), mask = groundMask(map, MAP_SIZE, this.touch ? 1024 : 2048);
+      const hTex = heightTexture(map, map.grid.n), mask = groundMask(map, map.grid.span, (this.touch ? 1024 : 2048) * (size === "L" ? 2 : 1));
       own.push(hTex, mask);
       group.add(makeTerrain(map, tex, mask, q, theme));
-      if (theme.water) group.add(makeWater(hTex, theme.beyond ? MAP_SIZE : 5000));
+      if (theme.water) group.add(makeWater(hTex, map.grid.span, theme.beyond ? map.grid.span : 5000));
       if (await step(0.68)) return drop();
       const parts = makeStructures(map, tex, q.detail);
       let made = parts.next();
@@ -138,26 +139,27 @@ export class Engine {
       const doors = makeDoors(map); group.add(doors.mesh);
       const veg = makeVegetation(map, tex, q, theme); group.add(veg.group);
       if (await step(0.9)) return drop();
-      const grass = q.grass ? makeGrass(hTex, mask, Math.round(q.grass * Math.min(1, theme.blades.density)), q.grassRange, theme) : null;
+      const grass = q.grass ? makeGrass(map.grid, hTex, mask, Math.round(q.grass * Math.min(1, theme.blades.density)), q.grassRange, theme) : null;
       if (grass) group.add(grass.mesh);
       const env = makeEnvironment(gl, theme); own.push(env);
 
       // Look of the light first: the hills beyond the map are tinted with the new haze.
       applyTheme(theme);
       const beyond = makeBeyond(map, theme); if (beyond) group.add(beyond);
-      if (await step(0.92)) { if (this.built) applyTheme(THEMES[this.built.id]); return drop(); }
+      if (await step(0.92)) { if (this.built) applyTheme(this.built.theme); return drop(); }
       paintSky(this.sky.material as THREE.ShaderMaterial, theme);
       gl.toneMappingExposure = theme.exposure;
-      const fog = scene.fog as THREE.FogExp2; fog.color.copy(HAZE); fog.density = theme.fog;
+      this.murk(false, theme);
       this.sun.color.set(theme.sunColor); this.sun.intensity = theme.sunPower;
       this.hemi.color.set(theme.skyLight); this.hemi.groundColor.set(theme.groundLight); this.hemi.intensity = theme.fill;
       scene.environment = env.texture;
       this.post?.theme(theme);
       const old = this.built;
       if (old) { scene.remove(old.group); this.junk(old.group, old.own); }
-      this.built = { id, group, env, own, veg, grass, structures, doors };
+      this.built = { key, theme, group, env, own, veg, grass, structures, doors };
       scene.add(group);
-      session.mapId = id;
+      session.mapId = id; session.size = size;
+      theme.stage = clearStage(session.world, theme.stage);
       this.clearActors(); this.lastStage = "";
       this.menuCamera(0);
       veg.update(this.cam, true); structures.update(this.cam.position.x, this.cam.position.z);
@@ -170,7 +172,7 @@ export class Engine {
       warm.dispose();
       if (this.dead) return;
       this.building = null;
-      g.set({ loaded: 1, mapReady: id, mapLoading: null });
+      g.set({ loaded: 1, mapReady: key, mapLoading: null });
     } catch (e) {
       this.building = null;
       if (!this.dead) this.onFail(e);
@@ -195,10 +197,10 @@ export class Engine {
     const want = this.wanted;
     this.settled = want === this.lastWanted ? this.settled + dt : 0; this.lastWanted = want;
     // Someone flicking through the list should not start a build for every map on the way.
-    if (want !== this.built?.id && !this.building && (this.settled > 0.35 || s?.phase !== "lobby")) void this.loadMap(want);
+    if (want !== this.built?.key && !this.building && (this.settled > 0.35 || s?.phase !== "lobby")) void this.loadMap(want);
     const me = s?.players?.get(net.id);
     this.told -= dt;
-    if (me && !me.loaded && want === this.built?.id && !this.building && this.told <= 0) { this.told = 1; net.send("loaded", want); }
+    if (me && !me.loaded && want === this.built?.key && !this.building && this.told <= 0) { this.told = 1; net.send("loaded", want); }
   }
   private lastWanted = ""; private settled = 0; private told = 0;
 
@@ -220,7 +222,7 @@ export class Engine {
     const s = net.state, me = s?.players?.get(net.id), phase = (s?.phase ?? "lobby") as Phase;
     this.follow(s, dt);
     // Someone who joined back on another map waits behind the loading screen.
-    const inMatch = !!s && !!me && phase !== "lobby" && s.map === this.built.id;
+    const inMatch = !!s && !!me && phase !== "lobby" && mapKey(s.map, s.size) === this.built.key;
     if (this.touch) this.target = inMatch && phase !== "ended" && !useGame.getState().paused && !this.steady ? useSettings.getState().mobileFps : 30;
     if (inMatch) this.match(dt, s, me, phase); else if (s?.players && useGame.getState().screen !== "menu" && !useGame.getState().result) this.lobby(dt, s); else { this.clearActors(); this.menuCamera(dt); }
     const c = session.cur;
@@ -233,19 +235,31 @@ export class Engine {
     if (!inMatch) this.cars.clear();
     this.built.doors.update(dt);
     // shared follow-ups
+    const low = this.cam.position.y < WATER_LEVEL && this.built.theme.water && session.world.map.height(this.cam.position.x, this.cam.position.z) < WATER_LEVEL;
+    if (low !== this.under) this.murk(low);
     this.sky.position.copy(this.cam.position);
     // The box and its contents must move together, so both wait for the same frame.
     if (this.tick++ % this.q.shadowEvery === 0) { this.sunFollow(); if (this.q.shadowEvery > 1) this.gl.shadowMap.needsUpdate = true; }
     const { veg, grass, structures } = this.built;
     const zoom = this.through ? Math.tan((FOV * Math.PI) / 360) / Math.tan((this.fov * Math.PI) / 360) : 1;
     veg.update(this.cam, false, zoom); structures.update(this.cam.position.x, this.cam.position.z, zoom);
-    if (grass) { grass.cam.value.copy(this.cam.position); grass.mesh.visible = this.cam.position.y - session.world.map.height(this.cam.position.x, this.cam.position.z) < 45; }
+    if (grass) { grass.cam.value.copy(this.cam.position); grass.mesh.visible = !low && this.cam.position.y - session.world.map.height(this.cam.position.x, this.cam.position.z) < 45; }
     this.cam.getWorldDirection(tmp);
     const air = session.cur.mode === MODE.FREEFALL ? 1 : session.cur.mode === MODE.CHUTE ? 0.45 : 0;
     sfx.listener(this.cam.position.x, this.cam.position.y, this.cam.position.z, tmp.x, tmp.y, tmp.z, inMatch && phase === "playing" && me.alive ? air : 0);
     if (this.post) this.post.render(this.scene, this.cam); else this.gl.render(this.scene, this.cam);
   }
 
+  private under = false;
+  /** Below the surface nothing further than some twenty metres can be made out. */
+  private murk(under: boolean, theme = this.built!.theme) {
+    const fog = this.scene.fog as THREE.FogExp2;
+    this.under = under;
+    fog.color.copy(under ? UNDER : HAZE); fog.density = under ? 0.055 : theme.fog;
+    this.sky.visible = !under; this.scene.background = under ? UNDER : null;
+    this.sun.intensity = theme.sunPower * (under ? 0.45 : 1);
+    sfx.muffle(under);
+  }
   /** how deep in smoke the camera is, 0..1 */
   private smokeIn = 0;
   /** Shadow box follows the view and snaps to texels so edges do not crawl. */
@@ -254,7 +268,8 @@ export class Engine {
     const r = this.q.shadowRange, texel = (r * 2) / this.q.shadow;
     this.cam.getWorldDirection(tmp); tmp.y = 0; tmp.normalize();
     const c = new V().copy(this.cam.position).addScaledVector(tmp, r * 0.62);
-    c.y = session.world.map.height(clamp(c.x, -MAP_HALF + 4, MAP_HALF - 4), clamp(c.z, -MAP_HALF + 4, MAP_HALF - 4));
+    const { map } = session.world, edge = map.grid.half - 4;
+    c.y = Math.max(WATER_LEVEL - 2, map.height(clamp(c.x, -edge, edge), clamp(c.z, -edge, edge)));
     const zA = SUN_DIR, xA = new V(0, 1, 0).cross(zA).normalize(), yA = new V().crossVectors(zA, xA);
     const px = Math.round(c.dot(xA) / texel) * texel, py = Math.round(c.dot(yA) / texel) * texel, pz = c.dot(zA);
     this.sun.target.position.set(0, 0, 0).addScaledVector(xA, px).addScaledVector(yA, py).addScaledVector(zA, pz);
@@ -283,7 +298,7 @@ export class Engine {
   private menuT = 0.9;
   private menuCamera(dt: number) {
     this.menuT += dt * 0.018;
-    const a = this.menuT, { x, z, r, y, look } = THEMES[session.mapId].view, off = r * 0.22;
+    const a = this.menuT, { x, z, r, y, look } = this.built!.theme.view, off = r * 0.22;
     this.cam.position.set(x + Math.cos(a) * r, y + Math.sin(a * 2.3) * 4, z + Math.sin(a) * r);
     this.setFov(48);
     // look past the subject so it sits right of the menu
@@ -291,7 +306,7 @@ export class Engine {
   }
 
   private lobby(dt: number, s: NetState) {
-    const list = [...s.players.values()].sort((a, b) => a.slot - b.slot), n = list.length, { x, z, yaw } = THEMES[session.mapId].stage;
+    const list = [...s.players.values()].sort((a, b) => a.slot - b.slot), n = list.length, { x, z, yaw } = this.built!.theme.stage;
     const fx = -Math.sin(yaw), fz = -Math.cos(yaw), rx = Math.cos(yaw), rz = -Math.sin(yaw);
     this.syncActors(list.map((p) => p.id), s);
     const kit: WeaponId[] = ["rifle", "ak", "scar", "sniper", "pdw", "shotgun"];
@@ -331,6 +346,8 @@ export class Engine {
     if (d > 45) return;
     if (session.world.map && (self ? session.ride : net.state?.players.get(id)?.ride)) return;
     const hard = p.y - session.world.map.height(p.x, p.z) > 0.05, fl = self ? this.selfFlags() : session.sample(id)?.flags ?? 0;
+    if (fl & FLAG.SWIM) { if (p.y > -2) { sfx.swim(self ? null : [p.x, 0, p.z]); this.fx.splash(p.x - Math.sin(a.group.rotation.y) * 0.5, p.z - Math.cos(a.group.rotation.y) * 0.5, 0.35); } return; }
+    if (p.y < WATER_LEVEL - 0.12) { sfx.swim(self ? null : [p.x, 0, p.z], true); if (d < 25) this.fx.splash(p.x, p.z, 0.3); return; }
     if (fl & (FLAG.CROUCH | FLAG.PRONE)) return;
     sfx.step(self ? null : [p.x, p.y, p.z], hard, !!(fl & FLAG.SPRINT));
     if (!hard && fl & FLAG.SPRINT && d < 25) this.fx.dust(p.x, p.y, p.z, 2);
@@ -341,6 +358,7 @@ export class Engine {
   private selfFlags() {
     const c = session.cur, b = this.buttons, now = performance.now();
     if (session.ride) return FLAG.RIDE | FLAG.CROUCH | FLAG.GROUND | (session.seat && b & BTN.AIM ? FLAG.AIM : 0) | (session.reloadEnd > now ? FLAG.RELOAD : 0) | (session.healEnd > now ? FLAG.HEAL : 0);
+    if (c.swim) return FLAG.SWIM | (c.down ? FLAG.DOWN : 0) | (b & BTN.SPRINT && b & BTN.FWD ? FLAG.SPRINT : 0);
     if (c.down) return FLAG.DOWN | FLAG.PRONE | (c.grounded ? FLAG.GROUND : 0);
     if (c.climb) return FLAG.CLIMB;
     return (session.busyEnd > now ? FLAG.BUSY : 0) | (c.stance > 1.5 ? FLAG.PRONE : c.stance > 0.5 ? FLAG.CROUCH : 0) | (c.vault > 0 ? FLAG.VAULT : 0) | (b & BTN.AIM ? FLAG.AIM : 0) | (b & BTN.SPRINT && b & BTN.FWD && !(b & (BTN.AIM | BTN.CROUCH | BTN.PRONE)) ? FLAG.SPRINT : 0) | (c.grounded ? FLAG.GROUND : 0)
@@ -348,7 +366,7 @@ export class Engine {
   }
   private buttons = 0;
   /** Hands are free to use a weapon. */
-  private get armed() { const c = session.cur; return c.mode === MODE.GROUND && !c.down && !c.climb && !(session.ride && session.seat === 0) && session.busyEnd < performance.now(); }
+  private get armed() { const c = session.cur; return c.mode === MODE.GROUND && !c.down && !c.climb && !c.swim && !(session.ride && session.seat === 0) && session.busyEnd < performance.now(); }
   private get weapon(): WeaponId { const i = useGame.getState().inv; return i?.slots[i.active]?.w ?? "fists"; }
 
   private match(dt: number, s: NetState, me: NetPlayer, phase: Phase) {
@@ -367,7 +385,7 @@ export class Engine {
     let k = 1;
     const c0 = session.cur;
     if (alive && play) {
-      this.buttons = input.locked ? input.buttons : input.stanceBits; // stay down while the menu is open
+      this.buttons = input.locked || input.mapping ? input.buttons : input.stanceBits; // stay down while the menu is open
       if (session.healEnd > now) this.buttons |= BTN.SLOW;
       if (this.autoOn) this.buttons |= BTN.AIM;
       // holding fire breaks sprint
@@ -384,6 +402,7 @@ export class Engine {
     // stairs move in jumps; the eye does not
     this.stepY = b.grounded && Math.abs(py - this.stepY) < 0.9 ? lerp(this.stepY, py, 1 - Math.exp(-18 * dt)) : py;
 
+    this.water(b, px, pz, alive && play);
     this.cars.update(dt, k, this.cam.position, this.fx, 0.16);
     // remote players
     for (const id of ids) {
@@ -393,6 +412,8 @@ export class Engine {
       actor.group.visible = true;
       const q = s.players.get(id)!, on = q.ride && p.flags & FLAG.RIDE ? session.cars.get(q.ride) : null;
       actor.wear(q.vest, q.lid);
+      const wet = !!(p.flags & FLAG.SWIM);
+      if (wet !== this.wetOnes.has(id)) { if (wet) this.wetOnes.add(id); else this.wetOnes.delete(id); if (this.cam.position.distanceTo(tmp.set(p.x, 0, p.z)) < 90) { sfx.splash([p.x, 0, p.z], wet ? 5 : 1); this.fx.splash(p.x, p.z, wet ? 1 : 0.5); } }
       if (on) {
         const c = session.carPose(on, k);
         actor.group.position.set(...seatAt(c, on.def, q.seat));
@@ -477,6 +498,14 @@ export class Engine {
     if (flip || now - this.hudAt > 90) { this.hudAt = now; this.pushHud(s, me, phase, w, aiming, watch ? this.watch : null, g.hud); }
   }
 
+  private wet = false; private sunk = false; private wetOnes = new Set<string>();
+  /** Sound and spray when this player goes in, under and comes up again. */
+  private water(b: typeof session.cur, x: number, z: number, on: boolean) {
+    const wet = on && b.swim && !session.ride, sunk = wet && submerged(b);
+    if (wet !== this.wet) { this.wet = wet; input.stand(); if (on) { sfx.splash(null, wet ? Math.max(1, -b.vy) : 1); this.fx.splash(x, z, wet ? 1 : 0.5); } }
+    if (sunk !== this.sunk) { this.sunk = sunk; if (!sunk && on) { if (b.air < BREATH_S * 0.6) sfx.gasp(); this.fx.splash(x, z, 0.5); } else if (sunk) sfx.splash(null, 1); }
+  }
+
   private hissed = new Set<string>();
   /** The view turns with the vehicle, and drifts back to where it is heading when the driver leaves it alone. */
   private steerView(dt: number, now: number, p: CarPose) {
@@ -519,10 +548,13 @@ export class Engine {
     this.nades.aim(k, input.yaw, input.pitch, this.power, { x: session.cur.vx, z: session.cur.vz });
   }
   /** Sound and words when the circle is about to move and when it does. */
+  private veiled = false;
   private warnZone(s: NetState, play: boolean) {
     const z = s.zone;
     if (!play || !MODES[s.mode].royale) { this.warned = -1; this.wasShrinking = false; return; }
     const g = useGame.getState(), left = (z.until - session.serverNow()) / 1000;
+    if (z.nr >= z.r && z.r > 0.5) { this.veiled = true; this.warned = -1; this.wasShrinking = false; return; }
+    if (this.veiled) { this.veiled = false; sfx.zone(); g.toast("The first safe zone is on the map"); }
     if (z.shrinking && !this.wasShrinking) { sfx.zone(true); g.toast("The zone is closing in", "bad"); }
     this.wasShrinking = z.shrinking;
     if (z.shrinking || z.r < 0.5) { this.warned = -1; return; }
@@ -593,6 +625,8 @@ export class Engine {
     this.cam.position.set(sx - dx * this.camReal, hy - dy * this.camReal, sz - dz * this.camReal);
     const floor = W.map.height(this.cam.position.x, this.cam.position.z) + 0.2;
     if (this.cam.position.y < floor) this.cam.position.y = floor;
+    // The view is either above the surface or below it, never cut in half by it.
+    if (floor < WATER_LEVEL) this.cam.position.y = focus.y + 1.6 < WATER_LEVEL ? Math.min(this.cam.position.y, WATER_LEVEL - 0.22) : Math.max(this.cam.position.y, WATER_LEVEL + 0.2);
     // Shots rattle the view sideways and in roll only, so the point of aim never jumps at random.
     if (this.shake > 0.0005) { const t = time.value; this.cam.position.x += rx * Math.sin(t * 97) * this.shake * 0.35; this.cam.position.z += rz * Math.sin(t * 97) * this.shake * 0.35; this.cam.position.y += Math.sin(t * 83 + 1) * this.shake * 0.35; }
     this.cam.rotation.set(pitch, yaw, this.punch + Math.sin(time.value * 71) * this.shake * 0.25, "YXZ");
@@ -809,19 +843,22 @@ export class Engine {
     const [use, also] = this.uses(s, me), car = me.alive && session.ride ? session.cars.get(session.ride) : null;
     const left = Math.max(0, (z.until - sv) / 1000), closed = z.r < 0.5;
     const mode = MODES[s.mode], ladder = s.mode === "gungame" ? gunLadder(s) : null;
-    const ranks = mode.royale ? [] : [...s.players.values()].filter((p) => p.inMatch).map(({ id, name, slot, team, score, kills, deaths, alive }) => ({ id, name, slot, team, score, kills, deaths, alive, damage: 0 })).sort(byRank);
+    // The list under the map: own team first, with their health; without teams everyone in order of rank.
+    const ours = (p: NetPlayer) => p.id === net.id || (mode.teams && p.team === me.team);
+    const ranks = [...s.players.values()].filter((p) => p.inMatch).map((p) => ({ id: p.id, name: p.name, slot: p.slot, team: p.team, score: mode.royale ? p.kills : p.score, kills: p.kills, deaths: p.deaths, alive: p.alive, damage: 0, hp: ours(p) ? p.hp : null, down: p.alive && !!(p.flags & FLAG.DOWN) })).sort((a, b) => (mode.royale ? Number(b.alive) - Number(a.alive) : 0) || byRank(a, b));
     const hud: Hud = {
       mode: s.mode, goal: goalOf(s), ranks, teams: [s.teamA, s.teamB], safe: me.safe && phase === "playing", onTarget: input.onTarget, scoped: this.scoped, sighted: this.sighted, sight: this.sightOf(w), breath: this.breath, holding: this.calm < 0.5,
       timeLeft: !s.endAt ? null : phase === "ended" ? old.timeLeft : Math.max(0, (s.endAt - Math.max(sv, s.startAt)) / 1000),
       back: !me.alive && me.backAt ? Math.max(0, (me.backAt - sv) / 1000) : 0, nextGun: ladder?.[me.score + 1] ? WEAPONS[ladder[me.score + 1]].name : null,
       hp: (target ?? me).hp, armor: (target ?? me).armor, helmet: (target ?? me).helmet, alive: s.alive, kills: me.kills,
-      zoneText: phase === "countdown" ? "Dropping in" : closed ? "Zone closed" : z.shrinking ? "Zone shrinking" : "Zone shrinks in",
+      zoneText: phase === "countdown" ? "Dropping in" : closed ? "Zone closed" : z.shrinking ? "Zone shrinking" : mode.royale && z.nr >= z.r ? "Safe zone shown in" : "Zone shrinks in",
       zoneTime: phase === "countdown" ? Math.max(0, (s.startAt - sv) / 1000) : left, shrinking: z.shrinking,
       outside: phase === "playing" && me.alive && b.mode === MODE.GROUND && Math.hypot(x - z.x, zz - z.z) > z.r - (mode.royale ? 0 : 5),
       hold: s.hold?.r > 0 ? { team: s.hold.team, fight: s.hold.fight, left: Math.max(0, (s.hold.until - sv) / 1000), far: Math.max(0, Math.round(Math.hypot(x - s.hold.x, zz - s.hold.z) - s.hold.r)), turn: Math.atan2(-(s.hold.x - x), -(s.hold.z - zz)) - input.yaw } : null,
       elapsed: phase === "countdown" ? 0 : phase === "ended" ? old.elapsed : Math.max(0, (sv - s.startAt) / 1000),
       altitude: me.alive && b.mode !== MODE.GROUND ? Math.round(b.y - session.world.map.height(b.x, b.z)) : null,
       heading: ((Math.round((-input.yaw * 180) / Math.PI) % 360) + 360) % 360,
+      swim: me.alive && b.swim && !session.ride, air: clamp(b.air / BREATH_S, 0, 1),
       loot, reload: session.reloadEnd > now ? 1 - (session.reloadEnd - now) / (session.reloadMs || 1) : 0, heal: session.healEnd > now ? 1 - (session.healEnd - now) / HEAL_MS : 0,
       spread: (Math.tan(spreadFor(w, aiming, Math.hypot(b.vx, b.vz), b.stance, !b.grounded)) / Math.tan((this.fov * Math.PI) / 360)) * (window.innerHeight / 2),
       blocked: this.blocked, aiming, stance: input.stance, watching: target ? target.name : null, fps: this.fps, ping: net.ping,
