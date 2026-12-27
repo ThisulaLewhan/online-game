@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
+  DOOR, THROWS, VEHICLES, VEHICLE_IDS, blastAt, canReach, driveSpeed, driveStep, exposure, nadeStep, newDrive, newHull, seatAt, setHull, smoked, throwFrom,
   SIGHTS, stepSight, zoomFov, BTN, GUNS, MODE, MODES, World, allowedGuns, damageAt, defaultSettings, mergeSettings, ZONE_STAGES, buildMap, dropPoint, makeRng, newMoveState, pelletDirs, planZones, rayPlayer, MAPS, MAP_IDS, MAX_HP, getWorld, heightOf, stanceOf, FLAG, CROUCH_HEIGHT, WEAPONS, zoneAt, PLAYER_RADIUS, CELL, GRID_N, MAP_HALF,
 } from "../src";
 
 const map = buildMap();
 const world = new World(map);
 const all = MAP_IDS.map((id) => getWorld(id));
+/** An even, empty spot in the fort yard. */
+const [FX, FZ] = [map.pois[0].x + 4, map.pois[0].z + 13];
 
 describe("map", () => {
   it("is deterministic", () => {
@@ -18,7 +21,7 @@ describe("map", () => {
     console.log({ boxes: map.boxes.length, trees: map.trees.length, rocks: map.rocks.length, bushes: map.bushes.length, loot: map.lootSpots.length, max: Math.max(...map.heights) });
     expect(map.trees.length).toBeGreaterThan(600);
     expect(map.lootSpots.length).toBeGreaterThan(100);
-    for (let a = 0; a < 6.28; a += 0.1) expect(map.height(Math.cos(a) * 285, Math.sin(a) * 285)).toBeLessThan(0);
+    for (let a = 0; a < 6.28; a += 0.1) expect(map.height(Math.cos(a) * 400, Math.sin(a) * 400)).toBeLessThan(0);
   });
 });
 
@@ -26,7 +29,8 @@ describe.each(MAP_IDS)("%s", (id) => {
   const w = getWorld(id), m = w.map;
   it("is populated and named", () => {
     process.stderr.write(JSON.stringify({ id, boxes: m.boxes.length, solid: w.boxes.length, trees: m.trees.length, rocks: m.rocks.length, bushes: m.bushes.length, tall: m.tall.length, loot: m.lootSpots.length, top: Math.round(m.top) }) + "\n");
-    expect(m.lootSpots.length).toBeGreaterThan(100);
+    expect(m.lootSpots.length).toBeGreaterThan(180);
+    expect(m.doors.length).toBeGreaterThan(50); expect(m.ladders.length).toBeGreaterThan(0); expect(m.parks.length).toBeGreaterThan(20);
     expect(m.pois.map((p) => p.name)).toEqual(MAPS[id].areas);
     expect(m.bushes.length + m.tall.length).toBeGreaterThan(150);
   });
@@ -38,7 +42,8 @@ describe.each(MAP_IDS)("%s", (id) => {
     expect(bad.map((s) => { const p = m.pois.reduce((a, q) => (Math.hypot(q.x - s.x, q.z - s.z) < Math.hypot(a.x - s.x, a.z - s.z) ? q : a)); return [p.name, +(s.x - p.x).toFixed(1), +s.y.toFixed(1), +(s.z - p.z).toFixed(1)]; })).toEqual([]);
   });
   it("lets nobody get stuck, whatever they press", () => {
-    const rng = makeRng(77), stuck: unknown[] = [];
+    const rng = makeRng(77), stuck: unknown[] = [], w = getWorld(id).fork();
+    w.resetDoors(1);
     let bad = 0;
     for (let p = 0; p < 90; p++) {
       const poi = m.pois[p % m.pois.length], s = newMoveState(poi.x + rng.range(-28, 28), m.top + 30, poi.z + rng.range(-28, 28));
@@ -49,6 +54,7 @@ describe.each(MAP_IDS)("%s", (id) => {
         if (s.y < Math.max(-1.15, m.height(s.x, s.z)) - 1e-3) bad++;
         for (const i of w.near(s.x, s.z)) {
           const bx = w.boxes[i];
+          if (bx.door !== undefined) continue;
           if (bx.y + bx.hy <= s.y + 0.46 || bx.y - bx.hy >= s.y + heightOf(s.stance) - 0.05) continue;
           const dx = s.x - bx.x, dz = s.z - bx.z, ex = Math.max(0, Math.abs(dx * bx.c - dz * bx.s) - bx.hx), ez = Math.max(0, Math.abs(dx * bx.s + dz * bx.c) - bx.hz);
           if (Math.hypot(ex, ez) < PLAYER_RADIUS * 0.4) bad++;
@@ -74,25 +80,25 @@ describe.each(MAP_IDS)("%s", (id) => {
 describe("movement", () => {
   it("parachutes down onto land and stays there", () => {
     for (let i = 0; i < 6; i++) {
-      const s = newMoveState(...dropPoint(i, 6, 0.3), MODE.FREEFALL);
+      const s = newMoveState(...dropPoint(i, 6, 0.3, map.radius), MODE.FREEFALL);
       let steps = 0;
       while (s.mode !== MODE.GROUND && steps < 60 * 40) { world.step(s, BTN.FWD, i); steps++; }
       expect(steps / 60).toBeGreaterThan(6);
-      expect(steps / 60).toBeLessThan(20);
+      expect(steps / 60).toBeLessThan(26);
       expect(s.grounded).toBe(true);
     }
   });
   it("sprints faster than it walks and jumps about a metre", () => {
     // flat spot: fort yard
-    const run = (b: number) => { const s = newMoveState(9, map.height(9, -2), -2); s.grounded = true; const z = s.z; for (let i = 0; i < 60; i++) world.step(s, b, Math.PI); return Math.abs(s.z - z); };
+    const run = (b: number) => { const s = newMoveState(FX, map.height(FX, FZ), FZ); s.grounded = true; const z = s.z; for (let i = 0; i < 60; i++) world.step(s, b, Math.PI); return Math.abs(s.z - z); };
     const w = run(BTN.FWD), sp = run(BTN.FWD | BTN.SPRINT);
     expect(w).toBeGreaterThan(3.8); expect(sp).toBeGreaterThan(w * 1.3);
-    const s = newMoveState(9, map.height(9, -2), -2); s.grounded = true; const y = s.y; let top = 0;
+    const s = newMoveState(FX, map.height(FX, FZ), FZ); s.grounded = true; const y = s.y; let top = 0;
     for (let i = 0; i < 60; i++) { world.step(s, i < 3 ? BTN.JUMP : 0, 0); top = Math.max(top, s.y - y); }
     expect(top).toBeGreaterThan(1); expect(top).toBeLessThan(1.4);
   });
   it("climbs the watchtower stairs", () => {
-    const t = map.lootSpots.find((l) => Math.abs(l.y - (map.height(5, -15) + 5.1)) < 0.01 && l.x > 40)!;
+    const t = map.lootSpots.find((l) => Math.abs(l.y - (map.height(map.pois[0].x, map.pois[0].z) + 5.1)) < 0.01 && l.x > map.pois[0].x + 35)!;
     const s = newMoveState(t.x - 11, map.height(t.x - 11, t.z), t.z - 0.3);
     for (let i = 0; i < 240; i++) world.step(s, BTN.FWD, -Math.PI / 2);
     expect(s.y).toBeGreaterThan(t.y - 0.2);
@@ -100,7 +106,7 @@ describe("movement", () => {
 });
 
 describe("stances", () => {
-  const flat = () => { const s = newMoveState(9, map.height(9, -2), -2); s.grounded = true; return s; };
+  const flat = () => { const s = newMoveState(FX, map.height(FX, FZ), FZ); s.grounded = true; return s; };
   it("lowers the body smoothly and slows it down", () => {
     const dist = (b: number) => { const s = flat(); for (let i = 0; i < 60; i++) world.step(s, b, Math.PI); const z = s.z; for (let i = 0; i < 60; i++) world.step(s, b, Math.PI); return Math.abs(s.z - z); };
     const walk = dist(BTN.FWD), crouch = dist(BTN.FWD | BTN.CROUCH), prone = dist(BTN.FWD | BTN.PRONE);
@@ -112,7 +118,7 @@ describe("stances", () => {
     expect(s.stance).toBe(0);
   });
   it("does not stand up into a ceiling", () => {
-    const low = { ...map, boxes: [{ x: 9, y: map.height(9, -2) + 1.6, z: -2, hx: 3, hy: 0.2, hz: 3, yaw: 0, c: 1, s: 0, mat: "planks" as const, tint: 0, vis: true, solid: true }], cyls: [] };
+    const low = { ...map, boxes: [{ x: FX, y: map.height(FX, FZ) + 1.6, z: FZ, hx: 3, hy: 0.2, hz: 3, yaw: 0, c: 1, s: 0, mat: "planks" as const, tint: 0, vis: true, solid: true }], cyls: [] };
     const w = new World(low), s = flat();
     s.stance = 1;
     for (let i = 0; i < 60; i++) w.step(s, 0, 0);
@@ -232,7 +238,7 @@ describe("weapons and modes", () => {
   });
   it("ignores malformed settings", () => {
     const d = defaultSettings("ffa");
-    for (const bad of [null, 5, "x", [], { mode: "toString" }, { duration: NaN }, { weapons: 1 << 9 }, { area: 7 }, { map: "toString" }, { map: 3 }]) expect(mergeSettings(d, bad)).toEqual(d);
+    for (const bad of [null, 5, "x", [], { mode: "toString" }, { duration: NaN }, { weapons: 1 << 9 }, { area: 99 }, { map: "toString" }, { map: 3 }]) expect(mergeSettings(d, bad)).toEqual(d);
   });
 });
 
@@ -242,7 +248,7 @@ describe("sights", () => {
       expect(w.sights, w.id).toContain(w.sight);
       const z = w.sights.map((s) => SIGHTS[s].zoom); expect(z, w.id).toEqual([...z].sort((a, b) => a - b));
     }
-    for (const id of ["scout", "sniper"] as const) expect(WEAPONS[id].sights).toEqual(["x4", "x6", "x8"]);
+    expect(WEAPONS.sniper.sights).toEqual(["x4", "x6", "x8"]); expect(WEAPONS.scout.sights).toContain("x4");
   });
   it("magnifies by the number on the scope", () => {
     const half = (deg: number) => Math.tan((deg * Math.PI) / 360);
@@ -253,4 +259,117 @@ describe("sights", () => {
     expect(stepSight(w, "x8", 1)).toBe("x8"); expect(stepSight(w, "x4", -1)).toBe("x4");
     expect(stepSight(w, "x8", 1, true)).toBe("x4"); expect(stepSight(w, "x4", 1)).toBe("x6");
   });
+});
+
+describe("doors and ladders", () => {
+  it("shuts people out until it is opened or broken, in one room only", () => {
+    for (const w of all) {
+      let blocked = 0, passed = 0, tried = 0;
+      const mine = w.fork(), other = w.fork();
+      for (const [i, d] of w.map.doors.entries()) {
+        if (i % 3) continue;
+        const nx = Math.sin(d.yaw), nz = Math.cos(d.yaw);
+        const walk = () => { const s = newMoveState(d.x + nx * 1.1, d.y, d.z + nz * 1.1); s.y = mine.groundAt(s.x, s.z, d.y + 0.4); s.grounded = true; for (let k = 0; k < 60; k++) mine.step(s, BTN.FWD, Math.atan2(nx, nz)); return ((s.x - d.x) * nx + (s.z - d.z) * nz) < -0.4; };
+        tried++; mine.setDoor(i, DOOR.SHUT); if (!walk()) blocked++;
+        mine.setDoor(i, DOOR.OPEN); if (walk()) passed++;
+        expect(other.doors[i]).toBe(DOOR.SHUT);
+      }
+      expect(blocked, w.map.id).toBe(tried); expect(passed / tried, w.map.id).toBeGreaterThan(0.8);
+    }
+  });
+  it("lets people climb every ladder and step off at the top", () => {
+    for (const w of all) for (const l of w.map.ladders) {
+      const s = newMoveState(l.x + l.nx * 0.55, l.y0 + 0.3, l.z + l.nz * 0.55); s.y = w.groundAt(s.x, s.z, l.y0 + 1.2); s.grounded = true;
+      let k = 0; for (; k < 60 * 7 && !(s.grounded && s.y > l.y1 - 1); k++) w.step(s, BTN.FWD, Math.atan2(l.nx, l.nz));
+      expect(s.y, `${w.map.id} ${l.x.toFixed(0)},${l.z.toFixed(0)}`).toBeGreaterThan(l.y1 - 1); expect(s.grounded).toBe(true);
+    }
+  });
+});
+
+describe("reach", () => {
+  it("never reaches through a floor, a wall or a shut door", () => {
+    for (const w of all) {
+      let floors = 0;
+      for (const a of w.map.lootSpots) {
+        expect(canReach(w, { x: a.x, y: a.y, z: a.z, stance: 0 }, a), w.map.id).toBe(true);
+        for (const b of w.map.lootSpots) if (Math.hypot(a.x - b.x, a.z - b.z) < 2.6 && Math.abs(a.y - b.y) > 2) { floors++; expect(canReach(w, { ...b, stance: 0 }, a)).toBe(false); }
+      }
+      if (w.map.id === "urban") expect(floors).toBeGreaterThan(5);
+      const d = w.map.doors[0], nx = Math.sin(d.yaw), nz = Math.cos(d.yaw), p = { x: d.x + nx * 0.9, y: d.y, z: d.z + nz * 0.9, stance: 0 }, l = { x: d.x - nx * 0.9, y: d.y, z: d.z - nz * 0.9 }, r = w.fork();
+      expect(canReach(r, p, l)).toBe(false); r.setDoor(0, DOOR.OPEN); expect(canReach(r, p, l)).toBe(true);
+    }
+  });
+});
+
+describe("vehicles", () => {
+  it("has room to stand wherever one is parked, on most parks", () => {
+    for (const w of all) {
+      const ok = w.map.parks.filter((p) => w.clear(p.x, p.z, 2.1, p.y + 0.5, p.y + 1.8));
+      process.stderr.write(JSON.stringify({ id: w.map.id, parks: w.map.parks.length, free: ok.length }) + "\n");
+      expect(ok.length, w.map.id).toBeGreaterThan(12);
+    }
+  });
+  it("drives, turns, brakes and never leaves the map or sinks into it", () => {
+    for (const w of all) for (const id of VEHICLE_IDS) {
+      const def = VEHICLES[id], p = w.map.parks.filter((q) => w.clear(q.x, q.z, 2.1, q.y + 0.5, q.y + 1.8))[4], d = newDrive(p.x, p.y, p.z, p.yaw), hull = newHull(), room = w.fork(), rng = makeRng(5);
+      room.movers.push(hull);
+      let best = 0, b: number = BTN.FWD;
+      for (let i = 0; i < 60 * 40; i++) {
+        if (i % 45 === 0) b = (rng.chance(0.8) ? BTN.FWD : BTN.BACK) | (rng.chance(0.3) ? BTN.LEFT : rng.chance(0.4) ? BTN.RIGHT : 0) | (rng.chance(0.08) ? BTN.JUMP : 0);
+        const x = d.x, z = d.z;
+        driveStep(room, d, def, b, true, hull); setHull(hull, d, def);
+        best = Math.max(best, driveSpeed(d));
+        expect(Number.isFinite(d.x + d.y + d.z + d.yaw + d.pitch)).toBe(true);
+        expect(Math.hypot(d.x - x, d.z - z)).toBeLessThan(1.6);
+        expect(d.y).toBeGreaterThan(w.map.height(d.x, d.z) - 1.3);
+        expect(Math.hypot(d.x, d.z)).toBeLessThanOrEqual(w.map.radius);
+      }
+      expect(best, `${w.map.id} ${id}`).toBeGreaterThan(6);
+      expect(best).toBeLessThan(def.top * 1.4);
+    }
+  });
+  it("is the same on both ends of the wire", () => {
+    const w = all[0].fork(), p = w.map.parks[3], run = () => { const d = newDrive(p.x, p.y, p.z, p.yaw), h = newHull(); for (let i = 0; i < 600; i++) driveStep(w, d, VEHICLES.jeep, BTN.FWD | (i % 90 < 30 ? BTN.LEFT : 0), true, h); return d; };
+    expect(run()).toEqual(run());
+  });
+  it("rolls to a stop with an empty tank, and stops people walking through it", () => {
+    const w = all[0].fork(), y = map.height(FX, FZ), d = newDrive(FX, y, FZ, 0), hull = newHull(), def = VEHICLES.jeep;
+    w.movers.push(hull); d.vz = -8;
+    for (let i = 0; i < 400; i++) driveStep(w, d, def, BTN.FWD, false, hull);
+    expect(Math.hypot(d.vx, d.vz)).toBeLessThan(0.2);
+    setHull(hull, d, def);
+    const s = newMoveState(d.x + 3.2, d.y, d.z); s.grounded = true;
+    for (let i = 0; i < 80; i++) w.step(s, BTN.FWD, Math.PI / 2);
+    expect(s.x).toBeGreaterThan(d.x + def.half[0]);
+    expect(w.raycast(d.x + 4, d.y + 0.7, d.z, -1, 0, 0, 10)).toBeCloseTo(4 - def.half[0], 1); expect(w.hitMover).toBe(0);
+    const seat = seatAt(d, def, 0); expect(Math.hypot(seat[0] - d.x, seat[2] - d.z)).toBeLessThan(1);
+  });
+});
+
+describe("explosives", () => {
+  it("flies, bounces and comes to rest on the ground", () => {
+    for (const w of all) for (let k = 0; k < 40; k++) {
+      const q = w.map.lootSpots[(k * 7) % w.map.lootSpots.length], n = throwFrom(w, { ...q, stance: 0 }, k, 0.3 - (k % 5) * 0.2, (k % 4) / 3);
+      const x = n.x, z = n.z;
+      for (let i = 0; i < (THROWS.frag.fuse / 1000) * 60; i++) nadeStep(w, n);
+      expect(Math.hypot(n.x - x, n.z - z)).toBeLessThan(60);
+      expect(n.y, `${w.map.id} ${k}`).toBeGreaterThan(w.map.height(n.x, n.z) - 0.05);
+    }
+  });
+  it("hurts less with distance and not at all behind a wall", () => {
+    expect(blastAt("frag", 0)).toBeGreaterThan(MAX_HP); expect(blastAt("frag", 5)).toBeLessThan(blastAt("frag", 3)); expect(blastAt("frag", 9)).toBe(0);
+    const w = all[0], d = w.map.doors[0], nx = Math.sin(d.yaw), nz = Math.cos(d.yaw), p = { x: d.x + nx * 1.2, y: d.y, z: d.z + nz * 1.2, stance: 0 }, r = w.fork();
+    expect(exposure(r, d.x - nx * 1.2, d.y + 0.3, d.z - nz * 1.2, p)).toBe(0); r.setDoor(0, DOOR.GONE); expect(exposure(r, d.x - nx * 1.2, d.y + 0.3, d.z - nz * 1.2, p)).toBe(1);
+  });
+  it("hides what is behind smoke", () => {
+    const c = [{ x: 0, y: 1, z: -10, r: 6 }];
+    expect(smoked(c, 0, 1.6, 0, 0, 1, -20)).toBe(true); expect(smoked(c, 0, 1.6, 0, 20, 1, -20)).toBe(false);
+  });
+});
+
+it("ends matches all over the map, on ground people can stand on", () => {
+  const ends = Array.from({ length: 60 }, (_, k) => planZones(makeRng(k), map.radius, (x, z) => map.height(x, z) > 1).at(-1)!);
+  for (const e of ends) expect(map.height(e.x, e.z)).toBeGreaterThan(-0.5);
+  const quarter = new Set(ends.map((e) => `${e.x > 0}${e.z > 0}`)); expect(quarter.size).toBe(4);
+  expect(ends.filter((e) => Math.hypot(e.x, e.z) > map.radius * 0.4).length).toBeGreaterThan(15);
 });

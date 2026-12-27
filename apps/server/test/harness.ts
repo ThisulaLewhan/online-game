@@ -36,6 +36,8 @@ export class Bot {
   notices: string[] = [];
   picked: any[] = [];
   spawns: any[] = [];
+  nades: any[] = [];
+  booms: any[] = [];
   left: number | null = null;
   seq = 0;
   private shot = 0;
@@ -54,6 +56,8 @@ export class Bot {
     r.onMessage("notice", (m) => this.notices.push(m));
     r.onMessage("picked", (m) => this.picked.push(m));
     r.onMessage("spawn", (m) => this.spawns.push(m));
+    r.onMessage("nade", (m) => this.nades.push(m));
+    r.onMessage("boom", (m) => this.booms.push(m));
     r.onMessage("pong", () => {});
     r.onLeave((c) => (this.left = c));
     return this;
@@ -66,6 +70,8 @@ export class Bot {
   get state() { return this.room.state; }
   get me() { return this.state?.players?.get(this.room.sessionId); }
   get others(): any[] { return [...this.state.players.values()].filter((p: any) => p.id !== this.room.sessionId); }
+  test(m: object) { this.room.send("test", m); }
+  use(k: string, id: unknown = "") { this.room.send("use", { k, id: String(id) }); }
   input(buttons: number, yaw: number, pitch = 0, n = 2) {
     const list: InputTuple[] = [];
     for (let i = 0; i < n; i++) list.push([++this.seq, buttons, yaw, pitch]);
@@ -81,7 +87,9 @@ export class Bot {
   think(meet: [number, number]) {
     const a = this.ack, me = this.me;
     if (!a || !me?.alive) return;
-    const foes = this.others.filter((p) => p.alive && !(this.state.mode === "tdm" && p.team === me.team));
+    // Doors in the way get opened, as a person would.
+    if (a.m === 0 && Math.random() < 0.15) this.world.map.doors.forEach((d, i) => { if (Math.hypot(d.x - a.x, d.z - a.z) < 1.6 && Math.abs(d.y - a.y) < 1 && !this.state.doors.has(String(i))) this.use("door", i); });
+    const foes = this.others.filter((p) => p.alive && !((this.state.mode === "tdm" || this.state.mode === "squads") && p.team === me.team));
     if (a.m !== 0 || !foes.length) { this.input(Math.hypot(meet[0] - a.x, meet[1] - a.z) > 3 ? BTN.FWD : 0, Math.atan2(-(meet[0] - a.x), -(meet[1] - a.z))); return; }
     const f = foes.sort((p, q) => Math.hypot(p.x - a.x, p.z - a.z) - Math.hypot(q.x - a.x, q.z - a.z))[0];
     const yaw = Math.atan2(-(f.x - a.x), -(f.z - a.z)), dist = Math.hypot(f.x - a.x, f.z - a.z);

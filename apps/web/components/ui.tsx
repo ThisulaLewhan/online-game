@@ -29,6 +29,18 @@ export function Sheet({ title, onBack, children, wide }: { title: string; onBack
   );
 }
 
+/** Covers the screen while the phone is upright. The game itself is only played sideways. */
+export function TurnPhone({ text, children }: { text: string; children?: ReactNode }) {
+  return (
+    <div className="pointer-events-auto absolute inset-0 z-40 flex flex-col items-center justify-center gap-5 bg-ink px-8 text-center font-text [text-shadow:none]" data-testid="sideways" role="alert">
+      <svg width="120" height="100" viewBox="0 0 96 80" fill="none" stroke="#e9e6da" strokeWidth="3" aria-hidden><rect x="6" y="26" width="72" height="40" rx="5" /><path d="M66 42v8" /><path d="M56 12a30 30 0 0 1 34 22M91 19v16H76" stroke="#d9813a" /></svg>
+      <h2 className="font-display text-3xl font-bold uppercase">Turn your phone sideways</h2>
+      <p className="max-w-xs text-ash">{text}</p>
+      {children}
+    </div>
+  );
+}
+
 export function ErrorLine() {
   const error = useGame((s) => s.error);
   if (!error) return null;
@@ -38,7 +50,7 @@ export function ErrorLine() {
 export function Toasts() {
   const toasts = useGame((s) => s.toasts);
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-44 z-30 flex touch:bottom-auto touch:top-[calc(var(--st)+46px)] tall:top-[calc(var(--st)+126px)] flex flex-col items-center gap-1.5" aria-live="polite">
+    <div className="pointer-events-none absolute inset-x-0 bottom-44 z-30 flex touch:bottom-auto touch:top-[calc(var(--st)+76px)] tall:top-[calc(var(--st)+126px)] flex-col items-center gap-1.5" aria-live="polite">
       {toasts.map((t) => (
         <p key={t.key} className={`hud-shadow bg-ink/70 px-4 py-1.5 font-display text-lg font-medium touch:px-3 touch:py-0.5 touch:text-base ${t.tone === "good" ? "text-olive" : t.tone === "bad" ? "text-ember" : "text-bone"}`}>{t.text}</p>
       ))}

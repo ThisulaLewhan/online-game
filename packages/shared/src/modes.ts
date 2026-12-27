@@ -2,7 +2,7 @@ import { MAX_PLAYERS } from "./constants";
 import { MAPS, type MapId } from "./maps";
 import { ALL_CLASSES, CLASS_IDS, GUNS, WEAPONS, type GunId } from "./weapons";
 
-export type GameModeId = "ffa" | "killrace" | "gungame" | "tdm" | "sniper" | "chamber" | "survival" | "classic" | "blitz";
+export type GameModeId = "ffa" | "killrace" | "gungame" | "tdm" | "sniper" | "chamber" | "survival" | "classic" | "blitz" | "squads";
 
 export interface GameMode {
   id: GameModeId;
@@ -35,12 +35,13 @@ export const MODES: Record<GameModeId, GameMode> = {
   ffa: { ...arena, id: "ffa", name: "Free for all", summary: "Everyone for themselves. Most kills when time runs out wins." },
   killrace: { ...arena, id: "killrace", name: "Kill race", summary: "First player to the kill target wins.", endless: true, duration: 0, target: 10, respawn: 2 },
   gungame: { ...arena, id: "gungame", name: "Gun game", summary: "Every kill hands you the next weapon. First to finish the list wins.", hasTarget: false, endless: true, duration: 0, target: 0, respawn: 2 },
-  tdm: { ...arena, teams: true, id: "tdm", name: "Team deathmatch", summary: "Two teams. The higher team score wins. Best with four or more.", target: 30 },
+  tdm: { ...arena, teams: true, id: "tdm", name: "Team deathmatch", summary: "Two teams, with knockdowns and revives. The higher score wins.", target: 30 },
   sniper: { ...arena, id: "sniper", name: "Snipers only", summary: "Sniper rifles and nothing else. Most kills wins.", picksWeapons: false, target: 15 },
   chamber: { ...arena, id: "chamber", name: "One in the chamber", summary: "One bullet, and it always kills. Each kill earns another. Fists when you run dry.", picksWeapons: false, target: 10 },
   survival: { ...arena, id: "survival", name: "Survival arena", summary: "One life each and no closing zone. Last player alive wins.", respawns: false, hasTarget: false, endless: true, target: 0, respawn: 0 },
-  classic: { ...royale, id: "classic", name: "Classic royale", summary: "Land with nothing. About 9 minutes.", lootFill: 0.78 },
+  classic: { ...royale, id: "classic", name: "Classic royale", summary: "Land with nothing. About 10 minutes.", lootFill: 0.78 },
   blitz: { ...royale, id: "blitz", name: "Blitz royale", summary: "Land with a pistol, zone moves twice as fast. About 5 minutes.", zoneTime: 0.5, lootFill: 0.95, startPistol: true },
+  squads: { ...royale, teams: true, id: "squads", name: "Team royale", summary: "Two teams, one zone. Knocked players can be revived. Last team standing wins.", lootFill: 0.85, startPistol: true },
 };
 
 export const DURATIONS = [5, 10, 15, 20, 30, 0] as const;
@@ -105,7 +106,7 @@ export function allowedGuns(s: Pick<MatchSettings, "mode" | "weapons">): GunId[]
 }
 
 /** Gun game order: easy guns first, the bolt-action rifle last. */
-const LADDER: GunId[] = ["rifle", "smg", "ak", "pdw", "lmg", "shotgun", "auto12", "dmr", "magnum", "pistol", "scout", "sniper"];
+const LADDER: GunId[] = ["rifle", "smg", "ak", "scar", "pdw", "lmg", "shotgun", "auto12", "dmr", "magnum", "pistol", "scout", "sniper"];
 export const gunLadder = (s: Pick<MatchSettings, "mode" | "weapons">) => { const ok = allowedGuns(s); return LADDER.filter((g) => ok.includes(g)); };
 
 /** Score that ends the match, or 0. */

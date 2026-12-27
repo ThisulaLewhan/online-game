@@ -56,6 +56,10 @@ export function SettingsForm() {
         : <Choice<"up" | "down" | "off"> label="Mouse wheel while aiming" value={s.wheel} options={[{ id: "up", name: "Up zooms in" }, { id: "down", name: "Down zooms in" }, { id: "off", name: "Off" }]} onChange={(wheel) => s.set({ wheel })} />}
       {touch && <Toggle label="Vibrate on button presses" on={s.haptics} onChange={(haptics) => s.set({ haptics })} />}
       <Toggle label="Aim assist" on={s.aimAssist} onChange={(aimAssist) => s.set({ aimAssist })} />
+      <div>
+        <Toggle label="Auto scope" on={s.autoScope} onChange={(autoScope) => s.set({ autoScope })} />
+        <p className="text-ash">Shooting with a scoped weapon looks through the scope first. Rifles then fire while you hold; single-shot weapons fire when you let go.</p>
+      </div>
       <Toggle label="Invert vertical look" on={s.invertY} onChange={(invertY) => s.set({ invertY })} />
       <Slider label="Volume" value={s.volume} min={0} max={1} step={0.02} show={pct} onChange={(volume) => s.set({ volume })} />
       <Toggle label="Mute all sound" on={s.muted} onChange={(muted) => s.set({ muted })} />

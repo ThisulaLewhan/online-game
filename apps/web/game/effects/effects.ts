@@ -1,9 +1,12 @@
 import * as THREE from "three";
-import type { NetState } from "@/lib/net";
+import { SMOKE_GROW_MS, SMOKE_MS, SMOKE_R } from "@dropzone/shared";
+import type { NetSmoke, NetState } from "@/lib/net";
+import { isTouch } from "@/lib/device";
 import { noiseGLSL } from "../world/textures";
 import { time } from "../world/env";
+import { zoneRing } from "../world/terrain";
 
-const MAX_P = 500, MAX_T = 48;
+const MAX_P = isTouch() ? 520 : 900, MAX_T = 48;
 const v = new THREE.Vector3(), up = new THREE.Vector3(0, 0, 1), q = new THREE.Quaternion(), m = new THREE.Matrix4(), s = new THREE.Vector3();
 
 interface Tracer { from: THREE.Vector3; dir: THREE.Vector3; len: number; t: number }
@@ -35,7 +38,7 @@ export class Effects {
     geo.setAttribute("position", new THREE.BufferAttribute(this.P, 3)); geo.setAttribute("aCol", new THREE.BufferAttribute(this.A, 4)); geo.setAttribute("aSize", new THREE.BufferAttribute(this.S, 1));
     this.pt = new THREE.Points(geo, new THREE.ShaderMaterial({
       transparent: true, depthWrite: false,
-      vertexShader: "attribute vec4 aCol; attribute float aSize; varying vec4 vC; void main(){ vC=aCol; vec4 p=modelViewMatrix*vec4(position,1.0); gl_Position=projectionMatrix*p; gl_PointSize=min(aSize*projectionMatrix[1][1]*420.0/max(-p.z,0.2),220.0); }",
+      vertexShader: "attribute vec4 aCol; attribute float aSize; varying vec4 vC; void main(){ vC=aCol; vec4 p=modelViewMatrix*vec4(position,1.0); gl_Position=projectionMatrix*p; gl_PointSize=min(aSize*projectionMatrix[1][1]*420.0/max(-p.z,0.2),420.0); }",
       fragmentShader: "varying vec4 vC; void main(){ vec2 d=gl_PointCoord-0.5; float a=smoothstep(0.5,0.1,length(d)); if(vC.a*a<0.01) discard; gl_FragColor=vec4(vC.rgb,vC.a*a);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}",
     }));
     this.pt.frustumCulled = false; this.pt.renderOrder = 8;
@@ -67,6 +70,31 @@ export class Effects {
       for (let i = 0; i < 4; i++) this.puff(p.x, p.y, p.z, bx * 3 + r() * 5, by * 3 + 2 + r() * 3, bz * 3 + r() * 5, 0.45, 0.025, 0, -12, 0.2, 0.17, 0.13, 1);
     }
   }
+  /** `kind` as the server names it: grenades throw dirt, fuel and vehicles burn. */
+  explode(x: number, y: number, z: number, kind: "frag" | "fuelcan" | "vehicle") {
+    const r = () => Math.random() - 0.5, hot = kind !== "frag", big = kind === "vehicle" ? 1.5 : hot ? 1.2 : 1, few = isTouch() ? 0.6 : 1;
+    const f = this.flashes.reduce((a, b) => (a.t < b.t ? a : b));
+    f.t = 0.11; f.s.visible = true; f.s.position.set(x, y + 0.8, z); f.s.scale.setScalar(9 * big); f.s.material.rotation = Math.random() * 6.28;
+    for (let i = 0; i < 16 * big * few; i++) { const a = Math.random() * 6.28, v = 2 + Math.random() * 5; this.puff(x + r(), y + 0.4 + Math.random(), z + r(), Math.cos(a) * v, 1.5 + Math.random() * 5, Math.sin(a) * v, 0.35 + Math.random() * 0.4, 0.8 * big, 3.2, 0, 4.2, 1.7 + Math.random() * 0.5, 0.35, 0.9); }
+    for (let i = 0; i < 22 * big * few; i++) { const a = Math.random() * 6.28, v = 1 + Math.random() * 5, d = hot ? 0.055 : 0.2; this.puff(x + r() * 1.6, y + 0.5 + Math.random(), z + r() * 1.6, Math.cos(a) * v, 1 + Math.random() * 4.5, Math.sin(a) * v, 1.6 + Math.random() * 1.8, 0.9 * big, 1.5, 0.5, d * 1.15, d, d * 0.85, 0.72); }
+    for (let i = 0; i < 26 * few; i++) { const a = Math.random() * 6.28, v = 5 + Math.random() * 10; this.puff(x, y + 0.3, z, Math.cos(a) * v, 4 + Math.random() * 9, Math.sin(a) * v, 1.1 + Math.random() * 0.7, 0.05 + Math.random() * 0.07, 0, -14, 0.09, 0.075, 0.055, 1); }
+    // a ring of dust running out along the ground
+    for (let i = 0; i < 18 * few; i++) { const a = (i / (18 * few)) * 6.28; this.puff(x + Math.cos(a), y + 0.15, z + Math.sin(a), Math.cos(a) * 13, 0.5, Math.sin(a) * 13, 0.75, 0.5, 2.4, 0, 0.4, 0.36, 0.29, 0.34); }
+    this.glare = Math.max(this.glare, 1); this.glareAt.set(x, y + 1.6, z);
+  }
+  /** light of the last explosion, 1 fading to 0 */
+  glare = 0; glareAt = new THREE.Vector3();
+  /** Planks flying off a door. */
+  splinters(x: number, y: number, z: number) {
+    for (let i = 0; i < 26; i++) { const a = Math.random() * 6.28, v = 1.5 + Math.random() * 4; this.puff(x + (Math.random() - 0.5) * 0.8, y + 0.3 + Math.random() * 1.6, z + (Math.random() - 0.5) * 0.8, Math.cos(a) * v, 1 + Math.random() * 3, Math.sin(a) * v, 0.9, 0.035 + Math.random() * 0.06, 0, -11, 0.3, 0.2, 0.11, 1); }
+    for (let i = 0; i < 6; i++) this.puff(x, y + 0.6 + i * 0.2, z, (Math.random() - 0.5) * 2, 0.4, (Math.random() - 0.5) * 2, 0.9, 0.35, 1, 0, 0.42, 0.36, 0.28, 0.35);
+  }
+  /** What comes out of a damaged engine: grey, then black, then flames. `amount` 0..1. */
+  fumes(x: number, y: number, z: number, amount: number, fire: boolean) {
+    const r = () => Math.random() - 0.5, d = 0.42 - amount * 0.38;
+    this.puff(x + r() * 0.4, y, z + r() * 0.4, r() * 0.5, 1.6 + Math.random(), r() * 0.5, 1.4 + amount, 0.25, 1 + amount, 0.5, d, d, d, 0.22 + amount * 0.4);
+    if (fire) for (let i = 0; i < 2; i++) this.puff(x + r() * 0.9, y - 0.1 + r() * 0.3, z + r() * 0.9, r() * 0.4, 1.8 + Math.random() * 1.4, r() * 0.4, 0.45, 0.42, 0.2, 0, 3.4, 1.25, 0.25, 0.75);
+  }
   dust(x: number, y: number, z: number, n: number) { for (let i = 0; i < n; i++) { const a = Math.random() * 6.28; this.puff(x, y + 0.05, z, Math.cos(a) * 1.1, 0.35, Math.sin(a) * 1.1, 0.8, 0.12, 0.6, 0, 0.42, 0.37, 0.28, 0.22); } }
 
   update(dt: number) {
@@ -80,6 +108,7 @@ export class Effects {
       this.tm.setMatrixAt(n++, m);
       return true;
     });
+    this.glare = Math.max(0, this.glare - dt * 3.2);
     this.tm.count = n; this.tm.instanceMatrix.needsUpdate = true;
     for (const f of this.flashes) if (f.s.visible && (f.t -= dt) <= 0) f.s.visible = false;
     for (let i = 0; i < MAX_P; i++) {
@@ -102,24 +131,67 @@ export function makeZoneWall() {
     vertexShader: "varying vec3 vW; varying float vA; void main(){ vA = atan(position.z, position.x); vec4 w=modelMatrix*vec4(position,1.0); vW=w.xyz; gl_Position=projectionMatrix*viewMatrix*w; }",
     fragmentShader: `${noiseGLSL} varying vec3 vW; varying float vA; uniform float uT, uR;
       void main(){
-        float d = distance(cameraPosition, vW), h = clamp(vW.y/62.0, 0.0, 1.0);
+        float d = distance(cameraPosition, vW), h = clamp(vW.y/118.0, 0.0, 1.0);
         vec2 p = vec2(vA*uR, vW.y);
-        float n = vnoise(p*0.09+vec2(uT*0.25,-uT*0.5))*0.6 + vnoise(p*0.35+vec2(-uT*0.4,-uT*0.9))*0.4;
-        float lines = smoothstep(0.93,1.0, abs(fract(p.y*0.25 - uT*0.12)*2.0-1.0));
-        float a = (0.10 + n*0.26 + lines*0.10)*pow(1.0-h,1.4) + smoothstep(1.6,0.0,abs(vW.y-0.2))*0.12;
-        a *= smoothstep(0.4,5.0,d)*mix(1.0,0.75,smoothstep(100.0,400.0,d));
-        gl_FragColor = vec4(mix(vec3(0.62,0.20,0.07), vec3(0.95,0.46,0.18), n), a);
+        float n = vnoise(p*0.05+vec2(uT*0.12,-uT*0.35))*0.6 + vnoise(p*0.2+vec2(-uT*0.25,-uT*0.7))*0.4;
+        // upright seams and slow bands: a fence of light, readable from the other side of the map
+        float seam = smoothstep(0.94,1.0, abs(fract(p.x/9.0)*2.0-1.0))*smoothstep(260.0,60.0,d);
+        float band = smoothstep(0.9,1.0, abs(fract(p.y*0.085 - uT*0.16)*2.0-1.0));
+        float a = (0.22 + n*0.24 + band*0.14 + seam*0.16)*pow(1.0-h,1.15) + smoothstep(2.6,0.0,abs(vW.y-0.2))*0.2;
+        a *= mix(0.35,1.0,smoothstep(0.4,7.0,d))*mix(1.0,0.78,smoothstep(120.0,600.0,d))*0.82;
+        gl_FragColor = vec4(mix(vec3(0.03,0.20,0.85), vec3(0.22,0.72,1.35), n*0.7+band*0.4), a);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,
   });
-  const w = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 70, 128, 1, true).translate(0, 27, 0), mat);
+  const w = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 126, 160, 1, true).translate(0, 55, 0), mat);
   w.frustumCulled = false; w.renderOrder = 7;
   return {
     mesh: w,
     update(z: NetState["zone"] | null) {
-      w.visible = !!z && z.r < 285;
+      w.visible = !!z && z.r < 560;
+      const u = zoneRing.now.value, v = zoneRing.next.value;
+      if (z && w.visible) { u.set(z.x, z.z, z.r, 1); v.set(z.nx, z.nz, z.nr, z.nr > 0.5 && z.nr < z.r - 0.5 ? 1 : 0); } else { u.w = 0; v.w = 0; }
       if (z) { w.position.set(z.x, 0, z.z); w.scale.set(Math.max(z.r, 0.05), 1, Math.max(z.r, 0.05)); mat.uniforms.uR.value = z.r; }
     },
   };
+}
+
+/** Smoke grenades: soft balls that face the camera. Everyone gets the same number on every setting, so nobody sees through. */
+export class SmokeView {
+  static readonly PER = 30;
+  readonly mesh: THREE.InstancedMesh;
+  private info: THREE.InstancedBufferAttribute;
+  constructor(clouds = 12) {
+    const n = clouds * SmokeView.PER, g = new THREE.PlaneGeometry(1, 1);
+    this.info = new THREE.InstancedBufferAttribute(new Float32Array(n * 2), 2); g.setAttribute("aInfo", this.info);
+    const mat = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false,
+      vertexShader: "attribute vec2 aInfo; varying vec2 vU; varying vec2 vI; void main(){ vU = uv; vI = aInfo; vec4 c = viewMatrix*instanceMatrix*vec4(0.0,0.0,0.0,1.0); float s = length(instanceMatrix[0].xyz), a = aInfo.x*6.28; c.xy += mat2(cos(a),sin(a),-sin(a),cos(a))*position.xy*s; vI.y *= smoothstep(0.6, 3.2, -c.z); gl_Position = projectionMatrix*c; }",
+      fragmentShader: `${noiseGLSL} varying vec2 vU, vI; void main(){ vec2 q = vU-0.5; float r = length(q)*2.0, n = vnoise(vU*3.5+vI.x*40.0)*0.6+vnoise(vU*9.0+vI.x*90.0)*0.4; float a = smoothstep(1.0,0.45,r+(n-0.5)*0.5)*vI.y; if (a < 0.01) discard; vec3 c = mix(vec3(0.34,0.36,0.38), vec3(0.72,0.73,0.72), clamp(q.y+0.45+n*0.35,0.0,1.0)); gl_FragColor = vec4(c, a);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+    });
+    this.mesh = new THREE.InstancedMesh(g, mat, n);
+    this.mesh.count = 0; this.mesh.frustumCulled = false; this.mesh.renderOrder = 8;
+  }
+  /** Returns how deep inside smoke the camera is, 0..1. */
+  update(list: Map<string, NetSmoke> | undefined, now: number, cam: THREE.Vector3) {
+    let n = 0, inside = 0;
+    const clouds = list ? [...list].map(([id, c]) => ({ id: Number(id), c, d: cam.distanceToSquared(v.set(c.x, c.y, c.z)) })).sort((a, b) => b.d - a.d).slice(-12) : [];
+    for (const { id, c, d } of clouds) {
+      const age = now - c.at, grown = Math.min(1, Math.max(0, age / SMOKE_GROW_MS)), size = 0.25 + 0.75 * Math.sqrt(grown), fade = Math.min(1, Math.max(0, (SMOKE_MS - age) / 3500)), R = SMOKE_R * size;
+      inside = Math.max(inside, fade * Math.min(1, Math.max(0, (R - Math.sqrt(d)) / 2.2)));
+      for (let i = 0; i < SmokeView.PER; i++) {
+        // points spread evenly through a flattened ball, drifting slowly
+        const t = (i + 0.5) / SmokeView.PER, a = i * 2.39996 + id + age * 0.00009 * (i % 2 ? 1 : -1), y = 1 - t * 2, s2 = Math.sqrt(1 - y * y), k = R * 0.68 * (i % 3 === 0 ? 0.45 : 1);
+        m.makeScale(R * 0.95, 1, 1).setPosition(c.x + Math.cos(a) * s2 * k, c.y + 0.9 * size + Math.max(-0.3, y * k * 0.62) + 0.9 * size, c.z + Math.sin(a) * s2 * k);
+        this.mesh.setMatrixAt(n, m); this.info.setXY(n, ((id * 7 + i) * 0.618) % 1, 0.9 * fade * Math.min(1, age / 250)); n++;
+      }
+    }
+    this.mesh.count = n;
+    if (n) { this.mesh.instanceMatrix.needsUpdate = true; this.info.needsUpdate = true; }
+    return inside;
+  }
 }

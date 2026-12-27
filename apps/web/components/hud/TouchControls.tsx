@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from "react";
 import { BTN, MAX_HP, SIGHTS, WEAPONS } from "@dropzone/shared";
-import { input } from "@/game/systems/input";
-import { fit, shapeOf, LOOT_WIDTH, type ControlId, type Frame, type Layout, type Place, type Shape } from "@/lib/controls";
+import { input, type Action } from "@/game/systems/input";
+import { fit, shapeOf, widthOf, type ControlId, type Frame, type Layout, type Place, type Shape } from "@/lib/controls";
 import { layoutFor, useControls } from "@/stores/controls";
 import { useGame } from "@/stores/game";
 import { useSettings } from "@/stores/settings";
+import { CONTROL_ICON, Icon, type IconId } from "./icons";
 import { PickupCard } from "./items";
 
 /** how far the knob travels, as a share of the stick's width */
@@ -53,7 +54,7 @@ function Look() {
 
 /** Style that puts a control at its place inside the frame. */
 export const spot = (id: ControlId, v: Place): CSSProperties => {
-  const w = id === "loot" ? v.size * LOOT_WIDTH : v.size;
+  const w = widthOf(id, v.size);
   return { [v.side === "l" ? "left" : "right"]: v.x - w / 2, bottom: v.y - v.size / 2, width: w, height: v.size, opacity: v.alpha };
 };
 
@@ -108,21 +109,8 @@ function Stick({ v }: { v: Place }) {
   );
 }
 
-const FIRE = <path d="M9 27V13q0-5 3-9 3 4 3 9v14zM19 27V13q0-5 3-9 3 4 3 9v14z" transform="translate(-1 1)" fill="currentColor" stroke="none" />;
-export const ICON: Partial<Record<ControlId, ReactNode>> = {
-  fire: FIRE, fire2: FIRE,
-  aim: <><circle cx="16" cy="16" r="9" /><path d="M16 3v8M16 21v8M3 16h8M21 16h8" /></>,
-  jump: <path d="M7 17l9-9 9 9M7 26l9-9 9 9" />,
-  crouch: <path d="M7 6l9 9 9-9M6 25h20" />,
-  prone: <><circle cx="7" cy="17" r="3" /><path d="M12 19l8-2 8 4M3 26h26" /></>,
-  reload: <><path d="M25 12a10 10 0 1 0 1 6" /><path d="M26 5v8h-8" /></>,
-  swap: <path d="M5 11h20M20 5l6 6-6 6M27 22H7M12 16l-6 6 6 6" />,
-  heal: <path d="M13 5h6v8h8v6h-8v8h-6v-8H5v-6h8z" fill="currentColor" stroke="none" />,
-  zoom: <><circle cx="14" cy="14" r="8" /><path d="M20 20l8 8M10 14h8M14 10v8" /></>,
-  breath: <path d="M3 12q4-6 7 0t7 0M3 21h26" />,
-};
-function Pad({ id, v, label, text, active, look, onDown, onUp }: {
-  id: ControlId; v: Place; label: string; /** shown in place of the icon */ text?: string; active?: boolean; /** dragging from here also turns the view */ look?: boolean; onDown: () => void; onUp?: () => void;
+function Pad({ id, v, label, text, icon, count, active, look, onDown, onUp }: {
+  id: ControlId; v: Place; label: string; /** shown in place of the icon */ text?: string; /** another picture than the usual one */ icon?: IconId; /** how many are left */ count?: number; active?: boolean; /** dragging from here also turns the view */ look?: boolean; onDown: () => void; onUp?: () => void;
 }) {
   const l = useLook(), held = useRef<number | null>(null);
   const up = (e: PointerEvent) => { l.up(e); if (held.current === e.pointerId) { held.current = null; onUp?.(); } };
@@ -132,13 +120,15 @@ function Pad({ id, v, label, text, active, look, onDown, onUp }: {
     <div role="button" aria-label={label} aria-pressed={active} className={`touch-pad ${active ? "touch-pad-on" : ""} ${id === "fire" ? "touch-pad-big" : ""}`} style={spot(id, v)}
       onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); if (held.current !== null) return; held.current = e.pointerId; if (look) l.down(e); buzz(); onDown(); }}
       onPointerMove={look ? l.move : undefined} onPointerUp={up} onPointerCancel={up}>
-      <Face id={id} size={v.size} text={text} />
+      <Face id={id} size={v.size} text={text} icon={icon} />
+      {count !== undefined && <span className="absolute -right-0.5 -top-0.5 min-w-[18px] bg-ink px-1 text-center text-sm font-bold leading-[18px] tabular-nums">{count}</span>}
     </div>
   );
 }
-export function Face({ id, size, text }: { id: ControlId; size: number; text?: string }) {
+export function Face({ id, size, text, icon }: { id: ControlId; size: number; text?: string; icon?: IconId }) {
   if (text) return <span className="font-bold leading-none" style={{ fontSize: size * 0.36 }}>{text}</span>;
-  return <svg viewBox="0 0 32 32" width="52%" height="52%" fill="none" stroke="currentColor" strokeWidth="2.6" aria-hidden>{ICON[id]}</svg>;
+  const shape = icon ?? CONTROL_ICON[id];
+  return shape ? <Icon id={shape} size="60%" /> : null;
 }
 
 const press = { onDown: () => { input.fire = input.clicked = true; }, onUp: () => { input.fire = false; } };
@@ -150,9 +140,9 @@ function toggleAim(down: boolean) {
 export default function TouchControls({ alive, playing }: { alive: boolean; playing: boolean }) {
   const layer = useRef<HTMLDivElement>(null), frame = useRef<HTMLDivElement>(null);
   const at = useFrame(frame), left = useControls((s) => s.left), moved = useControls((s) => s.moved);
-  const l = useMemo(() => at && fit(layoutFor(at.shape, left, moved), at.f, at.shape), [at, left, moved]);
+  const l = useMemo(() => at && fit(layoutFor(at.shape, left, moved), at.f), [at, left, moved]);
   const air = useGame((s) => s.hud.altitude !== null);
-  const watching = useGame((s) => s.hud.watching);
+  const watching = useGame((s) => s.hud.watching), ride = useGame((s) => s.hud.ride);
   const paused = useGame((s) => s.paused);
 
   useEffect(() => {
@@ -178,7 +168,7 @@ export default function TouchControls({ alive, playing }: { alive: boolean; play
     <div ref={layer} className="touch-layer" onContextMenu={(e) => e.preventDefault()}>
       <Look />
       {live && <Stick v={l.stick} />}
-      <div ref={frame} className="touch-frame">{live && !air && <Pads l={l} />}</div>
+      <div ref={frame} className="touch-frame">{live && !air && (ride?.seat === 0 ? <Driving l={l} /> : <Pads l={l} riding={!!ride} />)}</div>
       {!alive && watching && playing && (
         <div className="absolute inset-x-0 flex justify-center gap-3" style={{ bottom: "calc(var(--lift) + 76px)" }}>
           <button type="button" className="touch-take static" onPointerDown={() => input.onAction?.("prev")}>Previous</button>
@@ -189,28 +179,64 @@ export default function TouchControls({ alive, playing }: { alive: boolean; play
   );
 }
 
-function Pads({ l }: { l: Layout }) {
-  const aiming = useGame((s) => s.hud.aiming), scoped = useGame((s) => s.hud.scoped), sight = useGame((s) => s.hud.sight), stance = useGame((s) => s.hud.stance);
-  const loot = useGame((s) => s.hud.loot), busy = useGame((s) => s.hud.heal > 0), hurt = useGame((s) => s.hud.hp < MAX_HP), holding = useGame((s) => s.hud.holding), inv = useGame((s) => s.inv);
-  const gun = inv?.slots[inv.active]?.w, act = (a: "reload" | "swap" | "heal" | "sight" | "pickup") => () => input.onAction?.(a);
+const USE_ICON: Record<string, IconId> = { door: "door", ride: "ride", revive: "heal", refuel: "fuel" };
+/** Says what it does in words, since it does something else at every door, car and friend. */
+function UseStrip({ l }: { l: Layout }) {
+  const use = useGame((s) => s.hud.use), also = useGame((s) => s.hud.also), riding = useGame((s) => !!s.hud.ride);
+  if (!use && !also) return null;
+  return (
+    <div className="pointer-events-none absolute flex flex-col-reverse gap-1.5" style={{ ...spot("use", l.use), height: "auto" }}>
+      {([[use, "use"], [also, "also"]] as const).map(([u, a]) => u && (
+        <button key={a} type="button" data-testid={a} className="touch-card pointer-events-auto !static w-full" style={{ height: l.use.size }} onPointerDown={() => { buzz(); input.onAction?.(a); }}>
+          <Icon id={riding ? "leave" : USE_ICON[u.k] ?? "use"} className="size-7 shrink-0" /><span className="text-left text-sm font-semibold leading-tight">{u.text}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+const bit = (b: number) => ({ onDown: () => { input.touchButtons |= b; }, onUp: () => { input.touchButtons &= ~b; } });
+/** Behind the wheel. The stick steers and drives by itself; the pads let the other thumb do the pedals. */
+function Driving({ l }: { l: Layout }) {
+  const seats = useGame((s) => s.hud.ride?.taken);
+  return (
+    <>
+      <Pad id="fire" v={l.fire} label="Accelerate" icon="gas" {...bit(BTN.FWD)} />
+      <Pad id="aim" v={l.aim} label="Brake and reverse" icon="brake" {...bit(BTN.BACK)} />
+      <Pad id="jump" v={l.jump} label="Handbrake" icon="handbrake" {...bit(BTN.JUMP)} />
+      {seats?.includes(false) && <Pad id="crouch" v={l.crouch} label="Change seat" icon="seat" onDown={() => input.onAction?.("seat")} />}
+      <UseStrip l={l} />
+    </>
+  );
+}
+
+function Pads({ l, riding }: { l: Layout; riding: boolean }) {
+  const aiming = useGame((s) => s.hud.aiming), scoped = useGame((s) => s.hud.scoped), sight = useGame((s) => s.hud.sight), stance = useGame((s) => s.hud.stance), down = useGame((s) => s.hud.down);
+  const loot = useGame((s) => s.hud.loot), busy = useGame((s) => s.hud.heal > 0 || !!s.hud.busy), hurt = useGame((s) => s.hud.hp < MAX_HP), holding = useGame((s) => s.hud.holding), inv = useGame((s) => s.inv), cook = useGame((s) => s.hud.cook?.k);
+  const gun = inv?.slots[inv.active]?.w, act = (a: Action) => () => input.onAction?.(a);
   // Buttons under the looking thumb also turn the view, so it never has to lift. The moving thumb does not.
   const looks = (id: ControlId) => l[id].side !== l.stick.side;
-  const pad = (id: ControlId, label: string, onDown: () => void, more: { onUp?: () => void; active?: boolean; text?: string } = {}) => <Pad key={id} id={id} v={l[id]} label={label} look={looks(id)} onDown={onDown} {...more} />;
+  const pad = (id: ControlId, label: string, onDown: () => void, more: { onUp?: () => void; active?: boolean; text?: string; icon?: IconId; count?: number } = {}) => <Pad key={id} id={id} v={l[id]} label={label} look={looks(id)} onDown={onDown} {...more} />;
+  if (down) return pad("fire", "Call for help", act("use"), { icon: "help" });
   return (
     <>
       {pad("fire", "Shoot", press.onDown, { onUp: press.onUp })}
       {pad("fire2", "Shoot with the other thumb", press.onDown, { onUp: press.onUp })}
-      {pad("aim", "Aim", () => toggleAim(true), { onUp: () => toggleAim(false), active: aiming })}
-      {pad("jump", "Jump", () => input.jumpPad(true), { onUp: () => input.jumpPad(false) })}
+      {pad("aim", cook ? "Cancel throw" : "Aim", () => toggleAim(true), { onUp: () => toggleAim(false), active: aiming, text: cook ? "X" : undefined })}
+      {!riding && pad("jump", "Jump", () => input.jumpPad(true), { onUp: () => input.jumpPad(false) })}
       {/* Both latch, since the thumb is needed elsewhere. Pressing the lit one, or jump, stands you up. */}
-      {pad("crouch", "Crouch", () => input.toggle(1), { active: stance === 1 })}
-      {pad("prone", "Lie down", () => input.toggle(2), { active: stance === 2 })}
+      {riding ? pad("crouch", "Change seat", act("seat"), { icon: "seat" }) : pad("crouch", "Crouch", () => input.toggle(1), { active: stance === 1 })}
+      {!riding && pad("prone", "Lie down", () => input.toggle(2), { active: stance === 2 })}
       {pad("reload", "Reload", act("reload"))}
       {inv?.slots[0] && inv.slots[1] && pad("swap", "Switch weapon", act("swap"))}
-      {hurt && !!inv?.medkits && !busy && pad("heal", "Use med kit", act("heal"))}
+      {hurt && !!inv?.medkits && !busy && pad("heal", "Use med kit", act("heal"), { count: inv.medkits })}
+      {/* Hold to see where it lands, drag to aim, let go to throw. */}
+      {!!inv?.frags && pad("frag", "Throw frag grenade", () => input.ready("frag"), { onUp: () => input.letGo("frag"), active: cook === "frag", count: inv.frags })}
+      {!!inv?.smokes && pad("smoke", "Throw smoke grenade", () => input.ready("smoke"), { onUp: () => input.letGo("smoke"), active: cook === "smoke", count: inv.smokes })}
       {aiming && gun && WEAPONS[gun].sights.length > 1 && pad("zoom", "Change sight", act("sight"), { text: SIGHTS[sight].short.replace("1x ", "") })}
       {scoped && SIGHTS[sight].zoom >= 4 && pad("breath", "Hold breath", () => { input.touchSteady = true; }, { onUp: () => { input.touchSteady = false; }, active: holding })}
       {loot && !busy && <button type="button" className="touch-card" data-testid="loot" style={spot("loot", l.loot)} onPointerDown={() => { buzz(); act("pickup")(); }}><PickupCard touch /></button>}
+      <UseStrip l={l} />
     </>
   );
 }

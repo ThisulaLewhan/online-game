@@ -171,11 +171,31 @@ function shell(s: Skin, color: string, drop: number, camo: number) {
   s.rod([-0.05, 1.555, -0.062], [0.05, 1.555, -0.062], 0.0065, "#2b2c26", B.head);
 }
 
-function headgear(s: Skin, o: Outfit, band: string) {
+/** Worn helmets look the same on everybody, so what someone wears can be told at a glance: 1 open and tan, 2 dark, closed and with a visor. */
+function helmet(s: Skin, lid: number) {
+  if (lid === 1) { shell(s, "#857c55", 0, 0); for (const x of [-0.045, 0.045]) s.soft(0.014, 0.012, 0.15, "#5d573b", B.head, x, 1.802, 0.0, 0.05, 0, 0, 0.3); return; }
+  shell(s, "#323a35", 0.16, 0);
+  // brow plate, raised visor, side plates and a neck guard
+  s.soft(0.15, 0.036, 0.03, "#262c28", B.head, 0, 1.735, -0.122, -0.25, 0, 0, 0.3, 0, 0.3);
+  for (const [x, r] of [[-0.062, 0.42], [0, 0], [0.062, -0.42]] as const) s.soft(0.07, 0.062, 0.016, "#15191a", B.head, x, 1.792, -0.128 + Math.abs(x) * 0.42, -0.42, r, 0, 0.25);
+  for (const x of [-1, 1]) { s.soft(0.022, 0.1, 0.105, "#2a312c", B.head, x * 0.108, 1.655, 0.02, 0, 0, x * 0.06, 0.35, 0, 0.2); s.soft(0.012, 0.05, 0.05, "#46504a", B.head, x * 0.12, 1.66, 0.02, 0, 0, 0, 0.4); }
+  s.soft(0.17, 0.07, 0.03, "#2a312c", B.head, 0, 1.615, 0.118, -0.25, 0, 0, 0.35, 0, 0.2); s.soft(0.05, 0.03, 0.05, "#1b1e1c", B.head, 0, 1.79, 0.12, 0.5, 0, 0, 0.3);
+}
+/** `lid`: 0 bare headed, 1 and 2 the helmets found in a match, 3 the outfit as shown in the lobby. */
+function headgear(s: Skin, o: Outfit, band: string, lid: number) {
+  const full = lid === 3, soft = lid === 0;
+  if (lid === 1 || lid === 2) helmet(s, lid);
   const ribbon = (y: number, rx: number, rz: number, z = 0.004) => s.loft([{ y: y - 0.012, rx: rx * 1.015, rz: rz * 1.015, z, b: B.head }, { y: y + 0.012, rx: rx * 0.985, rz: rz * 0.985, z, b: B.head }], 24, band, 0, 0, 1);
-  if (o.head === "highcut") { shell(s, o.vest, 0, 0.25); headset(s, 0.098); goggles(s, 1.752, -0.128, -0.55, "#c07a2c", o.strap); ribbon(1.718, 0.111, 0.132, 0.006); }
-  if (o.head === "covered") { shell(s, o.cloth, 0.16, 1); goggles(s, 1.672, -0.082, 0.02, "#3d5566", "#25292e"); for (const x of [-0.05, 0.04]) s.soft(0.035, 0.012, 0.1, o.strap, B.head, x, 1.79, 0.03, 0.25, 0, x * -2.6, 0.4); ribbon(1.728, 0.1105, 0.131, 0.006); }
-  if (o.head === "breacher") {
+  if (!full && !soft) ribbon(1.72, 0.1115, 0.1325, 0.006);
+  if (!full && (o.head === "highcut" || o.head === "cap") && lid !== 2) headset(s, 0.094);
+  if (soft && (o.head === "covered" || o.head === "breacher")) {
+    // knitted cap
+    s.loft([{ y: 1.695, rx: 0.088, rz: 0.108, z: 0.006, b: B.head, f: 0.02 }, { y: 1.722, rx: 0.092, rz: 0.112, z: 0.006, b: B.head, f: 0.02 }, { y: 1.726, rx: 0.087, rz: 0.107, z: 0.006, b: B.head, f: 0.03 }, { y: 1.77, rx: 0.078, rz: 0.096, z: 0.008, b: B.head, f: 0.03 }, { y: 1.795, rx: 0.045, rz: 0.055, z: 0.01, b: B.head }, { y: 1.8, rx: 0.002, rz: 0.002, z: 0.01, b: B.head }], 22, shade(o.cloth, "#000", 0.35), 0.2);
+    ribbon(1.708, 0.0915, 0.1115, 0.006);
+  }
+  if (full && o.head === "highcut") { shell(s, o.vest, 0, 0.25); headset(s, 0.098); goggles(s, 1.752, -0.128, -0.55, "#c07a2c", o.strap); ribbon(1.718, 0.111, 0.132, 0.006); }
+  if (full && o.head === "covered") { shell(s, o.cloth, 0.16, 1); goggles(s, 1.672, -0.082, 0.02, "#3d5566", "#25292e"); for (const x of [-0.05, 0.04]) s.soft(0.035, 0.012, 0.1, o.strap, B.head, x, 1.79, 0.03, 0.25, 0, x * -2.6, 0.4); ribbon(1.728, 0.1105, 0.131, 0.006); }
+  if (full && o.head === "breacher") {
     shell(s, "#34322e", 0.12, 0);
     // lower face guard
     s.loft([{ y: 1.575, rx: 0.058, rz: 0.075, z: -0.02, b: B.head }, { y: 1.6, rx: 0.075, rz: 0.098, z: -0.014, b: B.head }, { y: 1.645, rx: 0.084, rz: 0.106, z: -0.01, b: B.head }, { y: 1.655, rx: 0.08, rz: 0.1, z: -0.01, b: B.head }], 20, "#3c3a35", 0, 0.35);
@@ -185,12 +205,12 @@ function headgear(s: Skin, o: Outfit, band: string) {
     ribbon(1.722, 0.1105, 0.1315, 0.006);
   }
   if (o.head === "boonie") {
-    s.loft([{ y: 1.712, rx: 0.095, rz: 0.115, b: B.head, f: 0.02 }, { y: 1.75, rx: 0.095, rz: 0.114, b: B.head, f: 0.02 }, { y: 1.785, rx: 0.088, rz: 0.106, b: B.head, f: 0.02 }, { y: 1.803, rx: 0.06, rz: 0.075, b: B.head }, { y: 1.807, rx: 0.002, rz: 0.002, b: B.head }], 22, o.cloth, 1);
+    if (full || soft) { s.loft([{ y: 1.712, rx: 0.095, rz: 0.115, b: B.head, f: 0.02 }, { y: 1.75, rx: 0.095, rz: 0.114, b: B.head, f: 0.02 }, { y: 1.785, rx: 0.088, rz: 0.106, b: B.head, f: 0.02 }, { y: 1.803, rx: 0.06, rz: 0.075, b: B.head }, { y: 1.807, rx: 0.002, rz: 0.002, b: B.head }], 22, o.cloth, 1);
     const g = new THREE.RingGeometry(0.085, 0.176, isTouch() ? 18 : 30, 3).rotateX(-Math.PI / 2), p = g.attributes.position;
     for (let i = 0; i < p.count; i++) { const x = p.getX(i), z = p.getZ(i), r = Math.hypot(x, z), t = (r - 0.085) / 0.09, a = Math.atan2(x, z); p.setXYZ(i, x, t * (Math.abs(Math.sin(a)) * 0.05 - 0.03) + Math.sin(a * 5) * 0.004 * t, z * 1.08); }
     g.computeVertexNormals(); const under = g.clone(); under.setIndex([...(g.index!.array as Uint16Array)].reverse()); under.computeVertexNormals();
     s.part(g, o.cloth, B.head, 0, 1.72, 0, 0.04, 0, 0, 1); s.part(under, shade(o.cloth, "#000", 0.25), B.head, 0, 1.717, 0, 0.04, 0, 0, 1);
-    ribbon(1.732, 0.0965, 0.1165, 0);
+    ribbon(1.732, 0.0965, 0.1165, 0); }
     // wrapped scarf
     s.loft([{ y: 1.475, rx: 0.1, rz: 0.1, b: B.chest, f: 0.05 }, { y: 1.51, rx: 0.108, rz: 0.108, z: -0.008, b: B.chest, f: 0.07 }, { y: 1.55, rx: 0.093, rz: 0.096, z: -0.01, b: B.chest, b2: B.head, w: 0.4, f: 0.07 }, { y: 1.565, rx: 0.075, rz: 0.08, z: -0.008, b: B.head, f: 0.04 }], 20, "#9a8a63", 0.5);
     // sunglasses
@@ -205,13 +225,13 @@ function headgear(s: Skin, o: Outfit, band: string) {
     goggles(s, 1.674, -0.088, 0.02, "#a9792f", band); 
   }
   if (o.head === "cap") {
-    s.loft([{ y: 1.7, rx: 0.088, rz: 0.108, z: 0.004, b: B.head }, { y: 1.74, rx: 0.087, rz: 0.107, z: 0.004, b: B.head }, { y: 1.775, rx: 0.074, rz: 0.092, z: 0.004, b: B.head }, { y: 1.79, rx: 0.045, rz: 0.055, z: 0.004, b: B.head }, { y: 1.794, rx: 0.002, rz: 0.002, z: 0.004, b: B.head }], 22, "#6d6449", 0.4);
+    if (full || soft) { s.loft([{ y: 1.7, rx: 0.088, rz: 0.108, z: 0.004, b: B.head }, { y: 1.74, rx: 0.087, rz: 0.107, z: 0.004, b: B.head }, { y: 1.775, rx: 0.074, rz: 0.092, z: 0.004, b: B.head }, { y: 1.79, rx: 0.045, rz: 0.055, z: 0.004, b: B.head }, { y: 1.794, rx: 0.002, rz: 0.002, z: 0.004, b: B.head }], 22, "#6d6449", 0.4);
     const g = new THREE.CylinderGeometry(1, 1, 1, 24, 1, false, Math.PI / 2, Math.PI), p = g.attributes.position;
     for (let i = 0; i < p.count; i++) { const x = p.getX(i), z = p.getZ(i); p.setXYZ(i, x * 0.076, p.getY(i) * 0.006 - x * x * 0.018, z * 0.085); }
     g.computeVertexNormals(); s.part(g, "#5b533c", B.head, 0, 1.712, -0.088, 0.14, 0, 0, 0.4);
     s.soft(0.05, 0.028, 0.008, band, B.head, 0, 1.746, -0.1, 0.12, 0, 0, 0.3); headset(s, 0.09);
-    s.loft([{ y: 1.735, rx: 0.016, rz: 0.016, b: B.head }, { y: 1.736, rx: 0.017, rz: 0.017, b: B.head }], 6, band, 0); ribbon(1.709, 0.093, 0.113, 0.004);
-    s.rod([-0.088, 1.68, 0.008], [-0.06, 1.795, 0.008], 0.006, "#2a2c29", B.head); s.rod([0.088, 1.68, 0.008], [0.06, 1.795, 0.008], 0.006, "#2a2c29", B.head); s.rod([-0.06, 1.795, 0.008], [0.06, 1.795, 0.008], 0.006, "#2a2c29", B.head);
+    s.loft([{ y: 1.735, rx: 0.016, rz: 0.016, b: B.head }, { y: 1.736, rx: 0.017, rz: 0.017, b: B.head }], 6, band, 0); ribbon(1.709, 0.093, 0.113, 0.004); }
+    if (full || soft) { s.rod([-0.088, 1.68, 0.008], [-0.06, 1.795, 0.008], 0.006, "#2a2c29", B.head); s.rod([0.088, 1.68, 0.008], [0.06, 1.795, 0.008], 0.006, "#2a2c29", B.head); s.rod([-0.06, 1.795, 0.008], [0.06, 1.795, 0.008], 0.006, "#2a2c29", B.head); }
     for (const x of [-1, 1]) s.soft(0.05, 0.026, 0.01, "#6d5a2a", B.head, x * 0.031, 1.667, -0.096, 0, x * -0.28, 0, 0.6, 0, 1);
   }
 }
@@ -255,8 +275,8 @@ function hand(s: Skin, side: number, bone: number, glove: string, skin: string |
 
 const cache = new Map<string, { geo: THREE.BufferGeometry; arms: number; pattern: Pattern }>();
 /** `arms` is how many vertices, from the start, belong to the arms: the part shown in first person. */
-export function bodyGeo(look: number, bandOf: number) {
-  const key = `${look % 6}:${bandOf % 6}`, hit = cache.get(key);
+export function bodyGeo(look: number, bandOf: number, armor = 3, lid = 3) {
+  const key = `${look % 6}:${bandOf % 6}:${armor}:${lid}`, hit = cache.get(key);
   if (hit) return hit;
   const s = new Skin(), o = OUTFITS[look % 6], band = BANDS[bandOf % 6], cloth = o.cloth, legs = o.legs ?? cloth, { vest, strap, glove, boot } = o, dark = "#1f201d";
   for (const [side, ua, fa, h] of [[1, B.uaR, B.faR, B.hR], [-1, B.uaL, B.faL, B.hL]] as const) {
@@ -289,6 +309,29 @@ export function bodyGeo(look: number, bandOf: number) {
   s.loft([{ y: 0.995, rx: 0.17, rz: 0.121, b: B.hips, n: 2.4 }, { y: 1.02, rx: 0.171, rz: 0.122, b: B.hips, n: 2.4 }, { y: 1.04, rx: 0.167, rz: 0.118, b: B.hips, n: 2.4 }], 24, strap, 0, 0.1, 1); s.soft(0.05, 0.034, 0.014, dark, B.hips, 0, 1.018, -0.125, 0, 0, 0, 0.25, 0, 0.5);
   // collar
   s.loft([{ y: 1.485, rx: 0.088, rz: 0.084, b: B.chest }, { y: 1.52, rx: 0.081, rz: 0.081, b: B.chest }, { y: 1.532, rx: 0.077, rz: 0.077, b: B.chest }, { y: 1.52, rx: 0.07, rz: 0.07, b: B.chest }], 20, cloth, 1);
+  if (armor === 0) for (const x of [-0.085, 0.085]) { // only the straps of the pack
+    s.rod([x, 1.15, -0.121], [x * 1.12, 1.44, -0.108], 0.011, strap, B.chest); s.rod([x * 1.12, 1.44, -0.108], [x * 1.1, 1.5, 0.02], 0.011, strap, B.chest); s.rod([x * 1.1, 1.5, 0.02], [x, 1.42, 0.13], 0.011, strap, B.chest);
+  }
+  if (armor === 1) {
+    // light vest: thin plates front and back, held by two side straps
+    const c = "#857c55", d = "#5d573b";
+    s.soft(0.25, 0.27, 0.04, c, B.chest, 0, 1.29, -0.128, -0.04, 0, 0, 0.18, 0.15); s.soft(0.26, 0.29, 0.04, c, B.chest, 0, 1.28, 0.122, 0.02, 0, 0, 0.18, 0.15);
+    for (const x of [-0.105, 0.105]) s.soft(0.042, 0.022, 0.24, d, B.chest, x, 1.462, 0, 0, 0, x > 0 ? -0.32 : 0.32, 0.3);
+    for (const y of [1.2, 1.29]) s.loft([{ y: y - 0.015, rx: 0.181, rz: 0.124, b: B.chest, n: 2.6 }, { y: y + 0.015, rx: 0.183, rz: 0.125, b: B.chest, n: 2.6 }], 24, d, 0, 0, 1);
+    for (const x of [-0.07, 0.07]) { s.soft(0.075, 0.1, 0.03, c, B.chest, x, 1.215, -0.158, -0.04, 0, 0, 0.22, 0.15); s.soft(0.078, 0.032, 0.034, d, B.chest, x, 1.255, -0.159, -0.04, 0, 0, 0.25); }
+  }
+  if (armor === 2) {
+    // heavy vest: thick plates, collar, shoulder guards and a flap over the hips
+    const c = "#3a443c", d = "#232a25";
+    s.loft([{ y: 1.06, rx: 0.17, rz: 0.13, b: B.spine, n: 2.7 }, { y: 1.075, rx: 0.19, rz: 0.148, b: B.spine, n: 2.8 }, { y: 1.2, rx: 0.197, rz: 0.153, b: B.spine, b2: B.chest, w: 0.5, n: 2.8 }, { y: 1.31, rx: 0.2, rz: 0.152, b: B.chest, n: 2.8 }, { y: 1.33, rx: 0.176, rz: 0.128, b: B.chest, n: 2.6 }], 28, d, 0, 0.1, 1);
+    s.soft(0.3, 0.36, 0.072, c, B.chest, 0, 1.275, -0.148, -0.04, 0, 0, 0.14, 0, 0.12); s.soft(0.3, 0.36, 0.066, c, B.chest, 0, 1.275, 0.138, 0.02, 0, 0, 0.14, 0, 0.12);
+    s.soft(0.17, 0.09, 0.02, "#4d5a50", B.chest, 0, 1.375, -0.186, -0.04, 0, 0, 0.2);
+    s.loft([{ y: 1.465, rx: 0.11, rz: 0.106, b: B.chest }, { y: 1.53, rx: 0.103, rz: 0.106, b: B.chest }, { y: 1.55, rx: 0.098, rz: 0.1, b: B.chest }, { y: 1.53, rx: 0.088, rz: 0.09, b: B.chest }], 20, d, 0, 0.1);
+    for (const x of [-1, 1]) { s.soft(0.075, 0.05, 0.27, c, B.chest, x * 0.115, 1.462, 0, 0, 0, x * -0.3, 0.3); s.soft(0.075, 0.15, 0.15, c, x > 0 ? B.uaR : B.uaL, x * 0.238, 1.43, 0, 0, 0, x * 0.18, 0.35, 0, 0.12); s.soft(0.06, 0.05, 0.156, d, x > 0 ? B.uaR : B.uaL, x * 0.256, 1.375, 0, 0, 0, x * 0.1, 0.35); }
+    s.soft(0.19, 0.17, 0.03, c, B.hips, 0, 0.935, -0.142, 0.1, 0, 0, 0.25);
+    for (const x of [-0.092, 0, 0.092]) { s.soft(0.08, 0.13, 0.05, d, B.spine, x, 1.155, -0.196, 0, 0, 0, 0.2); s.soft(0.083, 0.042, 0.054, "#4d5a50", B.spine, x, 1.205, -0.197, 0, 0, 0, 0.25); }
+  }
+  if (armor === 3) {
   // plate carrier: cummerbund, front and back plates with stitched webbing, shoulder straps
   s.loft([
     { y: 1.095, rx: 0.16, rz: 0.118, b: B.spine, n: 2.6 }, { y: 1.1, rx: 0.178, rz: 0.134, b: B.spine, n: 2.7 }, { y: 1.2, rx: 0.186, rz: 0.139, b: B.spine, b2: B.chest, w: 0.5, n: 2.8 },
@@ -303,6 +346,7 @@ export function bodyGeo(look: number, bandOf: number) {
   // radio, torch or patch on the chest
   s.soft(0.05, 0.1, 0.034, dark, B.chest, 0.102, 1.345, -0.168, 0, 0, 0, 0.2, 0, 0.3); s.rod([0.115, 1.39, -0.168], [0.125, 1.53, -0.15], 0.004, dark, B.chest);
   s.soft(0.075, 0.05, 0.028, vest, B.chest, -0.085, 1.35, -0.166, 0, 0, 0, 0.25, 0.3); s.soft(0.05, 0.022, 0.012, band, B.chest, -0.02, 1.385, -0.166, -0.04, 0, 0, 0.2);
+  }
   pack(s, o, band);
   // belt kit: dump pouch, first aid with a cross, canteen
   s.soft(0.075, 0.12, 0.09, vest, B.hips, -0.176, 0.955, 0.035, 0, 0, 0, 0.35, 0.3); s.soft(0.12, 0.1, 0.06, vest, B.hips, 0.06, 0.965, 0.135, 0, 0, 0, 0.3, 0.3); s.soft(0.04, 0.012, 0.006, "#c9c3b4", B.hips, 0.06, 0.965, 0.166, 0, 0, 0, 0.2); s.soft(0.012, 0.04, 0.006, "#c9c3b4", B.hips, 0.06, 0.965, 0.166, 0, 0, 0, 0.2);
@@ -310,7 +354,7 @@ export function bodyGeo(look: number, bandOf: number) {
   // neck and head
   const masked = o.head === "covered" || o.head === "hood" || o.head === "breacher";
   s.loft([{ y: 1.46, rx: 0.07, rz: 0.07, b: B.chest, b2: B.head, w: 0.2 }, { y: 1.52, rx: 0.059, rz: 0.063, b: B.chest, b2: B.head, w: 0.6 }, { y: 1.59, rx: 0.055, rz: 0.064, z: 0.012, b: B.head }], 16, masked ? "#2c2f33" : o.skin, 0, masked ? 0 : 0.3);
-  face(s, o, masked); headgear(s, o, band);
+  face(s, o, masked); headgear(s, o, band, lid);
 
   for (const [side, th, sh, f] of [[1, B.thR, B.shR, B.fR], [-1, B.thL, B.shL, B.fL]] as const) {
     const lx = side * 0.1;

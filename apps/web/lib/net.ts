@@ -2,7 +2,7 @@ import { input } from "@/game/systems/input";
 import { Client, type Room } from "@colyseus/sdk";
 import {
   CODE_ALPHABET, CODE_LENGTH, LEAVE_KICKED, PROTOCOL, ROOM_NAME, SERVER_ERR,
-  type AckMsg, type DamageMsg, type HitMsg, type InvMsg, type MatchSettings, type SpawnMsg, type JoinErrorCode, type KillMsg, type PickedMsg, type ResultMsg, type RoomInfo, type ShotMsg,
+  type AckMsg, type BoomMsg, type NadeMsg, type VehicleKind, type DamageMsg, type HitMsg, type InvMsg, type MatchSettings, type SpawnMsg, type JoinErrorCode, type KillMsg, type PickedMsg, type ResultMsg, type RoomInfo, type ShotMsg,
 } from "@dropzone/shared";
 import { useGame, type LobbyInfo } from "@/stores/game";
 import { useSettings } from "@/stores/settings";
@@ -26,13 +26,25 @@ export interface NetPlayer {
   id: string; name: string; slot: number; ready: boolean; loaded: boolean; connected: boolean; inMatch: boolean; alive: boolean;
   x: number; y: number; z: number; yaw: number; pitch: number; hp: number; armor: number; helmet: number; weapon: string; flags: number; kills: number;
   deaths: number; score: number; team: number; backAt: number; safe: boolean;
+  /** worn vest and helmet: 0 none, 1 light, 2 heavy */
+  vest: number; lid: number;
+  /** vehicle and seat, empty on foot */
+  ride: string; seat: number;
+  /** when the revive under way is done, 0 without one */
+  help: number;
 }
+export interface NetVehicle { kind: VehicleKind; x: number; y: number; z: number; yaw: number; pitch: number; roll: number; steer: number; speed: number; hp: number; fuel: number; wreck: boolean; s0: string; s1: string; s2: string; s3: string }
+export interface NetSmoke { x: number; y: number; z: number; at: number }
 export interface NetLoot { kind: string; n: number; x: number; y: number; z: number }
 export interface NetState extends MatchSettings {
   code: string; phase: LobbyInfo["phase"]; endAt: number; teamA: number; teamB: number; hostId: string; time: number; startAt: number; alive: number;
   zone: { x: number; z: number; r: number; nx: number; nz: number; nr: number; stage: number; shrinking: boolean; until: number };
   players: Map<string, NetPlayer>;
   loot: Map<string, NetLoot>;
+  /** doors that are not shut */
+  doors: Map<string, number>;
+  vehicles: Map<string, NetVehicle>;
+  smokes: Map<string, NetSmoke>;
 }
 
 /** What the running match needs to hear about. Implemented by game/systems/session.ts. */
@@ -47,6 +59,8 @@ export interface NetEvents {
   spawn(m: SpawnMsg): void;
   result(m: ResultMsg): void;
   picked(m: PickedMsg): void;
+  nade(m: NadeMsg): void;
+  boom(m: BoomMsg): void; help(id: string): void;
   reset(): void;
 }
 
@@ -171,6 +185,9 @@ class Net {
     room.onMessage("spawn", (m: SpawnMsg) => ev()?.spawn(m));
     room.onMessage("result", (m: ResultMsg) => ev()?.result(m));
     room.onMessage("picked", (m: PickedMsg) => ev()?.picked(m));
+    room.onMessage("nade", (m: NadeMsg) => ev()?.nade(m));
+    room.onMessage("boom", (m: BoomMsg) => ev()?.boom(m));
+    room.onMessage("help", (id: string) => ev()?.help(id));
     room.onMessage("notice", (t: string) => useGame.getState().toast(t, "bad"));
     room.onMessage("pong", (t: number) => { this.ping = Math.round(performance.now() - t); });
     room.onDrop(() => useGame.getState().set({ link: "dropped" }));

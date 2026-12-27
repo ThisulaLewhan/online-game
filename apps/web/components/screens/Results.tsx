@@ -41,7 +41,7 @@ export default function Results() {
       <div className="slide-in w-full max-w-4xl">
         <h1 className={`font-stencil text-[clamp(4rem,11vw,9rem)] leading-[0.85] touch:text-[clamp(2.6rem,9vw,5rem)] ${won ? "text-ember" : "text-bone"}`}>{headline(r, won)}</h1>
         <p className="mt-4 text-xl text-ash touch:mt-2 touch:text-base">{mode.name}. {reason(r)}</p>
-        {mode.teams && <p className="mt-4 flex gap-3 font-display text-4xl font-bold text-ink touch:mt-2 touch:text-2xl" data-testid="team-score">{r.teamScores.map((n, t) => <span key={t} className="min-w-16 px-4 py-1 text-center" style={{ background: TEAM_COLORS[t] }}>{n}</span>)}</p>}
+        {mode.teams && !mode.royale && <p className="mt-4 flex gap-3 font-display text-4xl font-bold text-ink touch:mt-2 touch:text-2xl" data-testid="team-score">{r.teamScores.map((n, t) => <span key={t} className="min-w-16 px-4 py-1 text-center" style={{ background: TEAM_COLORS[t] }}>{n}</span>)}</p>}
         <table className="mt-8 w-full text-left text-lg touch:mt-3 touch:text-base">
           <thead className="text-ash"><tr className="border-b border-line"><th className="w-20 py-2 font-medium touch:w-14 touch:py-1">Place</th><th className="font-medium">Player</th>{r.mode === "gungame" && <th className="w-28 text-right font-medium tall:w-20">Weapons</th>}<th className="w-24 text-right font-medium tall:w-16">Kills</th>{mode.respawns && <th className="w-24 text-right font-medium tall:w-16">Deaths</th>}<th className="w-28 text-right font-medium tall:hidden">Damage</th>{!mode.respawns && <th className="w-28 text-right font-medium tall:w-20">Survived</th>}</tr></thead>
           <tbody>

@@ -41,7 +41,7 @@ export default function GameShell({ inviteCode }: { inviteCode?: string }) {
   return (
     <main className="fixed inset-0 overflow-hidden bg-ink">
       {booted && quality && <GameCanvas key={quality} />}
-      {!inGame && !result && <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-ink/85 via-ink/35 to-transparent tall:bg-gradient-to-t tall:from-ink tall:via-ink/45 tall:to-ink/55" />}
+      {!inGame && !result && screen !== "lobby" && <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-ink/85 via-ink/35 to-transparent tall:bg-gradient-to-t tall:from-ink tall:via-ink/45 tall:to-ink/55" />}
       {screen === "menu" && <MainMenu />}
       {screen === "create" && <CreateRoom />}
       {screen === "join" && <JoinRoom />}

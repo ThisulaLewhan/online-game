@@ -1,4 +1,4 @@
-import { AMMO, ARMOR_VALUE, HEAL_AMOUNT, MAX_MEDKITS, WEAPONS, isAmmo, isHelmet, isWeapon, lootLabel, type InvMsg } from "@dropzone/shared";
+import { AMMO, ARMOR_VALUE, BOOMS, CAN_FUEL, HEAL_AMOUNT, HEAL_MS, MAX_CANS, MAX_FRAGS, MAX_MEDKITS, MAX_SMOKES, SMOKE_MS, WEAPONS, isAmmo, isHelmet, isWeapon, lootLabel, type InvMsg } from "@dropzone/shared";
 import { useGame } from "@/stores/game";
 
 /** Pictures of the real in-game models, made by scripts/render-previews.mjs. */
@@ -21,7 +21,10 @@ export function itemInfo(kind: string, n: number, inv: InvMsg | null, worn: { ar
     const users = Object.values(WEAPONS).filter((w) => w.ammo === kind), mine = inv?.slots.find((s) => s && WEAPONS[s.w].ammo === kind);
     return { facts: `${n} rounds. You carry ${inv?.ammo[kind] ?? 0} of ${AMMO[kind].max}`, note: mine ? `Fits your ${WEAPONS[mine.w].name}` : `Fits ${users.slice(0, 2).map((w) => w.name).join(" and ")}` };
   }
-  if (kind === "medkit") return { facts: `Restores ${HEAL_AMOUNT} health in 4 seconds`, note: `You carry ${inv?.medkits ?? 0} of ${MAX_MEDKITS}` };
+  if (kind === "medkit") return { facts: `Restores ${HEAL_AMOUNT} health in ${HEAL_MS / 1000} seconds`, note: `You carry ${inv?.medkits ?? 0} of ${MAX_MEDKITS}` };
+  if (kind === "frag") return { facts: `Up to ${BOOMS.frag.dmg} damage within ${BOOMS.frag.r} m`, note: `You carry ${inv?.frags ?? 0} of ${MAX_FRAGS}` };
+  if (kind === "smoke") return { facts: `Blocks sight for ${SMOKE_MS / 1000} seconds`, note: `You carry ${inv?.smokes ?? 0} of ${MAX_SMOKES}` };
+  if (kind === "fuelcan") return { facts: `Refills ${CAN_FUEL}% of a tank. Explodes when shot`, note: `You carry ${inv?.cans ?? 0} of ${MAX_CANS}` };
   const v = ARMOR_VALUE[kind as "vest1"], have = isHelmet(kind) ? worn.helmet : worn.armor;
   return { facts: `${v} durability, protects the ${isHelmet(kind) ? "head" : "body"}`, note: have >= v ? "The one you wear is better" : have ? `Yours has ${have} left` : `You have no ${isHelmet(kind) ? "helmet" : "vest"}` };
 }

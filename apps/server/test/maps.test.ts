@@ -47,7 +47,7 @@ const PLAN: [MapId, GameModeId, number][] = [
 it.concurrent.each(PLAN)("%s plays %s to the end", async (map, mode, area) => {
   const all = await start(mode === "tdm" ? 4 : 3, { map, mode, area, target: mode === "gungame" ? undefined : 5, weapons: mode === "sniper" ? 127 : 3 });
   const p = all[0].world.map.pois[area], z = all[0].state.zone;
-  expect([z.x, z.z]).toEqual([p.x, p.z]);
+  expect(Math.hypot(z.x - p.x, z.z - p.z)).toBeLessThan(0.01);
   const loop = setInterval(() => all.forEach((b) => b.think([z.x, z.z])), 33);
   try { await until(() => all.every((b) => b.results.length), 170000, () => `an end on ${map}, scores ${all.map((b) => b.me?.score)}`); } finally { clearInterval(loop); }
   expect(all[0].results[0].mode).toBe(mode);

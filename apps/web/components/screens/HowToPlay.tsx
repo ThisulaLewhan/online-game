@@ -5,16 +5,23 @@ import { useCanFullscreen, useTouch } from "@/lib/device";
 import { useGame } from "@/stores/game";
 import { Sheet } from "../ui";
 
-export const KEYS: [string, string][] = [
-  ["W A S D", "Move"], ["Shift", "Sprint, or hold breath in a scope"], ["Mouse wheel", "Change sight while aiming"], ["Q", "Next sight"], ["Space", "Jump"], ["C", "Crouch on or off"], ["Z", "Lie down or get up"], ["Mouse", "Look"],
-  ["Left click", "Shoot"], ["Right click", "Aim"], ["R", "Reload"], ["1 / 2", "Switch weapon"], ["E", "Pick up"],
-  ["H", "Use med kit"], ["M", "Map"], ["Tab", "Scores"], ["Esc", "Menu"],
+type Row = [string, string];
+export const KEYS: [string, Row[]][] = [
+  ["On foot", [
+    ["W A S D", "Move"], ["Shift", "Sprint, or hold breath in a scope"], ["Space", "Jump, climb over"], ["C", "Crouch on or off"], ["Z", "Lie down or get up"],
+    ["Left click", "Shoot"], ["Right click", "Aim"], ["Wheel or Q", "Change sight while aiming"], ["R", "Reload"], ["1 / 2", "Switch weapon"],
+    ["E", "Pick up"], ["F", "Doors, vehicles, revive, call for help"], ["Hold G", "Frag grenade, let go to throw"], ["Hold T", "Smoke grenade, let go to throw"], ["H", "Use med kit"], ["I", "Bag, to drop things"], ["M", "Map"], ["Tab", "Scores"], ["Esc", "Menu"],
+  ]],
+  ["In a vehicle", [["W / S", "Accelerate, brake and reverse"], ["A / D", "Steer"], ["Space", "Handbrake"], ["X", "Change seat"], ["F", "Get out"], ["B", "Refuel, standing next to it with a fuel can"]]],
 ];
 
-const TOUCH: [string, string][] = [
-  ["Left thumb", "Move"], ["Push stick up", "Sprint"], ["Push further up", "Keep running"], ["Drag right side", "Look"],
-  ["Bullets", "Shoot, drag to track"], ["Crosshair", "Aim on or off"], ["1.5x, 4x ...", "Change sight while aiming"], ["Wave", "Hold breath in a scope"], ["Up arrows", "Jump"], ["Down arrow", "Crouch on or off"], ["Flat figure", "Lie down or get up"], ["Circle arrow", "Reload"],
-  ["Weapon boxes", "Switch weapon"], ["Med box", "Use med kit"], ["Item card", "Pick up"], ["Small map", "Open map"],
+const TOUCH: [string, Row[]][] = [
+  ["On foot", [
+    ["Left thumb", "Move, push up to sprint"], ["Push further up", "Keep running"], ["Drag right side", "Look"],
+    ["Bullet", "Shoot, drag to track"], ["Crosshair", "Aim on or off"], ["1.5x, 4x ...", "Change sight while aiming"], ["Jumping figure", "Jump"], ["Low figure", "Crouch on or off"], ["Flat figure", "Lie down or get up"], ["Magazine", "Reload"],
+    ["Weapon boxes", "Switch weapon"], ["Grenades", "Hold to aim, let go to throw"], ["Med box", "Use med kit"], ["Item card", "Pick up"], ["Wide button", "Doors, vehicles, revive"], ["Backpack", "Bag, to drop things"], ["Small map", "Open map"],
+  ]],
+  ["In a vehicle", [["Left thumb", "Steer"], ["Pedals", "Accelerate, brake and reverse"], ["Seat", "Change seat"], ["Wide button", "Get out"]]],
 ];
 
 export default function HowToPlay() {
@@ -34,14 +41,20 @@ export default function HowToPlay() {
         <ol className="space-y-5 text-lg leading-snug">
           <li><b className="font-display text-2xl uppercase text-ember">Drop</b><br />You fall with a parachute. Steer {touch ? "with the left stick" : "with W A S D"} toward buildings: that is where the loot is.</li>
           <li><b className="font-display text-2xl uppercase text-ember">Loot</b><br />Find a gun, ammunition, a vest, a helmet and med kits. {touch ? "Tap the card" : "Press E"} next to an item to take it. Only one player can have it.</li>
-          <li><b className="font-display text-2xl uppercase text-ember">Move</b><br />The safe zone shrinks {ZONE_STAGES.length} times. Outside it you lose health, a little at first and a lot by the end. The white circle on the map shows where it closes next.</li>
-          <li><b className="font-display text-2xl uppercase text-ember">Survive</b><br />Headshots do about double damage. A vest absorbs part of each hit to the body, a helmet part of each hit to the head, and both wear out. Crouch or lie down in tall grass to be harder to spot, and jump at a low window to climb through. Using a med kit takes four seconds and shooting cancels it.</li>
+          <li><b className="font-display text-2xl uppercase text-ember">Drive</b><br />Jeeps carry four, buggies and motorcycles two. The driver only drives; passengers can shoot. Fuel runs down as you go, so keep a fuel can. A badly damaged vehicle smokes, burns, then explodes with everyone in it.</li>
+          <li><b className="font-display text-2xl uppercase text-ember">Move</b><br />The blue wall is the edge of the safe zone. It shrinks {ZONE_STAGES.length} times and ends somewhere else every match. Outside it you lose health, a little at first and a lot by the end. The white circle on the map shows where it closes next.</li>
+          <li><b className="font-display text-2xl uppercase text-ember">Hide</b><br />Close doors behind you, but wooden ones break under fire. Ladders lead to roofs and towers. Crouch or lie down in tall grass to be harder to spot, jump at a low window to climb through, or cover your way with smoke.</li>
+          <li><b className="font-display text-2xl uppercase text-ember">Survive</b><br />Headshots do about double damage. A vest absorbs part of each hit to the body, a helmet part of each hit to the head, and both wear out. Fuel cans blow up when shot. Using a med kit takes four seconds and shooting cancels it.</li>
+          <li><b className="font-display text-2xl uppercase text-ember">Revive</b><br />In team modes a player who runs out of health is knocked down first. They crawl and lose health until a teammate stays next to them and helps them up, or time runs out.</li>
         </ol>
-        <dl>
-          {(touch ? TOUCH : KEYS).map(([k, v]) => (
-            <div key={k} className="flex justify-between border-b border-steel py-2 text-lg"><dt className="font-display font-semibold">{k}</dt><dd className="text-ash">{v}</dd></div>
+        <div className="space-y-6">
+          {(touch ? TOUCH : KEYS).map(([title, rows]) => (
+            <section key={title}>
+              <h3 className="font-display text-xl font-semibold text-ember">{title}</h3>
+              <dl>{rows.map(([k, v]) => <div key={k} className="flex justify-between gap-6 border-b border-steel py-2 text-lg leading-snug"><dt className="shrink-0 font-display font-semibold">{k}</dt><dd className="text-right text-ash">{v}</dd></div>)}</dl>
+            </section>
           ))}
-        </dl>
+        </div>
       </div>
     </Sheet>
   );

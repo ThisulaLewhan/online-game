@@ -3,6 +3,41 @@ import type { Builder, MatId } from "./map";
 type Hole = [number, number, number, number];
 const TAU = Math.PI * 2;
 
+/** Balcony on local -z: a slab to stand on and a railing that bullets pass. `x z` is the middle of the wall's outer face. */
+export function balcony(b: Builder, x: number, z: number, y: number, w: number, tint = 0xb0aca4) {
+  const d = 1.5;
+  b.box(x, y - 0.2, z - d / 2, w, 0.2, d, "concrete", tint);
+  const rail = (cx: number, cz: number, len: number, yaw: number) => {
+    for (const h of [0.5, 0.98]) b.box(cx, y + h, cz, len, 0.06, 0.06, "metal", 0x59625d, { solid: false, yaw });
+    b.box(cx, y, cz, len, 1.04, 0.08, "metal", 0xffffff, { vis: false, soft: true, yaw });
+    for (let i = 0, n = Math.max(1, Math.round(len / 0.9)); i <= n; i++) { const t = (i / n - 0.5) * len; b.box(cx + Math.cos(yaw) * t, y, cz + Math.sin(yaw) * t, 0.05, 1, 0.05, "metal", 0x59625d, { solid: false }); }
+  };
+  rail(x, z - d + 0.05, w, 0);
+  for (const s of [-1, 1]) rail(x + s * (w / 2 - 0.05), z - d / 2, d - 0.1, Math.PI / 2);
+}
+/** A cupboard just big enough to stand in, with a door that shuts. It opens toward local +z. */
+export function closet(b: Builder, x: number, z: number, y: number, yaw: number) {
+  const c = b.at(x, z, yaw), w = 1.15, d = 1.05, h = 2.25, m = 0x9a7a55;
+  c.box(0, y, -d / 2 + 0.03, w, h, 0.06, "planks", m);
+  for (const s of [-1, 1]) { c.box(s * (w / 2 - 0.03), y, 0, 0.06, h, d, "planks", m); }
+  c.box(0, y + h, 0, w + 0.06, 0.08, d + 0.06, "planks", 0x85683f);
+  c.door(0, y, d / 2 - 0.045, w - 0.12, h, 0, 1);
+}
+/** Raised timber hide with a ladder: room for two, a roof, and slits to shoot from. */
+export function hide(b: Builder) {
+  const p = 3.5, s = 2.8, t = 0x8d7a58;
+  for (const x of [-1, 1]) for (const z of [-1, 1]) b.box(x * (s / 2 - 0.1), -1, z * (s / 2 - 0.1), 0.2, p + 3.2, 0.2, "planks", t);
+  b.box(0, p - 0.16, 0, s, 0.16, s, "planks", t);
+  const side = (yaw: number, open: boolean) => {
+    const f = b.at(0, 0, yaw);
+    if (open) for (const q of [-1, 1]) f.box(q * (s / 2 - 0.42), p, s / 2 - 0.05, 0.84, 1.05, 0.08, "planks", t); else f.box(0, p, s / 2 - 0.05, s, 1.05, 0.08, "planks", t);
+    f.box(0, p + 1.6, s / 2 - 0.05, s, 0.5, 0.08, "planks", t);
+  };
+  side(0, true); side(Math.PI / 2, false); side(Math.PI, false); side(-Math.PI / 2, false);
+  b.gable(s + 0.7, p + 2.1, 0.6, s + 0.7, "corrugated", 0x6f7a64, "planks", t);
+  b.ladder(0, s / 2, 0, p, 0); b.loot(-0.5, p, -0.6);
+}
+
 const PLASTERS = [0xffffff, 0xf0e2c8, 0xd9e0dc, 0xe6d2bd];
 
 export function house(b: Builder, w: number, d: number) {
@@ -26,14 +61,14 @@ export function house(b: Builder, w: number, d: number) {
   // furniture doubles as indoor cover
   b.prop("bed", -w / 2 + 1.25, y, d / 2 - 0.85, 0); b.box(-w / 2 + 1.25, y, d / 2 - 0.85, 2.0, 0.55, 1.05, "planks", 0xffffff, { vis: false });
   b.prop("table", w / 2 - 1.2, y, -d / 2 + 1.3, 0); b.box(w / 2 - 1.2, y, -d / 2 + 1.3, 1.4, 0.78, 0.8, "planks", 0xffffff, { vis: false });
-  locker(b, -w / 2 + 0.5, -d / 2 + 1, y, Math.PI / 2);
-  if (r.chance(0.6)) sofa(b, w / 4, d / 2 - 0.8, y, Math.PI, r.pick([0x7a4c3c, 0x53685a, 0x5a6474])); else counter(b, w / 4 + 0.4, d / 2 - 0.55, y, 1.9);
+  if (dx > 0) closet(b, -w / 2 + 0.68, -d / 2 + 0.75, y, Math.PI / 2); else locker(b, -w / 2 + 0.5, -d / 2 + 1, y, Math.PI / 2);
+  if (r.chance(0.6)) sofa(b, w / 2 - 0.62, 0.9, y, -Math.PI / 2, r.pick([0x7a4c3c, 0x53685a, 0x5a6474])); else counter(b, w / 2 - 0.5, 0.9, y, 1.9, Math.PI / 2);
   chair(b, w / 2 - 2.3, -d / 2 + 1.4, y, 1.2); rug(b, w / 4, 0, y, 2.2, 1.5, r.pick([0x8a4b3e, 0x4e6270, 0x7d6b45]));
   b.loot(-w / 4 - 0.3, y, -0.4); b.loot(w / 4 + 0.3, y, 0.6); b.loot(w / 2 - 1.1, y, d / 2 - 1.1);
-  if (r.chance(0.6)) b.loot(-w / 2 + 1, y, -d / 2 + 1.2);
+  if (r.chance(0.6)) b.loot(-w / 2 + 1.9, y, -d / 2 + 1.2);
 }
 
-/** Two storeys, inner stairs, flat roof with parapet. */
+/** Two storeys, inner stairs, a balcony over the door, and a ladder to a flat roof with a parapet. */
 export function block(b: Builder, mat: MatId, tint: number) {
   const w = 11, d = 8.4, y = 0.3, h = 3, t = 0.26;
   b.box(0, -1.5, 0, w + 0.4, 1.5 + y, d + 0.4, "concrete", 0xc2beb5);
@@ -52,10 +87,12 @@ export function block(b: Builder, mat: MatId, tint: number) {
   b.box((-w / 2 + hole0) / 2, y + h, (zEdge + d / 2) / 2, hole0 + w / 2, 0.2, d / 2 - zEdge, "concrete", 0xb0aca4);
   b.box((hole1 + w / 2) / 2, y + h, (zEdge + d / 2) / 2, w / 2 - hole1, 0.2, d / 2 - zEdge, "concrete", 0xb0aca4);
   b.box((hole0 + hole1) / 2 - 0.3, f2, zEdge - 0.06, hole1 - hole0 - 0.6, 0.95, 0.1, "metal", 0x8a8f88);
-  b.wall("x", -d / 2, -w / 2, w / 2, f2, h, t, mat, tint, [win(-3.4), win(0), win(3.4)]);
+  b.wall("x", -d / 2, -w / 2, w / 2, f2, h, t, mat, tint, [win(-3.4), [0, 1.2, 0, 2.25], win(3.4)]);
+  balcony(b, 0, -d / 2 - t / 2, f2, 4.4);
+  b.ladder(w / 2 + 0.26, 2.9, 0, f2 + h + 0.8, Math.PI / 2);
   b.wall("x", d / 2, -w / 2, w / 2, f2, h, t, mat, tint, [win(-3.4), win(3.4)]);
   b.wall("z", -w / 2, -d / 2 + t / 2, d / 2 - t / 2, f2, h, t, mat, tint, [win(-1.5), win(1.8)]);
-  b.wall("z", w / 2, -d / 2 + t / 2, d / 2 - t / 2, f2, h, t, mat, tint, [win(0)]);
+  b.wall("z", w / 2, -d / 2 + t / 2, d / 2 - t / 2, f2, h, t, mat, tint, [win(-0.4)]);
   b.wall("z", -1.6, -d / 2 + t / 2, zEdge - 0.2, f2, h, 0.16, "plaster", 0xdcd8cc, [[0, 1.3, 0, 2.2]]);
   const top = f2 + h;
   b.box(0, top, 0, w + 0.5, 0.25, d + 0.5, "concrete", 0xa9a59c);
@@ -65,7 +102,7 @@ export function block(b: Builder, mat: MatId, tint: number) {
   }
   b.prop("table", -3.6, y, 1.2); b.box(-3.6, y, 1.2, 1.4, 0.78, 0.8, "planks", 0xffffff, { vis: false });
   b.prop("shelf", 4.7, y, 1.4, Math.PI / 2); b.box(4.7, y, 1.4, 0.5, 1.9, 1.6, "planks", 0xffffff, { vis: false });
-  sofa(b, -4.2, -2.2, f2, Math.PI / 2, 0x5a6474); desk(b, 3.4, -2.6, f2, 0); chair(b, 3.4, -1.7, f2, 0); locker(b, 4.9, 0, f2, -Math.PI / 2); chair(b, -2.5, 1.2, y, 1.6);
+  sofa(b, -4.2, -2.2, f2, Math.PI / 2, 0x5a6474); closet(b, -4.7, 1.6, f2, Math.PI / 2); desk(b, 3.4, -2.6, f2, 0); chair(b, 3.4, -1.7, f2, 0); locker(b, 4.9, 0, f2, -Math.PI / 2); chair(b, -2.5, 1.2, y, 1.6);
   b.loot(-3.4, y, -1.8); b.loot(2.4, y, -1.2); b.loot(4.2, y, 3);
   b.loot(-3.6, f2, 0); b.loot(2.6, f2, -1.6); b.loot(4.4, f2, 2.8); b.loot(0, top + 0.25, 0);
 }
@@ -155,7 +192,9 @@ export function bunker(b: Builder) {
   b.wall("z", -w / 2, -d / 2 + t / 2, d / 2 - t / 2, y, h, t, "concrete", tint, [slit(0)]);
   b.wall("z", w / 2, -d / 2 + t / 2, d / 2 - t / 2, y, h, t, "concrete", tint, [slit(0)]);
   b.box(0, y + h, 0, w + 1, 0.55, d + 1, "concrete", tint);
-  b.loot(-2.6, y, 0.6); b.loot(0.4, y, -1.4); b.loot(-3, y, -1.6);
+  b.ladder(-3.4, d / 2 + 0.5, 0, y + h + 0.55, 0);
+  for (const s of [-1, 1]) b.box(s * 1.9, y + h + 0.55, -d / 2 + 0.2, 2.6, 0.75, 0.6, "concrete", 0x9f9b8c);
+  b.loot(1.6, y + h + 0.55, 0.8); b.loot(-2.6, y, 0.6); b.loot(0.4, y, -1.4); b.loot(-3, y, -1.6);
 }
 
 export function ruin(b: Builder, w: number, d: number) {
@@ -367,7 +406,8 @@ export function tenement(b: Builder, n: number, mat: MatId, tint: number) {
   const win = (at: number): Hole => [at, 1.4, 0.95, 2.3];
   for (let f = 0; f < n; f++) {
     const y = y0 + f * H, side = f % 2 ? 1 : -1;
-    b.wall("x", -d / 2, -w / 2, w / 2, y, 3, t, mat, tint, f === 0 ? [win(-5), win(-2.4), [0, 1.5, 0, 2.3], win(2.4), win(5)] : [win(-5), win(-2.4), win(0), win(2.4), win(5)]);
+    b.wall("x", -d / 2, -w / 2, w / 2, y, 3, t, mat, tint, f === 0 ? [win(-5), win(-2.4), [0, 1.5, 0, 2.3], win(2.4), win(5)] : [win(-5), win(-2.4), f % 2 ? [0, 1.2, 0, 2.25] : win(0), win(2.4), win(5)]);
+    if (f % 2) balcony(b, 0, -d / 2 - t / 2, y, 4.2);
     b.wall("x", d / 2, -w / 2, w / 2, y, 3, t, mat, tint, f === 0 ? [[3.6, 1.4, 0, 2.3]] : [win(-side * 4), win(-side * 1.4)]);
     for (const s of [-1, 1]) b.wall("z", (s * w) / 2, -d / 2 + t / 2, d / 2 - t / 2, y, 3, t, mat, tint, [win(-2.2)]);
     b.wall("z", 0.8 * side, -d / 2 + t / 2, 0.9, y, 3, 0.16, "plaster", 0xdcd8cc, [[-0.6, 1.3, 0, 2.2]]);
@@ -466,6 +506,31 @@ export function vault(b: Builder) {
 /** Cars and barricades at the edge of the city, where the streets are closed. */
 export function roadblock(b: Builder) {
   for (const x of [-3.6, 0, 3.6]) barrier(b, x, 0, 0); container(b.at(0, 3.4), b.rng.pick([0x59724f, 0x8b4d3b, 0x3f6478])); hedgehog(b, -5, -1.6); hedgehog(b, 5, -1.6);
+}
+/** Small town: flats with balconies round a square, shops and a house or two. */
+export function town(b: Builder, mats: [MatId, number][] = [["plaster", 0xe9ddc6], ["brick", 0xe2d6c8]]) {
+  block(b.at(-17, -13, 0.08), ...mats[0]); block(b.at(15, 15, Math.PI + 0.1), ...mats[1 % mats.length]);
+  shop(b.at(2, -20, -0.05), 0x3f6478); shop(b.at(-20, 9, 1.62), 0xa8483a); house(b.at(20, -9, 1.5), 9, 7); house(b.at(-3, 22, 3.1), 9.5, 7);
+  well(b, 1, 1); lamp(b, -6, -5); lamp(b, 8, 5); car(b, 9, -13, 1.2, 0x8a8474); barrier(b, -8, 14, 0.4); sandbags(b, 6, 9, 0.5); crates(b.at(-9, 2)); barrel(b, 11, -3);
+  b.lowWall(-4, -9, 6, 0.1); b.lowWall(10, 1, 5, 1.6); b.tree(-2, -4, 1, 1.05); b.tree(5, 14, 1, 0.95); b.bush(-12, -2); b.bush(13, 5); b.tall(-27, 0, 3.5); b.tall(27, 4, 3.5);
+  b.park(-5, 7, 0.4); b.park(12, -20, 1.7); b.loot(3, 0, -4); b.loot(-10, 0, 8);
+}
+/** Tents, a hide and stores around a fire pit. */
+export function camp(b: Builder) {
+  tent(b.at(-12, -9, 0.4)); tent(b.at(2, -15, -0.1)); tent(b.at(14, -5, -1.2)); hide(b.at(-16, 9, 2.4)); hide(b.at(15, 13, -2.4)); bunker(b.at(0, 16, Math.PI));
+  container(b.at(-3, 4, 0.9), 0x59724f); crates(b.at(6, -4)); crates(b.at(-7, -2, 0.8)); logs(b, 3, 2, 0.3); logs(b, 6, 5, 1.9); sandbags(b, -19, -1, 1.6); sandbags(b, 19, 4, 1.5); truck(b, 8, -18, 0.3); barrel(b, 0, -8);
+  b.park(-8, 12, 1.2); b.park(20, -14, 0.2); b.loot(-2, 0, -4); b.loot(9, 0, 1); b.loot(-10, 0, 3);
+}
+/** One stop beside a road. Local -z faces the road. */
+export function wayside(b: Builder, kind: number, dusty: boolean) {
+  const r = b.rng;
+  if (kind === 0) { if (dusty) mudhouse(b.at(0, 0), 9, 7); else house(b.at(0, 0), 9, 7); car(b, -8.5, -3, 1.4, 0x6f6a48); b.lowWall(7.5, -3, 5, 1.5); }
+  else if (kind === 1) { block(b.at(0, 1), dusty ? "concrete" : "plaster", dusty ? 0xe0c9a0 : r.pick(PLASTERS)); crates(b.at(-8, -3)); }
+  else if (kind === 2) { shed(b.at(-2, 2, 0.05)); hide(b.at(8, 4, 0.3)); b.prop("hay", 5, 0, -3, 1); b.cyl(5, 0, -3, 0.85, 1.35); }
+  else if (kind === 3) { ruin(b.at(0, 1), 10, 7); barrier(b, -7, -5, 0.3); hedgehog(b, 7, -4); }
+  else if (kind === 4) { shop(b.at(0, 1), r.pick([0xa8483a, 0x3f6478, 0x6b7f52])); barrel(b, 6.4, -2); }
+  else { tent(b.at(-3, 2, 0.1)); hide(b.at(6, 3, Math.PI)); logs(b, 0, -4, 0.2); }
+  b.park(-6, -8.5, Math.PI / 2); b.loot(4.5, 0, -5.5);
 }
 export const circle = (n: number, r: number, f: (x: number, z: number, a: number, i: number) => void) => { for (let i = 0; i < n; i++) { const a = (i / n) * TAU; f(Math.cos(a) * r, Math.sin(a) * r, a, i); } };
 /** Two crossed containers, one on top of the other. */

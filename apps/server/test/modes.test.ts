@@ -26,8 +26,8 @@ async function fight(all: Bot[], watch: () => void = () => {}, ms = LIMIT) {
   for (const b of all) expect(b.results).toEqual([r]);
   // the scoreboard agrees with the kill messages everyone saw
   for (const row of r.rows) {
-    expect(row.kills).toBe(all[0].kills.filter((k) => k.killerId === row.id).length);
-    expect(row.deaths).toBe(all[0].kills.filter((k) => k.victimId === row.id).length);
+    expect(row.kills).toBe(all[0].kills.filter((k) => !k.down && k.killerId === row.id).length);
+    expect(row.deaths).toBe(all[0].kills.filter((k) => !k.down && k.victimId === row.id).length);
   }
   return r;
 }
@@ -75,12 +75,12 @@ it.concurrent("kill race: respawns until someone reaches the target, then replay
 
 it.concurrent("gun game: each kill hands over the next weapon and the list decides the winner", async () => {
   const rules = { mode: "gungame", weapons: 0b11 } as const, ladder = gunLadder(rules);
-  expect(ladder).toHaveLength(4);
+  expect(ladder).toEqual(["rifle", "smg", "ak", "scar", "pdw"]);
   const all = await start(3, rules), wrong: string[] = [];
-  const r = await fight(all, () => { for (const p of all[0].state.players.values()) if (p.alive && p.score < 4 && p.weapon !== "fists" && p.weapon !== ladder[p.score]) wrong.push(`${p.score}:${p.weapon}`); });
+  const r = await fight(all, () => { for (const p of all[0].state.players.values()) if (p.alive && p.score < ladder.length && p.weapon !== "fists" && p.weapon !== ladder[p.score]) wrong.push(`${p.score}:${p.weapon}`); });
   expect(wrong).toEqual([]);
-  expect(r).toMatchObject({ mode: "gungame", why: "score", goal: 4 });
-  expect(r.rows[0]).toMatchObject({ id: r.winnerId, score: 4 });
+  expect(r).toMatchObject({ mode: "gungame", why: "score", goal: ladder.length });
+  expect(r.rows[0]).toMatchObject({ id: r.winnerId, score: ladder.length });
   expect(all[0].kills.filter((k) => k.killerId === r.winnerId).map((k) => k.weapon)).toEqual(ladder);
   await leave(all);
 }, 140000);
@@ -101,7 +101,7 @@ it.concurrent("snipers only: nobody ever holds anything else", async () => {
   const all = await start(3, { mode: "sniper", target: 5 }), seen = new Set<WeaponId>();
   const r = await fight(all, () => { for (const p of all[0].state.players.values()) seen.add(p.weapon); });
   expect([...seen].every((w) => WEAPONS[w].cls === "sniper")).toBe(true);
-  expect([...all[0].state.loot.values()].every((l: any) => l.kind === "medkit")).toBe(true);
+  expect([...all[0].state.loot.values()].every((l: any) => l.kind === "medkit" || l.kind === "smoke")).toBe(true);
   expect(r.rows[0].score).toBe(5);
   await leave(all);
 }, 140000);

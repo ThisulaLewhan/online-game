@@ -1,7 +1,8 @@
 /** Where the on-screen controls sit. Plain numbers and no page access, so the rules can be tested on their own. */
-export const CONTROL_IDS = ["stick", "fire", "fire2", "aim", "jump", "crouch", "prone", "reload", "swap", "heal", "zoom", "breath", "loot"] as const;
+export const CONTROL_IDS = ["stick", "fire", "fire2", "aim", "jump", "crouch", "prone", "reload", "swap", "heal", "zoom", "breath", "loot", "use", "frag", "smoke"] as const;
 export type ControlId = (typeof CONTROL_IDS)[number];
-export type Shape = "phone-wide" | "phone-tall" | "tablet-wide" | "tablet-tall";
+/** The game is played sideways only, so a shape is just a size class. */
+export type Shape = "phone-wide" | "tablet-wide";
 /** Centre of a control, in CSS pixels from the left or right edge and from the bottom of the usable area. */
 export interface Place { side: "l" | "r"; x: number; y: number; size: number; alpha: number }
 export type Layout = Record<ControlId, Place>;
@@ -11,10 +12,10 @@ export interface Frame { w: number; h: number }
 
 export const CONTROL_NAMES: Record<ControlId, string> = {
   stick: "Move", fire: "Shoot", fire2: "Shoot, other thumb", aim: "Aim", jump: "Jump", crouch: "Crouch", prone: "Lie down", reload: "Reload",
-  swap: "Switch weapon", heal: "Med kit", zoom: "Zoom", breath: "Hold breath", loot: "Pick up",
+  swap: "Switch weapon", heal: "Med kit", zoom: "Zoom", breath: "Hold breath", loot: "Pick up", use: "Use: doors, vehicles, revive", frag: "Frag grenade", smoke: "Smoke grenade",
 };
 export const SIZE: Record<ControlId, [number, number]> = {
-  stick: [84, 190], fire: [52, 130], fire2: [40, 110], aim: [40, 100], jump: [40, 100], crouch: [38, 90], prone: [38, 90], reload: [38, 90], swap: [38, 90], heal: [38, 90], zoom: [38, 90], breath: [38, 90], loot: [40, 76],
+  stick: [84, 190], fire: [52, 130], fire2: [40, 110], aim: [40, 100], jump: [40, 100], crouch: [38, 90], prone: [38, 90], reload: [38, 90], swap: [38, 90], heal: [38, 90], zoom: [38, 90], breath: [38, 90], loot: [40, 76], use: [36, 70], frag: [38, 90], smoke: [38, 90],
 };
 export const ALPHA: [number, number] = [0.25, 1];
 
@@ -22,20 +23,22 @@ const p = (side: "l" | "r", x: number, y: number, size: number): Place => ({ sid
 const PHONE: Layout = {
   stick: p("l", 88, 74, 116), fire: p("r", 124, 92, 80), fire2: p("l", 46, 204, 56), aim: p("r", 49, 141, 62), jump: p("r", 42, 64, 60), crouch: p("r", 194, 44, 52), prone: p("r", 194, 172, 50), reload: p("r", 202, 108, 52),
   swap: p("r", 125, 168, 48), heal: p("l", 172, 196, 46), zoom: p("r", 46, 206, 50), breath: p("l", 112, 204, 50), loot: p("r", 202, 226, 50),
+  use: p("r", 170, 278, 44), frag: p("r", 248, 140, 46), smoke: p("r", 248, 80, 46),
 };
-const UPRIGHT: Layout = { ...PHONE, stick: p("l", 76, 74, 116), heal: p("l", 46, 268, 46), breath: p("l", 108, 206, 50), swap: p("r", 125, 170, 48), loot: p("r", 195, 236, 50) };
 const TABLET: Layout = Object.fromEntries(Object.entries(PHONE).map(([k, v]) => [k, { ...v, x: Math.round(v.x * 1.25 + 8), y: Math.round(v.y * 1.25 + 40), size: Math.round(v.size * 1.22) }])) as Layout;
-export const DEFAULTS: Record<Shape, Layout> = { "phone-wide": PHONE, "phone-tall": UPRIGHT, "tablet-wide": TABLET, "tablet-tall": TABLET };
+export const DEFAULTS: Record<Shape, Layout> = { "phone-wide": PHONE, "tablet-wide": TABLET };
 
-export const shapeOf = (w: number, h: number): Shape => `${Math.min(w, h) >= 600 ? "tablet" : "phone"}-${w >= h ? "wide" : "tall"}`;
+export const shapeOf = (w: number, h: number): Shape => (Math.min(w, h) >= 600 ? "tablet-wide" : "phone-wide");
 const flip = (v: Place): Place => ({ ...v, side: v.side === "l" ? "r" : "l" });
 export const mirror = (l: Layout): Layout => Object.fromEntries(CONTROL_IDS.map((k) => [k, flip(l[k])])) as Layout;
 export const defaultLayout = (shape: Shape, left: boolean): Layout => (left ? mirror(DEFAULTS[shape]) : DEFAULTS[shape]);
 
-/** The pickup card is a wide strip; everything else is round. */
-export const LOOT_WIDTH = 4.6;
+/** The pickup card and the use button are wide strips with words on them; everything else is round. */
+export const LOOT_WIDTH = 4.6, USE_WIDTH = 3.8;
+export const isStrip = (id: ControlId) => id === "loot" || id === "use";
+export const widthOf = (id: ControlId, size: number) => size * (id === "loot" ? LOOT_WIDTH : id === "use" ? USE_WIDTH : 1);
 export function boxOf(id: ControlId, v: Place, f: Frame): Box {
-  const w = id === "loot" ? v.size * LOOT_WIDTH : v.size, cx = v.side === "l" ? v.x : f.w - v.x;
+  const w = widthOf(id, v.size), cx = v.side === "l" ? v.x : f.w - v.x;
   return { x: cx - w / 2, y: f.h - v.y - v.size / 2, w, h: v.size };
 }
 export function placeAt(v: Place, cx: number, cy: number, f: Frame): Place {
@@ -47,20 +50,19 @@ const meets = (a: Box, b: Box, gap = GAP) => a.x < b.x + b.w + gap && b.x < a.x 
 /** Round controls may sit corner to corner; only strips and panels count as full rectangles. */
 function touches(a: ControlId, A: Box, b: ControlId, B: Box) {
   if (!meets(A, B)) return false;
-  if (a === "loot" || b === "loot") return true;
+  if (isStrip(a) || isStrip(b)) return true;
   return Math.hypot(A.x + A.w / 2 - B.x - B.w / 2, A.y + A.h / 2 - B.y - B.h / 2) < (A.w + B.w) / 2 + GAP;
 }
 const inside = (b: Box, f: Frame) => b.x >= 0 && b.y >= 0 && b.x + b.w <= f.w && b.y + b.h <= f.h;
 
-/** Parts of the screen that controls stay clear of: map, clock, menu, weapons and health, and the middle where you aim. */
-export function reserved(f: Frame, shape: Shape): Box[] {
-  const tall = shape.endsWith("tall"), mid = f.w / 2;
+/** Parts of the screen that controls stay clear of: map, menu and bag, clock, weapons and health, and the middle where you aim. */
+export function reserved(f: Frame): Box[] {
+  const mid = f.w / 2;
   return [
     { x: 8, y: 6, w: 108, h: 108 },
-    { x: f.w - 56, y: 6, w: 48, h: 48 },
-    tall ? { x: 116, y: 62, w: f.w - 120, h: 30 } : { x: mid - 105, y: 6, w: 210, h: 32 },
-    // upright, the bottom panel is below the usable area already
-    ...(tall ? [] : [{ x: mid - 104, y: f.h - 112, w: 208, h: 112 }]),
+    { x: f.w - 56, y: 6, w: 48, h: 102 },
+    { x: mid - 105, y: 6, w: 210, h: 32 },
+    { x: mid - 104, y: f.h - 112, w: 208, h: 112 },
     { x: mid - 48, y: f.h / 2 - 48, w: 96, h: 96 },
   ];
 }
@@ -84,8 +86,8 @@ export function settle(id: ControlId, v: Place, l: Partial<Layout>, f: Frame, no
   return null;
 }
 /** A saved layout made to fit this very screen. Nothing overlaps; on a tiny screen controls shrink before they go. */
-export function fit(l: Layout, f: Frame, shape: Shape): Layout {
-  const no = reserved(f, shape), out: Partial<Layout> = {};
+export function fit(l: Layout, f: Frame): Layout {
+  const no = reserved(f), out: Partial<Layout> = {};
   for (const k of CONTROL_IDS) {
     let v: Place | null = null;
     for (let s = 1; !v && s > 0.5; s -= 0.12) v = settle(k, { ...l[k], size: Math.round(l[k].size * s) }, out, f, no);

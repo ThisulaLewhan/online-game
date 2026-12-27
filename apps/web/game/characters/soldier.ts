@@ -63,7 +63,13 @@ export interface Pose {
   /** slope of the ground under someone lying down */
   tilt?: number;
   weapon: WeaponId; alive: boolean;
+  /** sitting in a vehicle */
+  ride?: Seat | null;
+  /** a grenade is held ready */
+  cook?: boolean;
 }
+/** A seat, as the body needs to know it. Heights and places are relative to the point the server puts the player at. */
+export interface Seat { yaw: number; pitch: number; roll: number; /** height of the hips */ hip: number; foot: [number, number, number]; /** how far the knees point out */ wide: number; lean: number; /** where a driver's hands go: right, left */ grips?: [[number, number, number], [number, number, number]] }
 
 const t1 = new V(), t2 = new V(), t3 = new V(), t4 = new V(), mtx = new THREE.Matrix4(), q1 = new Q(), q2 = new Q(), q3 = new Q(), qa = new Q(), qb = new Q(), AXIS = new V(1, 0, 0), UP = new V(0, 1, 0), eul = new THREE.Euler();
 const E = (x: number, y: number, z: number, o: THREE.EulerOrder = "YXZ") => q1.setFromEuler(eul.set(x, y, z, o));
@@ -97,6 +103,8 @@ export class Soldier {
   private action = 9;
   /** knees giving way on landing, as a damped spring */
   private dip = 0; private dipV = 0; private fell = 0; private pace = 0; private forward = false; private side = 1;
+  private climb = 0; private rung = 0; private kneel = 0; private wind = 0; private tossed = 9; private hurt = 0; private seated = 0;
+  private armor = 3; private lid = 3;
   private arms: THREE.BufferGeometry | null = null; private whole: THREE.BufferGeometry; private armCount: number; private shadows: boolean;
   /** fires on each footfall */
   onStep: (() => void) | null = null;
@@ -122,6 +130,18 @@ export class Soldier {
 
   /** Call when this character fires. */
   shoot() { this.kick = 1; this.busyAim = 0.6; if (ACTION[this.weapon]) this.action = 0; }
+
+  /** Call when this character lets go of a grenade. */
+  toss() { this.tossed = 0; }
+  /** Puts on what the server says this player wears: 0 nothing, 1 light, 2 heavy, 3 the outfit from the lobby. */
+  wear(armor: number, lid: number) {
+    if (armor === this.armor && lid === this.lid) return;
+    this.armor = armor; this.lid = lid;
+    const made = bodyGeo(this.look, this.band, armor, lid), close = !!this.arms && this.mesh.geometry === this.arms;
+    this.whole = made.geo; this.armCount = made.arms; this.mesh.geometry = made.geo;
+    this.arms?.dispose(); this.arms = null;
+    if (close) this.firstPerson(true);
+  }
 
   /** Shows only arms and weapon, drawn in front of everything so a wall close by cannot cut through them. */
   firstPerson(on: boolean) {
@@ -171,7 +191,11 @@ export class Soldier {
       this.weapon = s.weapon; this.sight = sight;
       if (s.weapon !== "fists") this.gun.geometry = (sight ? gunWith(s.weapon, sight) : guns()[s.weapon]).geo;
     }
-    const armed = this.weapon !== "fists", model = armed ? (sight ? gunWith(this.weapon as GunId, sight) : guns()[this.weapon as GunId]) : null;
+    const climbing = !!(f & FLAG.CLIMB) && s.alive, down = !!(f & FLAG.DOWN) && s.alive, busy = !!(f & FLAG.BUSY) && s.alive, ride = s.alive ? s.ride ?? null : null;
+    this.climb = ease(this.climb, climbing ? 1 : 0, 12); this.kneel = ease(this.kneel, busy ? 1 : 0, 9); this.hurt = ease(this.hurt, down ? 1 : 0, 7); this.wind = ease(this.wind, s.cook ? 1 : 0, 12); this.seated = ride ? 1 : 0;
+    this.tossed += dt;
+    // Some things need both hands; the weapon is away while they last.
+    const armed = this.weapon !== "fists" && !climbing && !down && !busy && !ride?.grips, model = armed ? (sight ? gunWith(this.weapon as GunId, sight) : guns()[this.weapon as GunId]) : null;
     const speed = Math.hypot(s.vx, s.vz), sprint = f & FLAG.SPRINT && speed > 4.8 ? 1 : 0;
     this.busyAim = Math.max(0, this.busyAim - dt);
     this.aim = ease(this.aim, f & FLAG.AIM || this.busyAim > 0 ? 1 : 0, 13);
@@ -186,8 +210,9 @@ export class Soldier {
     this.kick = Math.max(0, this.kick - dt * (SLOW.has(this.weapon) ? 3.4 : 9));
     this.swap = Math.max(0, this.swap - dt * 3.2);
     this.action += dt;
-    this.group.rotation.y = s.yaw;
-    if (this.spot) this.spot.visible = gnd;
+    if (ride) this.group.quaternion.setFromEuler(eul.set(ride.pitch, ride.yaw, ride.roll, "YXZ")).multiply(q2.setFromAxisAngle(UP, wrapAngle(s.yaw - ride.yaw)));
+    else this.group.rotation.set(0, s.yaw, 0);
+    if (this.spot) this.spot.visible = gnd && !ride;
 
     // movement relative to facing: x right, z back
     const c = Math.cos(s.yaw), n = Math.sin(s.yaw), rx = s.vx * c - s.vz * n, rz = s.vx * n + s.vz * c;
@@ -198,9 +223,9 @@ export class Soldier {
     const moving = speed > 0.25 && s.alive ? 1 : 0;
     let dir = moving ? Math.atan2(-rx, -rz) : 0, back = 1;
     if (Math.abs(dir) > 1.75) { dir = wrapAngle(dir + Math.PI); back = -1; }
-    const pr = clamp(s.stance - 1, 0, 1), up = 1 - pr;
+    const st = ride ? 0 : Math.max(s.stance, this.kneel), pr = clamp(st - 1, 0, 1), up = 1 - pr;
     if (pr > 0.4) dir = 0;
-    this.legYaw += wrapAngle(dir - this.legYaw) * (1 - Math.exp(-10 * dt));
+    if (ride) this.legYaw = clamp(wrapAngle(ride.yaw - s.yaw), -1.7, 1.7); else this.legYaw += wrapAngle(dir - this.legYaw) * (1 - Math.exp(-10 * dt));
     this.lean = ease(this.lean, (-rz / 7) * 0.24 * up, 7); this.strafe = ease(this.strafe, (rx / 7) * 0.12 * up, 7);
     this.vault = ease(this.vault, f & FLAG.VAULT ? 1 : 0, 12);
 
@@ -209,7 +234,7 @@ export class Soldier {
     if (moving && gnd) this.phase += (dt / cyc) * back;
     if (moving && gnd && Math.floor(before * 2) !== Math.floor(this.phase * 2)) this.onStep?.();
 
-    const cr = Math.max(Math.min(1, s.stance) * up, this.vault * 0.85), amp = moving * this.ground * clamp(speed / 2, 0, 1), duty = lerp(0.62, 0.42, clamp((speed - 1.5) / 4.5, 0, 1));
+    const cr = Math.max(Math.min(1, st) * up, this.vault * 0.85), amp = moving * this.ground * clamp(speed / 2, 0, 1), duty = lerp(0.62, 0.42, clamp((speed - 1.5) / 4.5, 0, 1));
     const stride = Math.min(speed * cyc * duty, lerp(1.0, 0.78, cr));
     // Standing around: breathing, weight moving from one leg to the other, a look to the side now and then.
     const idle = (1 - amp) * up * this.ground * (s.alive ? 1 : 0), breathe = Math.sin(this.clock * 1.7) * 0.007, shift = Math.sin(this.clock * 0.53) * 0.017 * idle * (1 - this.aim * 0.7);
@@ -218,10 +243,15 @@ export class Soldier {
     const sag = Math.max(this.dip, buckle * (1 - topple) * 0.34 * up);
     const hips = new V(this.strafe * 0.12 + shift + Math.sin(this.phase * Math.PI * 2) * 0.012 * amp * up, 0.925 - cr * 0.36 - this.run * 0.03 + bob - (1 - this.ground) * 0.03 - sag - Math.abs(shift) * 0.4, cr * 0.1 + sag * 0.3);
 
+    if (ride) hips.set(0, ride.hip, 0.04);
+    if (this.climb > 0.01) this.rung += (s.vy * dt) / 0.6;
+
     // Lying down turns the whole figure face down: its own "up" then points ahead and its front at the ground.
     const slope = (s.tilt ?? 0) * pr;
     this.body.rotation.set(-Math.PI / 2 * pr + slope, 0, 0);
     this.body.position.set(0, 0.19 * pr, 1.15 * pr).applyAxisAngle(AXIS, slope);
+    // Knocked down: dragging along on one side.
+    if (this.hurt > 0.01) { this.body.rotation.z = 0.32 * this.hurt * pr; this.body.position.y += 0.03 * this.hurt * pr; }
     if (this.dead > 0) {
       const fall = topple * up, way = this.forward ? -1 : 1;
       this.body.rotation.x += fall * 1.52 * way; this.body.rotation.y = fall * 0.4 * this.side; this.body.rotation.z = fall * 0.12 * this.side;
@@ -238,6 +268,7 @@ export class Soldier {
     const hipsQ = new Q().copy(E(-this.lean * 0.4 - sag * 0.6, this.legYaw * 0.72 + blade * 0.25 * idle, -this.strafe * 0.3 + shift * 2.2));
     const tw = amp * Math.sin(this.phase * Math.PI * 2) * lerp(0.06, 0.16, this.run);
     const spineQ = new Q().copy(E(-this.lean * 0.9 - cr * 0.38 - this.run * 0.07 - curl + pr * 0.14, this.legYaw * 0.3 + blade * 0.5 * up + tw * 0.4 + limp * 0.15, -this.strafe + tw * pr - shift * 1.4));
+    if (ride) spineQ.multiply(q2.setFromEuler(eul.set(-ride.lean, 0, 0)));
     const pit = s.pitch * lerp(0.25, 0.55, this.aim) * lerp(1, 0.2, pr);
     // leaning into the gun, and pushed back a little by each shot
     const chestQ = new Q().copy(E(-this.lean * 1.05 - cr * 0.34 - this.run * 0.1 - this.aim * 0.07 * up + this.kick * 0.045 + pit + breathe - this.heal * 0.12 - curl * 0.8 + pr * 0.24, blade * up + tw + limp * 0.25, -this.strafe * 1.1));
@@ -269,7 +300,13 @@ export class Soldier {
         foot.lerp(new V(side * (0.17 + pull * 0.1), 0.1 + pull * 0.26, 0.04), pr); toe = lerp(toe, -0.95, pr);
       }
       if (topple > 0) { foot.lerp(new V(side * 0.2, side === this.side ? 0.32 : 0.1, side === this.side ? -0.1 : 0.03), topple * up); toe = lerp(toe, -0.7, topple); }
-      const pole = new V(-sy + side * (0.12 + cr * 0.35 + pr * 1.6 + topple * 1.4 + sag * 1.2), 0, -cy);
+      if (ride) { const [x, y, z] = ride.foot; foot.set(side * x * cy + z * sy, y, z * cy - side * x * sy); toe = 0; }
+      if (this.climb > 0.01) {
+        // one foot on each rung, left and right in turn
+        const u = this.rung + (side > 0 ? 0 : 0.5), v = u - Math.floor(u);
+        foot.lerp(new V(side * 0.13, 0.2 + (1 - v) * 0.42, -0.3), this.climb); toe = lerp(toe, 0.25, this.climb);
+      }
+      const pole = new V(-sy + side * (ride ? ride.wide : 0) + side * (0.12 + cr * 0.35 + pr * 1.6 + topple * 1.4 + sag * 1.2), 0, -cy);
       this.limb(th, sh, root, foot, TH, SH, pole, -1);
       this.set(ft, foot, q2.setFromEuler(eul.set(toe * Math.max(amp, pr, topple) + (1 - this.ground) * lerp(-0.25, -0.6, rise * 0.5 + 0.5), this.legYaw - side * 0.16 * (1 - amp), 0, "YXZ")));
     }
@@ -335,6 +372,20 @@ export class Soldier {
         if (this.heal > 0.01) h.lerp(at(side * 0.06, 1.25 + side * Math.sin(this.clock * 5) * 0.04, -0.28), this.heal);
       }
       if (this.ground < 0.9) { handR.lerp(at(0.36, 1.25, -0.12), (1 - this.ground) * 0.7); handL.lerp(at(-0.36, 1.3, -0.1), (1 - this.ground) * 0.7); }
+    }
+    if (this.climb > 0.01) for (const [h, side] of [[handR, 1], [handL, -1]] as const) {
+      const u = this.rung + (side > 0 ? 0.5 : 0), v = u - Math.floor(u);
+      h.lerp(t1.set(side * 0.17, 1.38 + (1 - v) * 0.42, -0.4), this.climb);
+    }
+    if (ride?.grips) { handR.set(...ride.grips[0]); handL.set(...ride.grips[1]); }
+    if (this.kneel > 0.01) { const w = Math.sin(this.clock * 5.5) * 0.045; handR.lerp(at(0.09, 1.0 + w, -0.42), this.kneel); handL.lerp(at(-0.09, 0.98 - w * 0.6, -0.4), this.kneel); }
+    // Hurt people hold their side with one hand and pull with the other.
+    if (this.hurt > 0.01) handL.lerp(at(0.05, 1.1, -0.15), this.hurt);
+    const thrown = clamp(this.tossed / 0.5, 0, 1), swing = Math.max(this.wind, 1 - thrown);
+    if (swing > 0.01 && s.alive && !climbing) {
+      const back = at(0.36, 1.7, 0.16), go = at(0.16, lerp(1.86, 1.2, smoothstep(0.3, 1, thrown)), lerp(-0.1, -0.5, smoothstep(0, 0.45, thrown)));
+      handR.lerp(thrown < 1 ? back.lerp(go, smoothstep(0, 0.3, thrown)) : back, thrown < 1 ? 1 - smoothstep(0.75, 1, thrown) : this.wind);
+      if (held) wristR.slerp(chestQ, swing);
     }
     if (chute) { handR.set(0.2, 2.02, -0.08); handL.set(-0.2, 2.02, -0.08); }
     if (falling) { const w = Math.sin(this.clock * 9) * 0.03; handR.set(0.62, 1.62 + w, -0.12); handL.set(-0.62, 1.62 - w, -0.12); }

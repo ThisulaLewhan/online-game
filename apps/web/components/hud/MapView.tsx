@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { MAP_HALF, MAP_SIZE, MODES } from "@dropzone/shared";
+import { FLAG, MAP_HALF, MAP_SIZE, MODES } from "@dropzone/shared";
 import { input } from "@/game/systems/input";
 import { session } from "@/game/systems/session";
 import { isTouch } from "@/lib/device";
@@ -34,8 +34,8 @@ export default function MapView({ size, span, follow, className = "" }: { size: 
       const q = s.zone;
       // everything outside the zone is tinted
       c.save(); c.beginPath(); c.rect(0, 0, S, S); c.arc(px(q.x), pz(q.z), Math.max(0, q.r * k), 0, Math.PI * 2, true);
-      c.fillStyle = "rgba(150,52,20,0.34)"; c.fill("evenodd"); c.restore();
-      c.lineWidth = 2 * dpr; c.strokeStyle = "#ec8a3c"; c.beginPath(); c.arc(px(q.x), pz(q.z), q.r * k, 0, 7); c.stroke();
+      c.fillStyle = "rgba(28,74,150,0.42)"; c.fill("evenodd"); c.restore();
+      c.lineWidth = 2.6 * dpr; c.strokeStyle = "#58b4ff"; c.beginPath(); c.arc(px(q.x), pz(q.z), q.r * k, 0, 7); c.stroke();
       if (q.nr < q.r - 0.5) {
         c.strokeStyle = "#fff"; c.lineWidth = 1.6 * dpr; c.beginPath(); c.arc(px(q.nx), pz(q.nz), Math.max(1, q.nr * k), 0, 7); c.stroke();
         // shortest way in
@@ -46,7 +46,16 @@ export default function MapView({ size, span, follow, className = "" }: { size: 
         c.textAlign = "center"; c.font = `600 ${17 * dpr}px ${getComputedStyle(document.body).getPropertyValue("--f-display") || "sans-serif"}`; c.lineWidth = 4 * dpr; c.strokeStyle = "rgba(20,23,15,0.8)"; c.fillStyle = "#f1eee2";
         for (const p of map.pois) { c.strokeText(p.name, px(p.x), pz(p.z - p.r * 0.72)); c.fillText(p.name, px(p.x), pz(p.z - p.r * 0.72)); }
       }
-      if (MODES[s.mode].teams) for (const p of s.players.values()) if (p.team === me.team && p.id !== me.id && p.alive) { c.fillStyle = "#a9d06a"; c.beginPath(); c.arc(px(p.x), pz(p.z), 3.5 * dpr, 0, 7); c.fill(); }
+      // vehicles that still run
+      for (const v of s.vehicles.values()) if (!v.wreck) {
+        const w = (follow ? 2.6 : 3) * dpr; c.save(); c.translate(px(v.x), pz(v.z)); c.rotate(-v.yaw);
+        c.fillStyle = "#f3d27a"; c.strokeStyle = "#14170f"; c.lineWidth = dpr; c.fillRect(-w * 0.75, -w * 1.5, w * 1.5, w * 3); c.strokeRect(-w * 0.75, -w * 1.5, w * 1.5, w * 3); c.restore();
+      }
+      if (MODES[s.mode].teams) for (const p of s.players.values()) if (p.team === me.team && p.id !== me.id && p.alive) {
+        const X = px(p.x), Z = pz(p.z), down = p.flags & FLAG.DOWN;
+        c.fillStyle = down ? "#ff6a4a" : "#a9d06a"; c.beginPath(); c.arc(X, Z, (down ? 5.5 : 3.5) * dpr, 0, 7); c.fill();
+        if (down) { const q = 3 * dpr; c.strokeStyle = "#fff"; c.lineWidth = 1.8 * dpr; c.beginPath(); c.moveTo(X - q, Z); c.lineTo(X + q, Z); c.moveTo(X, Z - q); c.lineTo(X, Z + q); c.stroke(); }
+      }
       c.save(); c.translate(px(x), pz(z)); c.rotate(-input.yaw);
       const r = (follow ? 7 : 9) * dpr;
       c.beginPath(); c.moveTo(0, -r); c.lineTo(r * 0.72, r * 0.8); c.lineTo(0, r * 0.4); c.lineTo(-r * 0.72, r * 0.8); c.closePath();

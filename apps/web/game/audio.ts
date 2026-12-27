@@ -72,7 +72,7 @@ class Sfx {
     if (w === "fists") { this.burst(this.dest(at, 0.4), t, 0.12, "bandpass", 700, 250, 0.7); return; }
     // loudness, brightness, thump pitch, length
     const p = {
-      rifle: [1, 2600, 150, 0.34], ak: [1.08, 2100, 125, 0.38], smg: [0.72, 3300, 210, 0.2], pdw: [0.62, 3900, 250, 0.15], shotgun: [1.25, 1700, 95, 0.5], auto12: [1.05, 1900, 110, 0.36],
+      rifle: [1, 2600, 150, 0.34], scar: [1.04, 2350, 140, 0.36], ak: [1.12, 1950, 118, 0.4], smg: [0.72, 3300, 210, 0.2], pdw: [0.62, 3900, 250, 0.15], shotgun: [1.25, 1700, 95, 0.5], auto12: [1.05, 1900, 110, 0.36],
       pistol: [0.78, 2900, 190, 0.22], magnum: [1.1, 2200, 120, 0.4], lmg: [1.02, 2300, 135, 0.3], dmr: [1.12, 2400, 115, 0.46], scout: [1.2, 2700, 105, 0.6], sniper: [1.4, 1900, 80, 0.85],
     }[w];
     const d = this.dest(at, p[0] * (at ? 1.1 : 0.62), 14, 1.05), far = Math.min(1, dist / 160);
@@ -107,7 +107,60 @@ class Sfx {
   impact(at: [number, number, number], flesh: boolean) { const c = this.ctx; if (!c) return; const d = this.dest(at, 0.35, 4, 1.4); if (flesh) this.burst(d, c.currentTime, 0.08, "lowpass", 700, 200, 1); else this.burst(d, c.currentTime, 0.07, "bandpass", 2600, 900, 0.8, 1.4); }
   land(v: number) { const c = this.ctx; if (!c) return; const d = this.dest(null, Math.min(0.9, 0.25 + v * 0.05)), t = c.currentTime; this.tone(d, t, 0.16, 110, 40, 0.9); this.burst(d, t, 0.16, "lowpass", 900, 180, 0.6); }
   chute() { const c = this.ctx; if (!c) return; const d = this.dest(null, 0.7), t = c.currentTime; this.burst(d, t, 0.5, "bandpass", 300, 1400, 0.8, 0.6); this.burst(d, t + 0.35, 0.4, "lowpass", 900, 200, 0.9); }
-  zone() { const c = this.ctx; if (!c) return; const d = this.dest(null, 0.35), t = c.currentTime; for (let i = 0; i < 2; i++) this.tone(d, t + i * 0.42, 0.36, 415, 410, 0.5, "sawtooth"); }
+  /** Two rising notes, twice: the circle is about to move, or just started to. */
+  zone(now = false) { const c = this.ctx; if (!c) return; const d = this.dest(null, 0.34), t = c.currentTime; for (let i = 0; i < (now ? 3 : 2); i++) { this.tone(d, t + i * 0.62, 0.3, now ? 392 : 330, now ? 520 : 392, 0.5, "sawtooth"); this.tone(d, t + i * 0.62 + 0.3, 0.26, now ? 520 : 392, now ? 510 : 385, 0.4, "sawtooth"); } }
+  /** standing outside the circle */
+  burn() { const c = this.ctx; if (!c) return; const d = this.dest(null, 0.4), t = c.currentTime; this.burst(d, t, 0.4, "bandpass", 2600, 5200, 0.35, 3); this.tone(d, t, 0.22, 140, 70, 0.6); }
+  heart() { const c = this.ctx; if (!c) return; const d = this.dest(null, 0.6), t = c.currentTime; this.tone(d, t, 0.1, 62, 44, 1); this.tone(d, t + 0.2, 0.13, 54, 38, 0.8); }
+  /** a short two-note whistle from a teammate who is down */
+  callout(at: [number, number, number]) { const c = this.ctx; if (!c) return; const d = this.dest(at, 0.9, 30, 0.5), t = c.currentTime; for (const k of [0, 0.42]) { this.tone(d, t + k, 0.16, 1150, 1720, 0.5); this.tone(d, t + k + 0.17, 0.2, 1720, 1280, 0.5); } }
+  clink(at: [number, number, number]) { const c = this.ctx; if (!c) return; const d = this.dest(at, 0.5, 4, 1.3), t = c.currentTime; this.tone(d, t, 0.06, 1900 + Math.random() * 500, 1500, 0.4, "triangle"); this.burst(d, t, 0.05, "bandpass", 3000, 1500, 0.4, 2); }
+  pin() { const c = this.ctx; if (!c) return; const d = this.dest(null, 0.45), t = c.currentTime; this.click(d, t, 3100, 0.7); this.tone(d, t + 0.05, 0.12, 2700, 2500, 0.2, "triangle"); }
+  whoosh() { const c = this.ctx; if (!c) return; this.burst(this.dest(null, 0.5), c.currentTime, 0.22, "bandpass", 500, 1500, 0.6, 0.8); }
+  busy(k: string) {
+    const c = this.ctx; if (!c) return; const d = this.dest(null, 0.4), t = c.currentTime;
+    if (k === "refuel") for (let i = 0; i < 9; i++) this.burst(d, t + 0.15 + i * 0.3, 0.26, "bandpass", 420 + (i % 3) * 130, 760, 0.4, 3); else for (let i = 0; i < 5; i++) this.burst(d, t + i * 0.95, 0.35, "bandpass", 1700, 900, 0.22, 0.7);
+  }
+  door(at: [number, number, number], open: boolean) {
+    const c = this.ctx; if (!c) return; const d = this.dest(at, 0.55, 4, 1.3), t = c.currentTime;
+    this.click(d, t, 900, 0.7); this.tone(d, t + 0.04, 0.24, open ? 210 : 170, open ? 320 : 120, 0.1, "sawtooth"); this.burst(d, t + (open ? 0.24 : 0.2), 0.1, "lowpass", 700, 130, open ? 0.4 : 0.9);
+  }
+  smash(at: [number, number, number]) { const c = this.ctx; if (!c) return; const d = this.dest(at, 0.9, 7, 1.2), t = c.currentTime; this.burst(d, t, 0.12, "lowpass", 2600, 300, 1.2); for (let i = 0; i < 5; i++) this.burst(d, t + 0.03 + i * 0.05 + Math.random() * 0.03, 0.06, "bandpass", 900 + Math.random() * 1500, 500, 0.6, 2.2); this.tone(d, t, 0.14, 120, 45, 0.8); }
+  crash(hard: number, at: [number, number, number] | null) { const c = this.ctx; if (!c) return; const d = this.dest(at, Math.min(1, 0.3 + hard * 0.05), 8, 1.1), t = c.currentTime; this.burst(d, t, 0.22, "bandpass", 1500, 260, 1.1, 0.8); this.tone(d, t, 0.18, 95, 38, 1); this.tone(d, t + 0.02, 0.3, 640, 420, 0.16, "square"); }
+  boom(at: [number, number, number], dist: number, big: boolean) {
+    const c = this.ctx; if (!c) return;
+    const t = c.currentTime + Math.min(dist, 340) / 340, near = Math.max(0, 1 - dist / 140), d = this.dest(at, 2.2, 26, 1);
+    this.burst(d, t, 0.05, "highpass", 1800, 900, 0.9 * near); this.burst(d, t, big ? 0.9 : 0.6, "lowpass", 500 + 1500 * near, 60, 1.5); this.tone(d, t, big ? 0.7 : 0.45, 88, 24, 1.6);
+    this.burst(d, t + 0.1, 2.4, "lowpass", 420, 55, 0.7); if (big) for (let i = 0; i < 6; i++) this.burst(d, t + 0.3 + Math.random() * 1.1, 0.09, "bandpass", 1100 + Math.random() * 1700, 700, 0.22 * near, 3);
+  }
+  hiss(at: [number, number, number]) { const c = this.ctx; if (!c) return; const d = this.dest(at, 0.7, 7, 1.2), t = c.currentTime; this.click(d, t, 1300, 0.8); this.burst(d, t + 0.03, 1.9, "highpass", 5200, 2400, 0.55); this.burst(d, t + 0.4, 1.9, "highpass", 3200, 1800, 0.22); }
+
+  /** One running engine per vehicle that can be heard: a low saw and its octave through a filter that opens with speed. */
+  private motors = new Map<string, { o: OscillatorNode; o2: OscillatorNode; f: BiquadFilterNode; g: GainNode; p: PannerNode; seen: number }>();
+  private motorTick = 0;
+  motor(id: string, at: [number, number, number], load: number, bike: boolean, own: boolean) {
+    const c = this.ctx; if (!c) return;
+    let m = this.motors.get(id);
+    if (!m) {
+      if (this.motors.size >= 3) return;
+      const o = c.createOscillator(), o2 = c.createOscillator(), f = c.createBiquadFilter(), g = c.createGain(), p = c.createPanner(), h = c.createGain();
+      o.type = "sawtooth"; o2.type = "square"; h.gain.value = 0.35; f.type = "lowpass"; f.Q.value = 1.2; g.gain.value = 0;
+      p.panningModel = "equalpower"; p.refDistance = 7; p.rolloffFactor = 1.3; p.maxDistance = 300;
+      o.connect(f); o2.connect(h).connect(f); f.connect(g).connect(p).connect(this.out); o.start(); o2.start();
+      this.motors.set(id, (m = { o, o2, f, g, p, seen: 0 }));
+    }
+    const t = c.currentTime, gear = load < 0.25 ? load * 4 : load < 0.55 ? 0.45 + (load - 0.25) * 1.9 : 0.55 + (load - 0.55), hz = (bike ? 62 : 38) + gear * (bike ? 115 : 72);
+    m.seen = this.motorTick;
+    m.o.frequency.setTargetAtTime(hz, t, 0.08); m.o2.frequency.setTargetAtTime(hz * 0.502, t, 0.08); m.f.frequency.setTargetAtTime(220 + load * 1100, t, 0.1);
+    m.g.gain.setTargetAtTime((own ? 0.09 : 0.24) * (0.55 + load * 0.6), t, 0.1);
+    m.p.positionX.setTargetAtTime(at[0], t, 0.03); m.p.positionY.setTargetAtTime(at[1], t, 0.03); m.p.positionZ.setTargetAtTime(at[2], t, 0.03);
+  }
+  /** Call once per frame after every motor: those not mentioned since the last call are switched off. */
+  motorsDone() {
+    const c = this.ctx; if (!c) return;
+    for (const [id, m] of this.motors) if (m.seen !== this.motorTick) { m.g.gain.setTargetAtTime(0, c.currentTime, 0.12); m.o.stop(c.currentTime + 0.7); m.o2.stop(c.currentTime + 0.7); this.motors.delete(id); }
+    this.motorTick++;
+  }
   count(go: boolean) { const c = this.ctx; if (c) this.tone(this.dest(null, 0.4), c.currentTime, go ? 0.5 : 0.12, go ? 880 : 520, go ? 870 : 515, 0.5, "triangle"); }
   victory() { const c = this.ctx; if (!c) return; const d = this.dest(null, 0.42), t = c.currentTime; ([[0, 392], [0.18, 392], [0.36, 523], [0.62, 659], [0.9, 784]] as const).forEach(([o, f], i) => { for (const m of [1, 1.5]) this.tone(d, t + o, i > 3 ? 1.4 : 0.32, f * m, f * m, m === 1 ? 0.4 : 0.14, "sawtooth"); }); }
   defeat() { const c = this.ctx; if (!c) return; const d = this.dest(null, 0.45), t = c.currentTime; ([[0, 330], [0.3, 262], [0.65, 196]] as const).forEach(([o, f]) => this.tone(d, t + o, 0.8, f, f * 0.98, 0.4, "triangle")); }

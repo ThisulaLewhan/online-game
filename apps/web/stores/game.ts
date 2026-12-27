@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { MAX_HP } from "@dropzone/shared";
-import type { GameModeId, InvMsg, KillMsg, MapId, MatchSettings, Phase, ResultMsg, SightId } from "@dropzone/shared";
+import type { GameModeId, ThrowKind, UseKind, VehicleKind, InvMsg, KillMsg, MapId, MatchSettings, Phase, ResultMsg, SightId } from "@dropzone/shared";
 
 export type Screen = "menu" | "create" | "join" | "howto" | "settings" | "lobby" | "game";
 
@@ -30,7 +30,22 @@ export interface Hud {
   reload: number; heal: number;
   spread: number; blocked: boolean; aiming: boolean; stance: 0 | 1 | 2;
   watching: string | null; fps: number; ping: number;
+  /** kind of vest and helmet worn: 0, 1 or 2 */
+  vestLevel: number; lidLevel: number;
+  use: Use | null; /** a second thing to do here, on its own key */ also: Use | null; ride: RideInfo | null;
+  /** knocked down, and how far a team mate is with helping: 0..1, or null when nobody is */
+  down: boolean; help: number | null;
+  /** reviving or refuelling: what and how far */
+  busy: { text: string; t: number } | null;
+  /** a grenade in the hand, and how hard it will be thrown */
+  cook: { k: ThrowKind; p: number } | null;
+  /** team mates who are down: name and metres away */
+  fallen: { name: string; far: number }[];
 }
+/** Something in reach that the use key works on. */
+export interface Use { k: UseKind; id: string; text: string }
+/** What the driver and passengers need to know about their vehicle. */
+export interface RideInfo { kind: VehicleKind; name: string; speed: number; hp: number; fuel: number; seat: number; seats: number; taken: boolean[] }
 export interface Feed extends KillMsg { key: number }
 export interface Toast { key: number; text: string; tone: "info" | "good" | "bad" }
 
@@ -58,10 +73,12 @@ interface GameStore {
   result: ResultMsg | null;
   paused: boolean;
   mapOpen: boolean;
+  /** what the player carries, with a way to drop it */
+  bag: boolean;
   /** full scoreboard, held open with Tab */
   board: boolean;
-  dead: { by: string; weapon: string; place: number; back: boolean } | null;
-  hit: { key: number; head: boolean; killed: boolean } | null;
+  dead: { by: string; weapon: KillMsg["weapon"]; place: number; back: boolean } | null;
+  hit: { key: number; head: boolean; killed: boolean; down: boolean } | null;
   hurt: { key: number; angle: number | null; dmg: number } | null;
   set: (p: Partial<GameStore>) => void;
   go: (s: Screen) => void;
@@ -71,14 +88,14 @@ interface GameStore {
 export const EMPTY_HUD: Hud = {
   mode: "classic", timeLeft: null, goal: 0, ranks: [], teams: [0, 0], back: 0, safe: false, onTarget: false, scoped: false, sighted: false, sight: "iron", breath: 1, holding: false, nextGun: null,
   hp: MAX_HP, armor: 0, helmet: 0, alive: 0, kills: 0, zoneText: "", zoneTime: 0, shrinking: false, outside: false, elapsed: 0, altitude: null, heading: 0,
-  loot: null, reload: 0, heal: 0, spread: 0, blocked: false, aiming: false, stance: 0, watching: null, fps: 0, ping: 0,
+  loot: null, reload: 0, heal: 0, spread: 0, blocked: false, aiming: false, stance: 0, watching: null, fps: 0, ping: 0, vestLevel: 0, lidLevel: 0, use: null, also: null, ride: null, down: false, help: null, busy: null, cook: null, fallen: [],
 };
 let key = 1;
 export const nextKey = () => key++;
 
 export const useGame = create<GameStore>()((set, get) => ({
   screen: "menu", back: "menu", loaded: 0, worldReady: false, mapReady: null, mapLoading: null, busy: null, error: null, invite: null, me: null, lobby: null, link: "ok",
-  hud: EMPTY_HUD, inv: null, feed: [], toasts: [], taken: [], result: null, paused: false, mapOpen: false, board: false, dead: null, hit: null, hurt: null,
+  hud: EMPTY_HUD, inv: null, feed: [], toasts: [], taken: [], result: null, paused: false, mapOpen: false, bag: false, board: false, dead: null, hit: null, hurt: null,
   set: (p) => set(p),
   go: (screen) => {
     const cur = get().screen;

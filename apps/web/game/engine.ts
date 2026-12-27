@@ -1,18 +1,21 @@
 import * as THREE from "three";
 import {
-  BTN, FLAG, GRID_N, MAP_SIZE, MODE, MODES, PICKUP_RANGE, WEAPONS, byRank, clamp, goalOf, gunLadder, heightOf, lerp, loadWorld, pelletDirs, shotOrigin, smoothstep, spreadFor, stanceOf, stepSight, wrapAngle, zoomFov, MAX_HP, SIGHTS,
-  type FireMsg, type MapId, type Phase, type SightId, type WeaponId,
+  BTN, DOOR, FLAG, GRID_N, HEAL_MS, MAP_HALF, MAP_SIZE, MODE, MODES, PICKUP_RANGE, REVIVE_MS, REVIVE_RANGE, RIDE_RANGE, THROWS, VEHICLES, WEAPONS, canReach, canUseDoor, seatAt, byRank, clamp, goalOf, gunLadder, heightOf, lerp, loadWorld, pelletDirs, shotOrigin, smoothstep, spreadFor, stanceOf, stepSight, wrapAngle, zoomFov, MAX_HP, SIGHTS,
+  type DropWhat, type FireMsg, type MapId, type Phase, type SightId, type VehicleKind, type WeaponId,
 } from "@dropzone/shared";
 import { net, type NetPlayer, type NetState } from "@/lib/net";
-import { EMPTY_HUD, useGame, type Hud } from "@/stores/game";
+import { EMPTY_HUD, useGame, type Hud, type Use } from "@/stores/game";
 import { isTouch } from "@/lib/device";
 import { qualitySpec, useSettings, type Quality } from "@/stores/settings";
 import { sfx } from "./audio";
-import { Soldier, type Pose, type View } from "./characters/soldier";
-import { Effects, makeZoneWall } from "./effects/effects";
+import { Soldier, type Pose, type Seat, type View } from "./characters/soldier";
+import { Effects, SmokeView, makeZoneWall } from "./effects/effects";
+import { NadeView } from "./effects/grenades";
 import { glass as rim } from "./systems/glass";
-import { input } from "./systems/input";
-import { session } from "./systems/session";
+import { input, type Action } from "./systems/input";
+import { session, type Car, type CarPose } from "./systems/session";
+import { VehicleView } from "./vehicles/vehicles";
+import { makeDoors } from "./world/doors";
 import { Post } from "./effects/post";
 import { makeEnvironment, makeSky, makeWater, paintSky, time } from "./world/env";
 import { LootView } from "./world/loot";
@@ -27,7 +30,7 @@ const FOV = 62;
 /** Everything that belongs to one map and goes away with it. */
 interface Built {
   id: MapId; group: THREE.Group; env: THREE.WebGLRenderTarget; own: { dispose(): void }[];
-  veg: ReturnType<typeof makeVegetation>; grass: ReturnType<typeof makeGrass> | null; structures: { update(x: number, z: number, zoom?: number): void };
+  veg: ReturnType<typeof makeVegetation>; grass: ReturnType<typeof makeGrass> | null; structures: { update(x: number, z: number, zoom?: number): void }; doors: ReturnType<typeof makeDoors>;
 }
 
 export class Engine {
@@ -41,6 +44,7 @@ export class Engine {
   private loot!: LootView;
   private fx = new Effects();
   private wall = makeZoneWall();
+  private smoke = new SmokeView(); private nades!: NadeView; private cars!: VehicleView;
   private actors = new Map<string, Soldier>();
   private touch = isTouch();
   private tick = 0;
@@ -53,6 +57,11 @@ export class Engine {
   private camDist = 2.7; private camSide = 0.55; private stepY = 0; private punch = 0; private recoil = 0; private fov = FOV;
   private nextFire = 0; private shotSeq = 0; private dryAt = 0; private lastWeapon: WeaponId = "fists"; private reloadAsked = 0;
   private hudAt = 0; private watch = ""; private frames = 0; private fpsAt = 0; private fps = 60; private slow = 0; private scale = 1; private lastCount = 9; private lastStage = "";
+  /** heading of the vehicle last frame, to turn the view along with it */
+  private rideYaw: number | null = null;
+  /** auto scope: raised by the trigger, and whether a shot waits for the glass to come up */
+  private autoOn = false; private autoShot = false;
+  private cookAt = 0; private cooking = false; private threwAt = 0; private power = 0; private warned = -1; private wasShrinking = false;
   private aimHit = new V(); private blocked = false;
   /** 0 over the shoulder, 1 with the eye at the sight */
   private sightT = 0; private through = false; private sighted = false;
@@ -80,12 +89,18 @@ export class Engine {
     }
     this.hemi = new THREE.HemisphereLight();
     this.sky = makeSky();
-    this.loot = new LootView();
-    scene.add(this.sun, this.sun.target, this.hemi, this.sky, this.loot.group, this.fx.group, this.wall.mesh);
+    this.loot = new LootView(); this.nades = new NadeView(); this.cars = new VehicleView(q.shadow > 0);
+    scene.add(this.sun, this.sun.target, this.hemi, this.sky, this.loot.group, this.fx.group, this.wall.mesh, this.smoke.mesh, this.nades.group, this.cars.group);
     await this.loadMap(this.wanted);
     if (this.dead) return;
     this.ready = true;
     input.onAction = (a) => this.action(a);
+    session.onDoor = (i, state, sudden) => {
+      const d = session.world.map.doors[i]; if (!d) return;
+      this.built?.doors.set(i, state, sudden);
+      if (sudden || net.state?.phase !== "playing" || Math.hypot(d.x - this.cam.position.x, d.z - this.cam.position.z) > 90) return;
+      if (state === DOOR.GONE) { sfx.smash([d.x, d.y + 1, d.z]); this.fx.splinters(d.x, d.y, d.z); } else sfx.door([d.x, d.y + 1, d.z], state === DOOR.OPEN);
+    };
     // Two frames so the first visible one is already complete.
     requestAnimationFrame(() => requestAnimationFrame(() => !this.dead && useGame.getState().set({ worldReady: true })));
   }
@@ -113,13 +128,14 @@ export class Engine {
       const hTex = heightTexture(map, GRID_N), mask = groundMask(map, MAP_SIZE, this.touch ? 1024 : 2048);
       own.push(hTex, mask);
       group.add(makeTerrain(map, tex, mask, q, theme));
-      if (theme.water) group.add(makeWater(hTex, theme.beyond ? MAP_SIZE : 4000));
+      if (theme.water) group.add(makeWater(hTex, theme.beyond ? MAP_SIZE : 5000));
       if (await step(0.68)) return drop();
       const parts = makeStructures(map, tex, q.detail);
       let made = parts.next();
       for (let i = 1; !made.done; made = parts.next(), i++) if (await step(Math.min(0.84, 0.68 + i * 0.015))) return drop();
       const structures = made.value;
       group.add(structures.group);
+      const doors = makeDoors(map); group.add(doors.mesh);
       const veg = makeVegetation(map, tex, q, theme); group.add(veg.group);
       if (await step(0.9)) return drop();
       const grass = q.grass ? makeGrass(hTex, mask, Math.round(q.grass * Math.min(1, theme.blades.density)), q.grassRange, theme) : null;
@@ -139,7 +155,7 @@ export class Engine {
       this.post?.theme(theme);
       const old = this.built;
       if (old) { scene.remove(old.group); this.junk(old.group, old.own); }
-      this.built = { id, group, env, own, veg, grass, structures };
+      this.built = { id, group, env, own, veg, grass, structures, doors };
       scene.add(group);
       session.mapId = id;
       this.clearActors(); this.lastStage = "";
@@ -188,7 +204,7 @@ export class Engine {
 
   dispose() {
     this.dead = true; this.ready = false;
-    input.onAction = null;
+    input.onAction = null; session.onDoor = null;
     for (const a of this.actors.values()) a.dispose();
     if (this.built) { this.scene.remove(this.built.group); this.junk(this.built.group, this.built.own); }
     this.scene.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && !(m as THREE.SkinnedMesh).isSkinnedMesh) m.geometry.dispose(); });
@@ -211,7 +227,11 @@ export class Engine {
     this.loot.sync(inMatch ? s.loot : undefined, inMatch && me.alive ? hand.set(c.x, c.y + heightOf(c.stance) * 0.6, c.z) : null, `${s?.map}${s?.startAt}`);
     this.loot.update(dt, hand);
     this.wall.update(inMatch ? s.zone : null);
+    this.nades.update(time.value);
     this.fx.update(dt);
+    this.smokeIn = this.smoke.update(inMatch ? s.smokes : undefined, session.renderTime(), this.cam.position);
+    if (!inMatch) this.cars.clear();
+    this.built.doors.update(dt);
     // shared follow-ups
     this.sky.position.copy(this.cam.position);
     // The box and its contents must move together, so both wait for the same frame.
@@ -226,13 +246,15 @@ export class Engine {
     if (this.post) this.post.render(this.scene, this.cam); else this.gl.render(this.scene, this.cam);
   }
 
+  /** how deep in smoke the camera is, 0..1 */
+  private smokeIn = 0;
   /** Shadow box follows the view and snaps to texels so edges do not crawl. */
   private sunFollow() {
     if (!this.q.shadow) { this.sun.position.copy(SUN_DIR).multiplyScalar(120); return; }
     const r = this.q.shadowRange, texel = (r * 2) / this.q.shadow;
     this.cam.getWorldDirection(tmp); tmp.y = 0; tmp.normalize();
     const c = new V().copy(this.cam.position).addScaledVector(tmp, r * 0.62);
-    c.y = session.world.map.height(clamp(c.x, -290, 290), clamp(c.z, -290, 290));
+    c.y = session.world.map.height(clamp(c.x, -MAP_HALF + 4, MAP_HALF - 4), clamp(c.z, -MAP_HALF + 4, MAP_HALF - 4));
     const zA = SUN_DIR, xA = new V(0, 1, 0).cross(zA).normalize(), yA = new V().crossVectors(zA, xA);
     const px = Math.round(c.dot(xA) / texel) * texel, py = Math.round(c.dot(yA) / texel) * texel, pz = c.dot(zA);
     this.sun.target.position.set(0, 0, 0).addScaledVector(xA, px).addScaledVector(yA, py).addScaledVector(zA, pz);
@@ -272,27 +294,24 @@ export class Engine {
     const list = [...s.players.values()].sort((a, b) => a.slot - b.slot), n = list.length, { x, z, yaw } = THEMES[session.mapId].stage;
     const fx = -Math.sin(yaw), fz = -Math.cos(yaw), rx = Math.cos(yaw), rz = -Math.sin(yaw);
     this.syncActors(list.map((p) => p.id), s);
-    const kit: WeaponId[] = ["rifle", "shotgun", "smg", "rifle", "pistol", "smg"];
+    const kit: WeaponId[] = ["rifle", "ak", "scar", "sniper", "pdw", "shotgun"];
     list.forEach((p, i) => {
-      const a = this.actors.get(p.id)!, o = (i - (n - 1) / 2) * 1.02, back = Math.abs(o) * 0.22;
+      const a = this.actors.get(p.id)!, o = ((n - 1) / 2 - i) * 1.02, back = Math.abs(o) * 0.22;
       const px = x + rx * o - fx * back, pz = z + rz * o - fz * back;
       a.group.position.set(px, session.world.groundAt(px, pz, 50), pz);
       a.group.visible = p.connected;
       a.update(dt, { ...STILL, yaw: yaw - o * 0.07, weapon: kit[p.slot], flags: FLAG.GROUND });
     });
-    const y = session.world.map.height(x, z), sway = Math.sin(time.value * 0.23) * 0.12, dist = 4.6 + n * 0.32;
-    this.cam.position.set(x + fx * dist + rx * (0.6 + sway), y + 1.35, z + fz * dist + rz * (0.6 + sway));
+    const y = session.world.map.height(x, z), sway = Math.sin(time.value * 0.23) * 0.12;
+    // The squad has to fit between the rules on the left and the map on the right, whose widths come from Lobby.tsx.
+    const w = window.innerWidth, [left, right] = window.innerHeight < 500 ? [280, 200] : [400, 336], view = 2 * Math.tan((21 * Math.PI) / 180) * this.cam.aspect;
+    const free = Math.max(0.25, (w - left - right) / w), dist = clamp((n * 1.02 + 0.5) / (free * view), 4.9, 16);
+    const ex = x + fx * dist + rx * (0.6 + sway), ez = z + fz * dist + rz * (0.6 + sway);
+    this.cam.position.set(ex, Math.max(y + 1.35, session.world.map.height(ex, ez) + 1.7), ez);
     this.setFov(42);
-    // Upright phones show the squad above the lobby sheet, so stand back and aim low.
-    if (this.cam.aspect < 1) {
-      const far = Math.max(7.5, 2 + n * 2.4);
-      this.cam.position.set(x + fx * far, y + 1.5, z + fz * far);
-      this.cam.lookAt(x, y + 1.0 - far * 0.235, z);
-      return;
-    }
-    // panels cover the left and the lower right, so the squad stands between them
-    const shift = this.cam.aspect > 1.2 ? (this.touch ? 0.9 : 0.35) : 0;
-    this.cam.lookAt(x + rx * shift, y + 1.08, z + rz * shift);
+    // Player cards cover the bottom, so the squad stands a little above the middle. The rules panel is wider than the map.
+    if (this.cam.aspect < 1) { this.cam.position.set(x + fx * (4 + n * 2), y + 1.5, z + fz * (4 + n * 2)); this.cam.lookAt(x, y + 0.1, z); return; }
+    const side = ((left - right) / 2 / w) * view * dist; this.cam.lookAt(x + rx * side, y + 1.0 - dist * 0.035, z + rz * side);
   }
 
   private syncActors(ids: string[], s: NetState) {
@@ -310,6 +329,7 @@ export class Engine {
     const s = net.state; if (!s || s.phase !== "playing") return;
     const p = a.group.position, self = id === net.id, d = p.distanceTo(this.cam.position);
     if (d > 45) return;
+    if (session.world.map && (self ? session.ride : net.state?.players.get(id)?.ride)) return;
     const hard = p.y - session.world.map.height(p.x, p.z) > 0.05, fl = self ? this.selfFlags() : session.sample(id)?.flags ?? 0;
     if (fl & (FLAG.CROUCH | FLAG.PRONE)) return;
     sfx.step(self ? null : [p.x, p.y, p.z], hard, !!(fl & FLAG.SPRINT));
@@ -320,10 +340,15 @@ export class Engine {
 
   private selfFlags() {
     const c = session.cur, b = this.buttons, now = performance.now();
-    return (c.stance > 1.5 ? FLAG.PRONE : c.stance > 0.5 ? FLAG.CROUCH : 0) | (c.vault > 0 ? FLAG.VAULT : 0) | (b & BTN.AIM ? FLAG.AIM : 0) | (b & BTN.SPRINT && b & BTN.FWD && !(b & (BTN.AIM | BTN.CROUCH | BTN.PRONE)) ? FLAG.SPRINT : 0) | (c.grounded ? FLAG.GROUND : 0)
+    if (session.ride) return FLAG.RIDE | FLAG.CROUCH | FLAG.GROUND | (session.seat && b & BTN.AIM ? FLAG.AIM : 0) | (session.reloadEnd > now ? FLAG.RELOAD : 0) | (session.healEnd > now ? FLAG.HEAL : 0);
+    if (c.down) return FLAG.DOWN | FLAG.PRONE | (c.grounded ? FLAG.GROUND : 0);
+    if (c.climb) return FLAG.CLIMB;
+    return (session.busyEnd > now ? FLAG.BUSY : 0) | (c.stance > 1.5 ? FLAG.PRONE : c.stance > 0.5 ? FLAG.CROUCH : 0) | (c.vault > 0 ? FLAG.VAULT : 0) | (b & BTN.AIM ? FLAG.AIM : 0) | (b & BTN.SPRINT && b & BTN.FWD && !(b & (BTN.AIM | BTN.CROUCH | BTN.PRONE)) ? FLAG.SPRINT : 0) | (c.grounded ? FLAG.GROUND : 0)
       | (session.reloadEnd > now ? FLAG.RELOAD : 0) | (session.healEnd > now ? FLAG.HEAL : 0) | (c.mode === MODE.FREEFALL ? FLAG.FREEFALL : 0) | (c.mode === MODE.CHUTE ? FLAG.CHUTE : 0);
   }
   private buttons = 0;
+  /** Hands are free to use a weapon. */
+  private get armed() { const c = session.cur; return c.mode === MODE.GROUND && !c.down && !c.climb && !(session.ride && session.seat === 0) && session.busyEnd < performance.now(); }
   private get weapon(): WeaponId { const i = useGame.getState().inv; return i?.slots[i.active]?.w ?? "fists"; }
 
   private match(dt: number, s: NetState, me: NetPlayer, phase: Phase) {
@@ -333,30 +358,49 @@ export class Engine {
     if (phase !== this.lastStage) { this.lastStage = phase; this.watch = ""; this.nextFire = 0; this.lastCount = 9; this.recoil = 0; this.stepY = session.cur.y; }
     if (phase === "countdown") { const c = Math.ceil((s.startAt - session.serverNow()) / 1000); if (c !== this.lastCount && c >= 0 && c <= 3) sfx.count(c === 0); this.lastCount = c; }
 
+    this.warnZone(s, play);
+
     // local player
-    const alive = me.alive;
+    const alive = me.alive, car = alive && session.ride ? session.cars.get(session.ride) ?? null : null, armed = this.armed;
+    if (car || session.cur.down) { if (car) input.stand(); if (session.cur.down || session.seat === 0) { input.aim = false; input.cook = null; } }
+    this.autoAim(now, armed && alive && play && input.locked);
     let k = 1;
     const c0 = session.cur;
     if (alive && play) {
       this.buttons = input.locked ? input.buttons : input.stanceBits; // stay down while the menu is open
       if (session.healEnd > now) this.buttons |= BTN.SLOW;
+      if (this.autoOn) this.buttons |= BTN.AIM;
       // holding fire breaks sprint
       if (input.fire && c0.mode === MODE.GROUND) this.buttons &= ~BTN.SPRINT;
       k = session.predict(dt, this.buttons, input.yaw, input.pitch);
     } else this.buttons = 0;
-    const a = session.prev, b = session.cur, e = session.err;
+    let pose: CarPose | null = null;
+    if (car) { pose = session.carPose(car, k); session.sit(pose, car.def); this.steerView(dt, now, pose); } else this.rideYaw = null;
+    if (session.jolt > 1.5) { sfx.crash(session.jolt, null); this.shake = Math.min(0.14, this.shake + session.jolt * 0.012); }
+    session.jolt = 0;
+    // A vehicle's pose already carries the correction.
+    const a = session.prev, b = session.cur, e = car ? NONE : session.err;
     const px = lerp(a.x, b.x, k) + e.x, py = lerp(a.y, b.y, k) + e.y, pz = lerp(a.z, b.z, k) + e.z;
     // stairs move in jumps; the eye does not
     this.stepY = b.grounded && Math.abs(py - this.stepY) < 0.9 ? lerp(this.stepY, py, 1 - Math.exp(-18 * dt)) : py;
 
+    this.cars.update(dt, k, this.cam.position, this.fx, 0.16);
     // remote players
     for (const id of ids) {
       if (id === net.id) continue;
       const p = session.sample(id), actor = this.actors.get(id)!;
       if (!p) { actor.group.visible = false; continue; }
       actor.group.visible = true;
+      const q = s.players.get(id)!, on = q.ride && p.flags & FLAG.RIDE ? session.cars.get(q.ride) : null;
+      actor.wear(q.vest, q.lid);
+      if (on) {
+        const c = session.carPose(on, k);
+        actor.group.position.set(...seatAt(c, on.def, q.seat));
+        actor.update(dt, { ...STILL, yaw: q.seat ? p.yaw : c.yaw, pitch: p.pitch, flags: p.flags, weapon: p.weapon, alive: p.alive, ride: seatPose(on.net.kind, q.seat, c) });
+        continue;
+      }
       actor.group.position.set(p.x, p.y, p.z);
-      actor.update(dt, { vx: p.vx, vy: p.vy, vz: p.vz, yaw: p.yaw, pitch: p.pitch, flags: p.flags, stance: this.ease(id, p.flags, dt), tilt: p.flags & FLAG.PRONE ? session.world.tilt(p, p.yaw) : 0, weapon: p.weapon, alive: p.alive });
+      actor.update(dt, { vx: p.vx, vy: p.vy, vz: p.vz, yaw: p.flags & FLAG.CLIMB ? this.ladderYaw(p.x, p.z, p.yaw) : p.yaw, pitch: p.pitch, flags: p.flags, stance: this.ease(id, p.flags, dt), tilt: p.flags & FLAG.PRONE ? session.world.tilt(p, p.yaw) : 0, weapon: p.weapon, alive: p.alive });
     }
 
     this.markAllies(s, ids, me);
@@ -368,9 +412,10 @@ export class Engine {
       if (!live.includes(this.watch) && live.length) this.watch = live[0];
     }
     const watch = spectating && this.watch ? this.actors.get(this.watch) : null;
-    const focus = watch ? watch.group.position : tmp2.set(px, this.stepY, pz);
+    const chase = pose && car && !(this.buttons & BTN.AIM) ? car.def : null;
+    const focus = watch ? watch.group.position : chase ? tmp2.set(pose!.x, pose!.y, pose!.z) : tmp2.set(px, this.stepY, pz);
     const cr = watch ? this.stances.get(this.watch) ?? 0 : b.stance, mode = watch ? MODE.GROUND : b.mode;
-    const w = WEAPONS[this.weapon], sight = this.sightOf(w), glass = SIGHTS[sight], cfg = useSettings.getState(), full = this.cam.aspect < 1 ? FOV + 14 : FOV, aiming = alive && play && !!(this.buttons & BTN.AIM) && b.mode === MODE.GROUND && w.id !== "fists";
+    const w = WEAPONS[this.weapon], sight = this.sightOf(w), glass = SIGHTS[sight], cfg = useSettings.getState(), full = this.cam.aspect < 1 ? FOV + 14 : FOV, aiming = alive && play && !!(this.buttons & BTN.AIM) && armed && w.id !== "fists";
     // A scope comes away from the eye to reload. The small sights stay up, or stay over the shoulder if the player prefers.
     this.through = aiming && session.healEnd < now && (glass.tube ? session.reloadEnd < now : cfg.sightView === "sight");
     this.sightT = clamp(this.sightT + (this.through ? dt / 0.2 : -dt / 0.13), 0, 1);
@@ -384,8 +429,8 @@ export class Engine {
     this.recoil *= Math.exp(-7 * dt);
     this.punch *= Math.exp(-12 * dt);
     this.shake *= Math.exp(-13 * dt);
-    this.placeCamera(dt, focus, cr, aiming, mode, !alive, this.through);
-    this.setFov(lerp(this.fov, aiming ? zoomFov(FOV, this.through ? glass.zoom : Math.min(glass.zoom, 1.6)) : full + (this.buttons & BTN.SPRINT && b.grounded ? 3 : 0) + (mode === MODE.FREEFALL ? 10 : 0), 1 - Math.exp(-13 * dt)));
+    this.placeCamera(dt, focus, cr, aiming, mode, !alive, this.through, chase ? chase.half[2] : 0);
+    this.setFov(lerp(this.fov, aiming ? zoomFov(FOV, this.through ? glass.zoom : Math.min(glass.zoom, 1.6)) : full + (chase ? Math.min(9, Math.abs(pose!.speed) * 0.3) : this.buttons & BTN.SPRINT && b.grounded ? 3 : 0) + (mode === MODE.FREEFALL ? 10 : 0), 1 - Math.exp(-13 * dt)));
 
     // own body
     const mine = this.actors.get(net.id);
@@ -399,11 +444,24 @@ export class Engine {
       this.lagX = lerp(this.lagX, clamp(wrapAngle(input.yaw - this.yaw0) * rate * -0.012, -0.06, 0.06), follow); this.lagY = lerp(this.lagY, clamp((input.pitch - this.pitch0) * rate * -0.012, -0.05, 0.05), follow);
       this.yaw0 = input.yaw; this.pitch0 = input.pitch;
       const view: View = { pos: this.cam.position, quat: this.cam.quaternion, t: close ? smoothstep(0, 1, this.sightT) : 0, sight, lagX: this.lagX, lagY: this.lagY };
-      mine.update(dt, { vx: b.vx, vy: b.vy, vz: b.vz, yaw: alive ? input.yaw + (close ? this.swayX : 0) : me.yaw, pitch: input.pitch, flags: this.selfFlags(), stance: b.stance, tilt: b.stance > 1 ? session.world.tilt(b, input.yaw) : 0, weapon: this.weapon, alive }, view);
+      mine.wear(me.vest, me.lid);
+      const seat = car && pose ? seatPose(car.net.kind, session.seat, pose) : null, still = seat ? 0 : 1;
+      mine.update(dt, { ride: seat, cook: this.cooking, vx: b.vx * still, vy: b.vy, vz: b.vz * still, yaw: !alive ? me.yaw : seat && session.seat === 0 ? pose!.yaw : b.climb ? this.ladderYaw(b.x, b.z, input.yaw) : input.yaw + (close ? this.swayX : 0), pitch: input.pitch, flags: this.selfFlags(), stance: b.stance, tilt: b.stance > 1 && !seat ? session.world.tilt(b, input.yaw) : 0, weapon: this.weapon, alive }, view);
     }
     if (!alive || !play) input.onTarget = false;
-    if (alive && play) { this.findAim(s, ids, b); this.shooting(now, w, mine, px, py, pz); }
+    if (alive && play) { this.findAim(s, ids, b); this.throwing(now, mine, armed); this.shooting(now, w, mine, px - e.x, py - e.y, pz - e.z, armed); } else { this.nades.aim(null, 0, 0, 0, NONE); this.cooking = false; input.cook = input.hurl = null; }
     input.clicked = false;
+
+    session.flyNades(dt);
+    for (const id of session.thrown) if (id !== net.id) this.actors.get(id)?.toss();
+    session.thrown.length = 0;
+    for (const m of session.booms) {
+      const d = this.cam.position.distanceTo(tmp.set(m.x, m.y, m.z));
+      this.fx.explode(m.x, m.y, m.z, m.k); sfx.boom([m.x, m.y + 0.5, m.z], d, m.k !== "frag");
+      this.shake = Math.min(0.16, this.shake + 0.15 * Math.max(0, 1 - d / 48));
+    }
+    session.booms.length = 0;
+    for (const id of s.smokes.keys()) if (!this.hissed.has(id)) { this.hissed.add(id); const c = s.smokes.get(id)!; if (session.serverNow() - c.at < 2000) sfx.hiss([c.x, c.y, c.z]); }
 
     // other people's shots
     for (const m of session.shots) {
@@ -417,6 +475,59 @@ export class Engine {
     session.shots.length = 0;
 
     if (flip || now - this.hudAt > 90) { this.hudAt = now; this.pushHud(s, me, phase, w, aiming, watch ? this.watch : null, g.hud); }
+  }
+
+  private hissed = new Set<string>();
+  /** The view turns with the vehicle, and drifts back to where it is heading when the driver leaves it alone. */
+  private steerView(dt: number, now: number, p: CarPose) {
+    if (this.rideYaw === null) { this.rideYaw = p.yaw; if (session.seat === 0) { input.yaw = p.yaw; input.pitch = -0.14; } return; }
+    input.yaw += wrapAngle(p.yaw - this.rideYaw); this.rideYaw = p.yaw;
+    if (session.seat || p.speed < 2.5 || now - input.looked < 1500) return;
+    const r = 1 - Math.exp(-2.4 * dt);
+    input.yaw += wrapAngle(p.yaw - input.yaw) * r; input.pitch = lerp(input.pitch, -0.14, r);
+  }
+  /** Someone on a ladder faces it, wherever they look. */
+  private ladderYaw(x: number, z: number, other: number) {
+    let best = 1.6, yaw = other;
+    for (const l of session.world.map.ladders) { const d = Math.hypot(l.x - x, l.z - z); if (d < best) { best = d; yaw = Math.atan2(l.nx, l.nz); } }
+    return yaw;
+  }
+  /**
+   * Auto scope. The trigger raises a scoped weapon first. Automatic weapons fire once the glass is up; the others
+   * fire when the trigger is let go, so holding it leaves time to aim. Aiming by hand works as it always does.
+   */
+  private autoAim(now: number, able: boolean) {
+    const w = WEAPONS[this.weapon];
+    if (!useSettings.getState().autoScope || !able || input.aim || this.cooking || w.id === "fists" || !SIGHTS[this.sightOf(w)].tube || session.reloadEnd > now) { this.autoOn = this.autoShot = false; return; }
+    if (input.clicked) this.autoOn = this.autoShot = true;
+    if (!input.fire && !this.autoShot && now > session.lastShot + 340) this.autoOn = false;
+  }
+  /** Holding the key takes aim and draws the arc, longer means farther. Letting go throws; aiming a weapon cancels. */
+  private throwing(now: number, mine: Soldier | undefined, armed: boolean) {
+    const k = input.cook ?? input.hurl, inv = useGame.getState().inv, n = k ? inv?.[k === "frag" ? "frags" : "smokes"] ?? 0 : 0;
+    if (!k || !armed || now - this.threwAt < 700 || (input.aim && this.cooking)) { if (k && this.cooking) { input.cook = null; } input.hurl = null; if (this.cooking) { this.cooking = false; this.nades.aim(null, 0, 0, 0, NONE); } return; }
+    if (!n) { useGame.getState().toast(k === "frag" ? "No frag grenades" : "No smoke grenades", "bad"); input.cook = input.hurl = null; return; }
+    if (!this.cooking) { this.cooking = true; this.cookAt = now; input.aim = false; sfx.pin(); }
+    this.power = clamp(0.3 + (now - this.cookAt) / 1100, 0, 1);
+    if (input.hurl) {
+      session.flush();
+      net.send("throw", { k, yaw: input.yaw, pitch: input.pitch, p: this.power });
+      mine?.toss(); sfx.whoosh(); this.threwAt = now; this.nextFire = Math.max(this.nextFire, now + 450);
+      input.hurl = null; this.cooking = false; this.nades.aim(null, 0, 0, 0, NONE);
+      return;
+    }
+    this.nades.aim(k, input.yaw, input.pitch, this.power, { x: session.cur.vx, z: session.cur.vz });
+  }
+  /** Sound and words when the circle is about to move and when it does. */
+  private warnZone(s: NetState, play: boolean) {
+    const z = s.zone;
+    if (!play || !MODES[s.mode].royale) { this.warned = -1; this.wasShrinking = false; return; }
+    const g = useGame.getState(), left = (z.until - session.serverNow()) / 1000;
+    if (z.shrinking && !this.wasShrinking) { sfx.zone(true); g.toast("The zone is closing in", "bad"); }
+    this.wasShrinking = z.shrinking;
+    if (z.shrinking || z.r < 0.5) { this.warned = -1; return; }
+    const mark = left <= 0 ? this.warned : left <= 10 ? 10 : left <= 30 ? 30 : 99;
+    if (mark !== this.warned) { if (mark < 99 && this.warned !== -1) { sfx.zone(); g.toast(`The zone closes in in ${mark} seconds`); } this.warned = mark; }
   }
 
   /** The sight this player last chose for a weapon. */
@@ -457,13 +568,13 @@ export class Engine {
   private unseen(q: { x: number; z: number; flags: number }) { return Math.hypot(q.x - session.cur.x, q.z - session.cur.z) > 8 && session.world.hidden(q, stanceOf(q.flags)); }
 
   private camReal = 3;
-  private placeCamera(dt: number, focus: THREE.Vector3, stance: number, aiming: boolean, mode: number, gone: boolean, scoped: boolean) {
-    const air = mode !== MODE.GROUND, wantD = air ? 7.5 : gone ? 4.2 : scoped ? 0 : aiming ? 1.35 : 2.75, wantS = air || gone || scoped ? 0 : aiming ? 0.46 : 0.58;
+  private placeCamera(dt: number, focus: THREE.Vector3, stance: number, aiming: boolean, mode: number, gone: boolean, scoped: boolean, ride = 0) {
+    const air = mode !== MODE.GROUND, wantD = ride ? 3.6 + ride * 1.35 : air ? 7.5 : gone ? 4.2 : scoped ? 0 : aiming ? 1.35 : 2.75, wantS = ride || air || gone || scoped ? 0 : aiming ? 0.46 : 0.58;
     const r = 1 - Math.exp(-(scoped ? 24 : 11) * dt);
     this.camDist = lerp(this.camDist, wantD, r); this.camSide = lerp(this.camSide, wantS, r);
     const yaw = input.yaw + this.swayX, pitch = clamp(input.pitch + this.recoil + this.swayY, -1.4, 1.4), cp = Math.cos(pitch);
     const dx = -Math.sin(yaw) * cp, dy = Math.sin(pitch), dz = -Math.cos(yaw) * cp, rx = Math.cos(yaw), rz = -Math.sin(yaw);
-    const W = session.world, low = clamp(stance - 1, 0, 1), eye = focus.y + heightOf(stance) - 0.12 + (air ? 0.6 : 0);
+    const W = session.world, low = clamp(stance - 1, 0, 1), eye = focus.y + (ride ? 1.75 : heightOf(stance) - 0.12) + (air ? 0.6 : 0);
     // Lying down, the view sits a little above the shoulder unless something is right overhead.
     const hy = eye + (low && !scoped ? Math.max(0, W.raycast(focus.x, eye, focus.z, 0, 1, 0, 0.32 * low + 0.15, false) - 0.15) : 0);
     const side = Math.max(0, W.raycast(focus.x, hy, focus.z, rx, 0, rz, this.camSide + 0.22, false) - 0.22);
@@ -501,6 +612,7 @@ export class Engine {
         m = new THREE.Mesh(new THREE.CircleGeometry(0.16, 3).rotateZ(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: "#a9d06a", depthTest: false, transparent: true, fog: false }));
         m.renderOrder = 20; this.marks.set(id, m); this.scene.add(m);
       }
+      (m.material as THREE.MeshBasicMaterial).color.set(p.flags & FLAG.DOWN ? ((session.calls.get(id) ?? 0) > performance.now() && performance.now() % 400 < 200 ? "#ffffff" : "#ff6a4a") : "#a9d06a");
       const a = this.actors.get(id)!.group;
       m.visible = show && a.visible;
       m.position.copy(a.position); m.position.y += 2.25;
@@ -541,7 +653,7 @@ export class Engine {
     this.cam.getWorldDirection(tmp);
     const p = this.cam.position, skip = this.camReal + 0.2, W = session.world;
     const ox = p.x + tmp.x * skip, oy = p.y + tmp.y * skip, oz = p.z + tmp.z * skip;
-    let t = W.raycast(ox, oy, oz, tmp.x, tmp.y, tmp.z, 650);
+    let t = W.raycast(ox, oy, oz, tmp.x, tmp.y, tmp.z, 800);
     const me = s.players.get(net.id)!;
     input.onTarget = false;
     for (const id of ids) {
@@ -556,10 +668,12 @@ export class Engine {
     this.blocked = l > 1.5 && W.raycast(o[0], o[1], o[2], d.x, d.y, d.z, l) < l - 1;
   }
 
-  private shooting(now: number, w: (typeof WEAPONS)[WeaponId], mine: Soldier | undefined, px: number, py: number, pz: number) {
+  private shooting(now: number, w: (typeof WEAPONS)[WeaponId], mine: Soldier | undefined, px: number, py: number, pz: number, armed: boolean) {
     const b = session.cur;
     if (w.id !== this.lastWeapon) { this.lastWeapon = w.id; this.nextFire = Math.max(this.nextFire, now + 260); sfx.swap(); }
-    if (!input.locked || b.mode !== MODE.GROUND || now < this.nextFire || !(w.auto ? input.fire || input.clicked : input.clicked)) return;
+    const up = this.sightT > 0.85, pull = this.autoOn ? up && (w.auto ? input.fire || this.autoShot : this.autoShot && !input.fire) : w.auto ? input.fire || input.clicked : input.clicked;
+    if (!input.locked || !armed || this.cooking || now < this.nextFire || !pull) return;
+    this.autoShot = false;
     const inv = useGame.getState().inv, slot = inv?.active ?? 0;
     if (w.ammo) {
       if (session.reloadEnd > now) return;
@@ -582,7 +696,7 @@ export class Engine {
     sfx.shot(w.id, null);
     if (w.id === "fists") return;
     const from = mine && mine.group.visible ? mine.muzzleWorld(new V()) : new V(...o).addScaledVector(d, 0.6);
-    from.x += px - b.x - session.err.x; from.y += py - b.y - session.err.y; from.z += pz - b.z - session.err.z;
+    if (!session.ride) { from.x += px - b.x; from.y += py - b.y; from.z += pz - b.z; }
     this.fx.flash(from, (BIG.has(w.id) ? 0.6 : 0.34) * (this.sightT > 0.5 ? 0.45 : 1));
     const spread = spreadFor(w, !!(this.buttons & BTN.AIM), Math.hypot(b.vx, b.vz), b.stance, !b.grounded);
     for (const [x, y, z] of pelletDirs(w, msg.s, msg.d, spread)) {
@@ -606,7 +720,7 @@ export class Engine {
 
   private reload(now: number) { if (now < this.reloadAsked) return; this.reloadAsked = now + 300; net.send("reload"); }
 
-  private action(a: "reload" | "slot0" | "slot1" | "pickup" | "heal" | "next" | "prev" | "sightUp" | "sightDown" | "sight" | "swap") {
+  private action(a: Action) {
     const s = net.state, me = s?.players?.get(net.id), g = useGame.getState();
     if (!s || !me || s.phase !== "playing") return;
     if (!me.alive) {
@@ -621,27 +735,70 @@ export class Engine {
     else if (a === "swap") { if (g.inv) net.send("switch", g.inv.active ? 0 : 1); }
     else if (a === "sight") this.changeSight(1, true);
     else if (a === "sightUp" || a === "sightDown") { if (this.buttons & BTN.AIM) this.changeSight(a === "sightUp" ? 1 : -1, false); }
-    else if (a === "pickup") { if (g.hud.loot) net.send("pickup", g.hud.loot.id); }
+    else if (a === "pickup") { if (g.hud.loot) net.send("pickup", g.hud.loot.id); else if (g.hud.use) this.use(g.hud.use); }
+    else if (a === "use") { if (session.cur.down) net.send("use", { k: "help", id: "" }); else if (g.hud.use) this.use(g.hud.use); else if (g.hud.loot) net.send("pickup", g.hud.loot.id); }
+    else if (a === "also") { if (g.hud.also) this.use(g.hud.also); }
+    else if (a === "seat") { if (session.ride) net.send("use", { k: "seat", id: session.ride }); }
+    else if (a.startsWith("drop:")) net.send("drop", a.slice(5) as DropWhat);
     else if (a === "heal") {
       if (!g.inv?.medkits) g.toast("No med kits", "bad"); else if (me.hp >= MAX_HP) g.toast("Health is full"); else net.send("heal");
     }
+  }
+
+  private use(u: Use) { session.flush(); net.send("use", { k: u.k, id: u.id }); }
+
+  /** Whether a vehicle is within arm's length, by the server's measure. */
+  private nearCar(c: Car, range: number) {
+    const m = session.cur, d = c.net, w = session.world, lx = m.x - d.x, lz = m.z - d.z, cy = Math.cos(d.yaw), sy = Math.sin(d.yaw);
+    const gap = Math.hypot(Math.max(0, Math.abs(lx * cy - lz * sy) - c.def.half[0]), Math.max(0, Math.abs(lx * sy + lz * cy) - c.def.half[2]));
+    if (gap > range || Math.abs(m.y - d.y) > 2) return Infinity;
+    const keep = w.skip, k = Math.min(1, 2 / (Math.hypot(lx, lz) || 1)); w.skip = c.hull;
+    const ok = canReach(w, m, { x: m.x - lx * k, y: d.y + 0.5, z: m.z - lz * k }, 1);
+    w.skip = keep;
+    return ok ? gap : Infinity;
+  }
+  /** What the use key would do here. The thing closest to the middle of the view wins. */
+  private uses(s: NetState, me: NetPlayer): [Use | null, Use | null] {
+    const b = session.cur, w = session.world, inv = useGame.getState().inv;
+    if (!me.alive || b.down || b.mode !== MODE.GROUND) return [null, null];
+    if (session.ride) return [{ k: "ride", id: session.ride, text: "Get out" }, null];
+    if (session.busyEnd > performance.now()) return [{ k: session.busyKind === "refuel" ? "refuel" : "revive", id: "", text: "Stop" }, null];
+    this.cam.getWorldDirection(tmp);
+    const p = this.cam.position, score = (x: number, y: number, z: number) => { const dx = x - p.x, dy = y - p.y, dz = z - p.z; return 1 - (dx * tmp.x + dy * tmp.y + dz * tmp.z) / (Math.hypot(dx, dy, dz) || 1); };
+    let use: Use | null = null, also: Use | null = null, best = 9;
+    const offer = (u: Use, at: number) => { if (at < best) { best = at; use = u; } };
+    if (MODES[s.mode].teams) for (const q of s.players.values()) if (q.id !== net.id && q.alive && q.team === me.team && q.flags & FLAG.DOWN && !q.help && Math.hypot(q.x - b.x, q.z - b.z) < REVIVE_RANGE && canReach(w, b, q)) offer({ k: "revive", id: q.id, text: `Revive ${q.name}` }, -1);
+    w.map.doors.forEach((d, i) => {
+      if (Math.abs(d.x - b.x) > 3 || Math.abs(d.z - b.z) > 3 || !canUseDoor(w, b, i)) return;
+      offer({ k: "door", id: String(i), text: w.doors[i] === DOOR.OPEN ? "Close door" : "Open door" }, score(d.x, d.y + 1.1, d.z) + Math.hypot(d.x - b.x, d.z - b.z) * 0.04);
+    });
+    for (const c of session.cars.values()) {
+      if (c.net.wreck || c.net.hp <= 0 || Math.hypot(c.net.x - b.x, c.net.z - b.z) > 7) continue;
+      const gap = this.nearCar(c, RIDE_RANGE); if (gap === Infinity) continue;
+      const in_ = [c.net.s0, c.net.s1, c.net.s2, c.net.s3].slice(0, c.def.seats.length), foe = in_.some((id) => id && !(MODES[s.mode].teams && s.players.get(id)?.team === me.team));
+      if (!foe && in_.includes("")) offer({ k: "ride", id: c.id, text: `${in_[0] ? "Ride in" : "Drive"} ${c.def.name.toLowerCase()}` }, score(c.net.x, c.net.y + 0.8, c.net.z) + gap * 0.05);
+      if (inv?.cans && c.net.fuel <= 97 && this.nearCar(c, 1.8) < Infinity) also = { k: "refuel", id: c.id, text: `Refuel (${Math.round(c.net.fuel)}%)` };
+    }
+    return [use, also];
   }
 
   private pushHud(s: NetState, me: NetPlayer, phase: Phase, w: (typeof WEAPONS)[WeaponId], aiming: boolean, watch: string | null, old: Hud) {
     const now = performance.now(), b = session.cur, z = s.zone, sv = session.serverNow();
     const target = watch ? s.players.get(watch) : null, x = target?.x ?? b.x, zz = target?.z ?? b.z;
     let loot: Hud["loot"] = null, best = Infinity;
-    if (me.alive && b.mode === MODE.GROUND) {
+    if (me.alive && b.mode === MODE.GROUND && !b.down && !session.ride) {
       this.cam.getWorldDirection(tmp);
       s.loot.forEach((l, id) => {
         const dx = l.x - b.x, dy = l.y - b.y, dz = l.z - b.z, d = Math.hypot(dx, dz, dy * 0.8);
-        if (d > PICKUP_RANGE) return;
+        // Near is not enough: it has to be on this floor and not behind a wall.
+        if (d > PICKUP_RANGE || !canReach(session.world, b, l)) return;
         // favour what the player is looking at
         const cx = l.x - this.cam.position.x, cy = l.y + 0.1 - this.cam.position.y, cz = l.z - this.cam.position.z, cl = Math.hypot(cx, cy, cz);
         const score = d * 0.25 + (1 - (cx * tmp.x + cy * tmp.y + cz * tmp.z) / cl) * 9;
         if (score < best) { best = score; loot = { id, kind: l.kind, n: l.n, y: l.y }; }
       });
     }
+    const [use, also] = this.uses(s, me), car = me.alive && session.ride ? session.cars.get(session.ride) : null;
     const left = Math.max(0, (z.until - sv) / 1000), closed = z.r < 0.5;
     const mode = MODES[s.mode], ladder = s.mode === "gungame" ? gunLadder(s) : null;
     const ranks = mode.royale ? [] : [...s.players.values()].filter((p) => p.inMatch).map(({ id, name, slot, team, score, kills, deaths, alive }) => ({ id, name, slot, team, score, kills, deaths, alive, damage: 0 })).sort(byRank);
@@ -656,13 +813,32 @@ export class Engine {
       elapsed: phase === "countdown" ? 0 : phase === "ended" ? old.elapsed : Math.max(0, (sv - s.startAt) / 1000),
       altitude: me.alive && b.mode !== MODE.GROUND ? Math.round(b.y - session.world.map.height(b.x, b.z)) : null,
       heading: ((Math.round((-input.yaw * 180) / Math.PI) % 360) + 360) % 360,
-      loot, reload: session.reloadEnd > now ? 1 - (session.reloadEnd - now) / (session.reloadMs || 1) : 0, heal: session.healEnd > now ? 1 - (session.healEnd - now) / 4000 : 0,
+      loot, reload: session.reloadEnd > now ? 1 - (session.reloadEnd - now) / (session.reloadMs || 1) : 0, heal: session.healEnd > now ? 1 - (session.healEnd - now) / HEAL_MS : 0,
       spread: (Math.tan(spreadFor(w, aiming, Math.hypot(b.vx, b.vz), b.stance, !b.grounded)) / Math.tan((this.fov * Math.PI) / 360)) * (window.innerHeight / 2),
       blocked: this.blocked, aiming, stance: input.stance, watching: target ? target.name : null, fps: this.fps, ping: net.ping,
+      vestLevel: me.vest, lidLevel: me.lid, use, also, down: me.alive && b.down, help: me.help ? clamp(1 - (me.help - sv) / REVIVE_MS, 0, 1) : null,
+      busy: session.busyEnd > now ? { text: session.busyKind === "refuel" ? "Refuelling" : "Reviving", t: 1 - (session.busyEnd - now) / (session.busyMs || 1) } : null,
+      cook: this.cooking && input.cook ? { k: input.cook, p: this.power } : null,
+      ride: car && car.net ? { kind: car.net.kind, name: car.def.name, speed: Math.round(Math.abs(car.id === session.ride && session.drive ? session.carPose(car).speed : car.net.speed) * 3.6), hp: Math.max(0, car.net.hp / car.def.hp), fuel: car.net.fuel / 100, seat: session.seat, seats: car.def.seats.length, taken: [car.net.s0, car.net.s1, car.net.s2, car.net.s3].slice(0, car.def.seats.length).map(Boolean) } : null,
+      fallen: mode.teams ? [...s.players.values()].filter((p) => p.id !== net.id && p.alive && p.team === me.team && p.flags & FLAG.DOWN).map((p) => ({ name: p.name, far: Math.round(Math.hypot(p.x - b.x, p.z - b.z)) })) : [],
     };
     useGame.getState().set({ hud });
   }
 }
 const tmp = new V(), tmp2 = new V(), tmp3 = new V(), hand = new V();
+const NONE = { x: 0, y: 0, z: 0 };
+/** How somebody sits, per vehicle and seat. */
+export function seatPose(kind: VehicleKind, seat: number, p: CarPose): Seat {
+  const base = { yaw: p.yaw, pitch: p.pitch, roll: p.roll };
+  if (kind === "bike") {
+    const lean = p.steer * Math.min(1, Math.abs(p.speed) / 14) * 0.9;
+    if (seat) return { ...base, roll: p.roll + lean, hip: 0.41, foot: [0.24, -0.02, -0.14], wide: 0.35, lean: 0.14 };
+    // The hands follow the bars around the steering head.
+    const [, up, back] = VEHICLES.bike.seats[0], c = Math.cos(p.steer * 0.8), s = Math.sin(p.steer * 0.8), hand = (x: number, z: number): [number, number, number] => [x * c + z * s, 1.075 - up, -0.44 + z * c - x * s - back];
+    return { ...base, roll: p.roll + lean, hip: 0.49, foot: [0.25, 0.0, -0.1], wide: 0.35, lean: 0.34, grips: [hand(0.3, 0.09), hand(-0.3, 0.09)] };
+  }
+  const jeep = kind === "jeep", at = VEHICLES[kind].seats[seat], g = VehicleView.grips(kind).map((h) => [h[0] - at[0], h[1] - at[1], h[2] - at[2]]) as Seat["grips"];
+  return { ...base, hip: jeep ? 0.43 : 0.42, foot: [0.14, jeep && seat > 1 ? 0.1 : 0.17, jeep && seat > 1 ? -0.4 : -0.56], wide: 0.12, lean: -0.1, grips: seat ? undefined : g };
+}
 const BIG = new Set<WeaponId>(["shotgun", "auto12", "sniper", "scout", "magnum"]);
 const STILL: Pose = { vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, flags: FLAG.GROUND, stance: 0, weapon: "rifle", alive: true };

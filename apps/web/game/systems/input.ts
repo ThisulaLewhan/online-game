@@ -1,10 +1,14 @@
-import { BTN, clamp } from "@dropzone/shared";
+import { BTN, clamp, type DropWhat, type ThrowKind } from "@dropzone/shared";
 import { enterGameView, isTouch } from "@/lib/device";
 import { useGame } from "@/stores/game";
 import { useSettings } from "@/stores/settings";
 
 /** Radians per CSS pixel dragged. A swipe across half a phone turns roughly a third of a circle. */
 const TOUCH_LOOK = 0.0062;
+
+export type Action = "reload" | "slot0" | "slot1" | "pickup" | "heal" | "next" | "prev" | "sightUp" | "sightDown" | "sight" | "swap" | "use" | "also" | "seat" | `drop:${DropWhat}`;
+/** Rows of the bag, in the order it lists them. The number keys drop them while it is open. */
+export const BAG: DropWhat[] = ["slot0", "slot1", "vest", "helmet", "medkit", "frag", "smoke", "fuelcan"];
 
 /**
  * Player input. On desktop it is live while the pointer is locked to the game. On touch devices there is no
@@ -28,11 +32,15 @@ class Input {
   zoom = 1;
   /** the on-screen control for holding one's breath is down */
   touchSteady = false;
+  /** a grenade held ready to throw, and the one just let go */
+  cook: ThrowKind | null = null; hurl: ThrowKind | null = null;
+  /** when the player last turned the view themselves */
+  looked = 0;
   private wheelAt = 0;
   private touch = false;
   private keys = new Set<string>();
   private el: HTMLElement | null = null;
-  onAction: ((a: "reload" | "slot0" | "slot1" | "pickup" | "heal" | "next" | "prev" | "sightUp" | "sightDown" | "sight" | "swap") => void) | null = null;
+  onAction: ((a: Action) => void) | null = null;
 
   attach(el: HTMLElement) {
     this.el = el;
@@ -48,6 +56,7 @@ class Input {
       // Some browsers emit a single huge delta right after locking.
       if (Math.abs(e.movementX) > 500 || Math.abs(e.movementY) > 500) return;
       const s = useSettings.getState(), k = 0.0022 * s.sensitivity * (this.aim ? s.aimSensitivity : 1) * this.zoom;
+      if (Math.abs(e.movementX) + Math.abs(e.movementY) > 1) this.looked = performance.now();
       this.yaw -= e.movementX * k;
       this.pitch = clamp(this.pitch - e.movementY * k * (s.invertY ? -1 : 1), -1.35, 1.35);
     };
@@ -72,14 +81,19 @@ class Input {
       if (e.repeat) return;
       if (e.code === "Tab") useGame.getState().set({ board: true });
       this.keys.add(e.code);
-      const a = ({ KeyR: "reload", Digit1: "slot0", Digit2: "slot1", KeyE: "pickup", KeyF: "pickup", KeyH: "heal", KeyQ: "sight", KeyD: "next", KeyA: "prev" } as const)[e.code as "KeyR"];
+      const a = ({ KeyR: "reload", Digit1: "slot0", Digit2: "slot1", KeyE: "pickup", KeyF: "use", KeyB: "also", KeyX: "seat", KeyH: "heal", KeyQ: "sight", KeyD: "next", KeyA: "prev" } as const)[e.code as "KeyR"];
+      const g = useGame.getState(), n = /^Digit([1-9])$/.exec(e.code);
+      if (g.bag && n) { const what = BAG[Number(n[1]) - 1]; if (what) this.onAction?.(`drop:${what}`); return; }
       if (a) this.onAction?.(a);
+      if (e.code === "KeyG") this.ready("frag");
+      if (e.code === "KeyT") this.ready("smoke");
+      if (e.code === "KeyI") g.set({ bag: !g.bag });
       if (e.code === "KeyC") this.toggle(1);
       if (e.code === "KeyZ") this.toggle(2);
       if (e.code === "Space") this.pressJump();
       if (e.code === "KeyM") useGame.getState().set({ mapOpen: !useGame.getState().mapOpen });
     };
-    const ku = (e: KeyboardEvent) => { this.keys.delete(e.code); if (e.code === "Space") this.rising = false; if (e.code === "Tab") useGame.getState().set({ board: false }); };
+    const ku = (e: KeyboardEvent) => { this.keys.delete(e.code); if (e.code === "KeyG") this.letGo("frag"); if (e.code === "KeyT") this.letGo("smoke"); if (e.code === "Space") this.rising = false; if (e.code === "Tab") useGame.getState().set({ board: false }); };
     const blur = () => this.release();
     const menu = (e: Event) => e.preventDefault();
     document.addEventListener("pointerlockchange", lock); document.addEventListener("mousemove", move); document.addEventListener("mousedown", down); document.addEventListener("mouseup", up); document.addEventListener("wheel", wheel, { passive: true });
@@ -115,9 +129,13 @@ class Input {
   look(dx: number, dy: number) {
     if (!this.locked) return;
     const s = useSettings.getState(), k = TOUCH_LOOK * s.touchSensitivity * (this.aim ? s.aimSensitivity : 1) * (this.onTarget ? 0.6 : 1) * this.zoom;
+    this.looked = performance.now();
     this.yaw -= dx * k;
     this.pitch = clamp(this.pitch - dy * k * 0.8 * (s.invertY ? -1 : 1), -1.35, 1.35);
   }
+  /** Holding takes aim, letting go throws. */
+  ready(k: ThrowKind) { if (this.locked) this.cook = k; }
+  letGo(k: ThrowKind) { if (this.cook === k) { this.cook = null; this.hurl = k; } }
   toggle(to: 1 | 2) { this.stance = this.stance === to ? 0 : to; }
   /** From a crouch or lying down, the first press gets the player up. The next one jumps. */
   pressJump() { this.rising = this.stance > 0; this.stance = 0; }
@@ -126,7 +144,7 @@ class Input {
   get stanceBits() { return this.stance === 2 ? BTN.PRONE : this.stance ? BTN.CROUCH : 0; }
   /** Shift only sprints while not aiming, so behind a scope it holds the breath. */
   get steady() { return this.touchSteady || this.keys.has("ShiftLeft") || this.keys.has("ShiftRight"); }
-  private release() { this.touchSteady = false; this.keys.clear(); useGame.getState().set({ board: false }); this.touchButtons = 0; this.fire = this.aim = this.clicked = false; }
+  private release() { this.touchSteady = false; this.keys.clear(); useGame.getState().set({ board: false }); this.touchButtons = 0; this.fire = this.aim = this.clicked = false; this.cook = this.hurl = null; }
   get buttons() {
     const k = this.keys;
     const b = (k.has("KeyW") ? BTN.FWD : 0) | (k.has("KeyS") ? BTN.BACK : 0) | (k.has("KeyA") ? BTN.LEFT : 0) | (k.has("KeyD") ? BTN.RIGHT : 0)

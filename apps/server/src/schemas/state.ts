@@ -21,6 +21,14 @@ export const PlayerState = schema({
   hp: t.uint8().default(MAX_HP),
   armor: t.uint8().default(0),
   helmet: t.uint8().default(0),
+  /** which vest and helmet is worn: 0 none, 1 light, 2 heavy */
+  vest: t.uint8().default(0),
+  lid: t.uint8().default(0),
+  /** vehicle and seat, or "" on foot */
+  ride: t.string().default(""),
+  seat: t.uint8().default(0),
+  /** room time (ms) at which a team mate finishes reviving this player, 0 when nobody is */
+  help: t.float64().default(0),
   weapon: t.string().default("fists"),
   flags: t.uint16().default(0),
   kills: t.uint8().default(0),
@@ -43,6 +51,25 @@ export const LootState = schema({
   z: t.float32(),
 }, "LootState");
 export type LootState = SchemaType<typeof LootState>;
+
+export const VehicleState = schema({
+  kind: t.string(),
+  x: t.float32(), y: t.float32(), z: t.float32(),
+  yaw: t.float32().default(0), pitch: t.float32().default(0), roll: t.float32().default(0),
+  steer: t.float32().default(0),
+  /** metres per second forwards */
+  speed: t.float32().default(0),
+  hp: t.uint16().default(0),
+  /** percent */
+  fuel: t.uint8().default(100),
+  wreck: t.boolean().default(false),
+  /** who sits where; the first seat drives */
+  s0: t.string().default(""), s1: t.string().default(""), s2: t.string().default(""), s3: t.string().default(""),
+}, "VehicleState");
+export type VehicleState = SchemaType<typeof VehicleState>;
+
+export const SmokeState = schema({ x: t.float32(), y: t.float32(), z: t.float32(), /** room time it went off */ at: t.float64() }, "SmokeState");
+export type SmokeState = SchemaType<typeof SmokeState>;
 
 export const ZoneState = schema({
   x: t.float32().default(0),
@@ -82,5 +109,9 @@ export const RoomState = schema({
   zone: ZoneState,
   players: t.map(PlayerState),
   loot: t.map(LootState),
+  /** doors that are open (1) or gone (2), by index; every other one is shut */
+  doors: t.map("uint8"),
+  vehicles: t.map(VehicleState),
+  smokes: t.map(SmokeState),
 }, "RoomState");
 export type RoomState = SchemaType<typeof RoomState>;

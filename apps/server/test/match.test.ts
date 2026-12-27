@@ -22,7 +22,7 @@ async function lobby(url: string, n: number, mode: string) {
 it.concurrent("six clients fight to one winner and all get the same result", async () => {
   const all = await lobby(REAL, 6, "blitz");
   await until(() => all.every((b) => b.inv));
-  expect(all[0].inv!.slots[0]).toEqual({ w: "pistol", mag: 15 });
+  expect(all[0].inv!.slots[0]).toEqual({ w: "pistol", mag: 17 });
   const loop = setInterval(() => all.forEach((b) => b.think([60, 45])), 33);
   try { await until(() => all.every((b) => b.results.length), 110000, "a winner"); } finally { clearInterval(loop); }
   const r = all[0].results[0];
@@ -72,7 +72,7 @@ it.concurrent("loot goes to exactly one player and ammunition is counted by the 
   const far = (t: { x: number; z: number }) => Math.max(...[a, b].map((p) => Math.hypot(t.x - p.ack!.x, t.z - p.ack!.z)));
   // rehearse the glide and the walk in the shared physics, so a roof or a tree on the way rules an item out
   const arrives = (p: Bot, t: { x: number; y: number; z: number }) => {
-    const k = p.ack!, m = { x: k.x, y: k.y, z: k.z, vx: k.vx, vy: k.vy, vz: k.vz, grounded: k.g, mode: k.m, stance: k.c, vault: k.v, cool: k.k, impact: 0 };
+    const k = p.ack!, m = { x: k.x, y: k.y, z: k.z, vx: k.vx, vy: k.vy, vz: k.vz, grounded: k.g, mode: k.m, stance: k.c, vault: k.v, cool: k.k, climb: k.l, down: k.d, impact: 0 };
     for (let i = 0; i < 60 * 40; i++) {
       const d = Math.hypot(t.x - m.x, t.z - m.z);
       if (m.mode === 0 && m.grounded && d < 1.5) return Math.abs(m.y - t.y) < 1;

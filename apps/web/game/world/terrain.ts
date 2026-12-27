@@ -6,6 +6,8 @@ import { TERRAIN_LAYERS, noiseGLSL, type Textures } from "./textures";
 import { HAZE, type Theme } from "./themes";
 
 const CHUNKS = 8;
+/** The safe zone drawn on the ground: middle, radius and whether it is on. The current edge is blue, the next one white. */
+export const zoneRing = { now: { value: new THREE.Vector4() }, next: { value: new THREE.Vector4() } };
 
 export function makeTerrain(map: GameMap, tex: Textures, mask: THREE.Texture, q: QualitySpec, theme: Theme) {
   const N = GRID_N, H = map.heights, group = new THREE.Group();
@@ -13,6 +15,7 @@ export function makeTerrain(map: GameMap, tex: Textures, mask: THREE.Texture, q:
   const mat = new THREE.MeshStandardMaterial({ roughness: 0.96, metalness: 0 });
   mat.onBeforeCompile = (s) => {
     s.uniforms.tD = { value: tex.terrainD }; if (q.terrainNormals) s.uniforms.tN = { value: tex.terrainN }; s.uniforms.tMask = { value: mask };
+    s.uniforms.uZone = zoneRing.now; s.uniforms.uNext = zoneRing.next;
     const t = theme.tints, v3 = (c: number[]) => ({ value: new THREE.Vector3(...c) });
     Object.assign(s.uniforms, { uGround: v3(t.ground), uUnder: v3(t.under), uDirt: v3(t.dirt), uRoad: v3(t.road), uRock: v3(t.rock), uLayers: { value: new THREE.Vector2(theme.ground, theme.under) }, uMoss: { value: theme.moss }, uLevels: { value: new THREE.Vector4(theme.beach, theme.snow, theme.paved, theme.dry) } });
     s.vertexShader = s.vertexShader
@@ -22,7 +25,7 @@ export function makeTerrain(map: GameMap, tex: Textures, mask: THREE.Texture, q:
       .replace("#include <common>", `#include <common>
         precision highp sampler2DArray;
         uniform sampler2DArray tD; ${q.terrainNormals ? "uniform sampler2DArray tN;" : ""} uniform sampler2D tMask;
-        uniform vec3 uGround, uUnder, uDirt, uRoad, uRock; uniform vec2 uLayers; uniform vec4 uLevels; uniform float uMoss;
+        uniform vec3 uGround, uUnder, uDirt, uRoad, uRock; uniform vec2 uLayers; uniform vec4 uLevels, uZone, uNext; uniform float uMoss;
         varying vec3 vWp; varying vec3 vWn; varying vec2 vFor;
         ${noiseGLSL}
         vec3 gCol; vec3 gNrm; float gShade; float gRough;
@@ -80,6 +83,13 @@ export function makeTerrain(map: GameMap, tex: Textures, mask: THREE.Texture, q:
       .replace("#include <normal_fragment_maps>", `
         vec3 wn = normalize(normalize(vWn) + vec3(gNrm.x, 0.0, -gNrm.y)*0.9);
         normal = normalize((viewMatrix*vec4(wn,0.0)).xyz);`)
+      .replace("#include <emissivemap_fragment>", `
+        if (uZone.w > 0.5) {
+          float e = distance(vWp.xz, uZone.xy) - uZone.z, w = 0.35 + 0.006*distance(cameraPosition, vWp);
+          totalEmissiveRadiance += vec3(0.05,0.42,1.5)*(smoothstep(w+0.5, w, abs(e)) + 0.35*smoothstep(7.0,0.0,abs(e)));
+          if (e > 0.0) diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb*vec3(0.55,0.78,1.35) + vec3(0.0,0.006,0.03), 0.75);
+          if (uNext.w > 0.5) { float d2 = abs(distance(vWp.xz, uNext.xy) - uNext.z); totalEmissiveRadiance += vec3(0.75)*smoothstep(w+0.3, w*0.6, d2)*step(0.35, fract(atan(vWp.z-uNext.y, vWp.x-uNext.x)*uNext.z/6.0)); }
+        }`)
       .replace("#include <aomap_fragment>", "reflectedLight.indirectDiffuse *= gShade; reflectedLight.indirectSpecular *= gShade*gShade;");
   };
   mat.customProgramCacheKey = () => `terrain-${q.terrainNormals}-${TERRAIN_LAYERS.length}`;

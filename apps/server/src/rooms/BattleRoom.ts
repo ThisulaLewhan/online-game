@@ -1,19 +1,26 @@
 import { Room, ServerError, type Client } from "@colyseus/core";
 import {
-  AMMO, ARENA_DPS, BTN, CHAMBER_MELEE, COUNTDOWN_MS, DROPPED_MS, HEAL_AMOUNT, HEAL_MS, LEAVE_KICKED, LOAD_GRACE_MS, LOBBY_RECONNECT_S, LONGEST_MATCH_MS, MATCH_RECONNECT_S, MAX_HP,
-  MAX_PLAYERS, MAX_REWIND_MS, MODE, MODES, PATCH_MS, PICKUP_RANGE, RESTOCK_MS, SERVER_ERR, SPAWN_SAFE_MS, TEAM_NAMES, TICK_HZ, WEAPONS, allowedGuns, byRank, cleanNickname, damageAt,
+  AMMO, ARENA_DPS, BLEED_PER_S, BOOMS, BTN, CAN_FUEL, CAN_HP, CHAMBER_MELEE, COUNTDOWN_MS, DOOR, DOOR_HP, DOWN_HP, DROPPED_MS, HEAL_AMOUNT, HEAL_MS, LEAVE_KICKED, LOAD_GRACE_MS, LOBBY_RECONNECT_S, LONGEST_MATCH_MS, MATCH_RECONNECT_S, MAX_HP,
+  MAX_PLAYERS, MAX_REWIND_MS, MODE, MODES, PATCH_MS, REFUEL_MS, RESTOCK_MS, REVIVE_HP, REVIVE_MS, REVIVE_RANGE, RIDE_RANGE, SERVER_ERR, SMOKE_MS, SPAWN_SAFE_MS, STEP_DT, THROWS, TEAM_NAMES, TICK_HZ, WEAPONS, allowedGuns, blastAt, byRank, canReach, canUseDoor, cleanNickname, damageAt, driveSpeed, exposure, heightOf, nadeStep, throwFrom,
   dropPoint, fallDamage, goalOf, getWorld, gunLadder, isAmmo, isWeapon, makeRng, mergeSettings, pelletDirs, planZones, shotOrigin, spreadFor, zoneAt,
-  type AckMsg, type FireMsg, type GameModeId, type GunId, type KillMsg, type MapId, type MatchSettings, type Phase, type ResultMsg, type ResultRow, type ShotMsg, type SpawnMsg, type World, type ZoneCircle,
+  type AckMsg, type BoomKind, type BoomMsg, type DropWhat, type FireMsg, type KillCause, type Nade, type NadeMsg, type ThrowMsg, type UseMsg, type GameModeId, type GunId, type KillMsg, type MapId, type MatchSettings, type Phase, type ResultMsg, type ResultRow, type ShotMsg, type SpawnMsg, type World, type ZoneCircle,
 } from "@dropzone/shared";
-import { PlayerState, RoomState, ZoneState } from "../schemas/state";
+import { PlayerState, RoomState, SmokeState, ZoneState } from "../schemas/state";
 import { arenaCircle, arenaZone, spawnPoint } from "../systems/arena";
-import { dropLoot, scatterLoot, spillInventory, stockArena, takeLoot } from "../systems/loot";
+import { dropItem, dropLoot, scatterLoot, spillInventory, stockArena, takeLoot } from "../systems/loot";
 import { Combatant, soak } from "../systems/player";
+import { Garage, nearVehicle, type Vehicle } from "../systems/vehicles";
 import { claimCode, releaseCode } from "../utils/codes";
 
 /** Only for automated tests: compresses zone timing. */
 const TIME_SCALE = Number(process.env.DROPZONE_TIME_SCALE) || 1;
+/** Only for automated tests: lets a client place itself and hand itself things. */
+const TESTING = process.env.DROPZONE_TEST === "1";
 const ENDED_MS = 3500;
+/** Speed at which a vehicle starts to hurt people, and to hurt itself. */
+const RUN_OVER = 5, CRASH = 5.5;
+/** Below this share of its health a vehicle burns until it blows up. */
+const BURN = 0.16;
 
 export class BattleRoom extends Room<{ state: RoomState }> {
   private combatants = new Map<string, Combatant>();
@@ -31,6 +38,15 @@ export class BattleRoom extends Room<{ state: RoomState }> {
   private restockAt = 0;
   /** dropped guns that will be cleared away: loot id and time */
   private litter: [string, number][] = [];
+  /** this match's own doors and vehicles, laid over the shared map */
+  private room: World | null = null;
+  private garage!: Garage;
+  private doorHp = new Map<number, number>();
+  private canHp = new Map<string, number>();
+  private nades: (Nade & { id: number; k: ThrowMsg["k"]; by: Combatant; at: number; owed: number })[] = [];
+  /** blasts that are about to happen: fuel cans and wrecks set off by something else */
+  private due: { at: number; k: BoomKind; x: number; y: number; z: number; by: Combatant | null; v?: Vehicle }[] = [];
+  private nadeId = 0;
   private endedAt = 0;
   private sinceAck = 0;
   private opened = performance.now();
@@ -53,8 +69,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
 
   private get now() { return performance.now() - this.opened; }
   private get phase() { return this.state.phase as Phase; }
-  /** Shared between rooms: a map is identical for everyone and never changes. */
-  private get world(): World { return getWorld(this.state.map as MapId); }
+  private get world(): World { return this.room ?? getWorld(this.state.map as MapId); }
   private get mode() { return MODES[this.state.mode as GameModeId]; }
   private isHost(c: Client) { return c.sessionId === this.state.hostId; }
 
@@ -102,7 +117,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     const c = this.combatants.get(client.sessionId);
     if (!c) return;
     const live = this.phase === "playing" || this.phase === "countdown";
-    if (c.state.alive && live) this.eliminate(c, null, "left", false);
+    if (c.state.alive && live) this.eliminate(c, c.downBy, "left", false);
     this.record(c);
     this.combatants.delete(client.sessionId);
     this.state.players.delete(client.sessionId);
@@ -177,26 +192,255 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     });
 
     this.onMessage("input", playing((c, m) => c.enqueue(m)));
-    this.onMessage("fire", playing((c, m) => this.fire(c, m)));
-    this.onMessage("reload", playing((c) => c.startReload(this.now)));
-    this.onMessage("switch", playing((c, slot) => {
+    /** Everything a knocked player cannot do. */
+    const upright = (fn: (c: Combatant, m: any) => void) => playing((c, m) => { if (!c.move.down) fn(c, m); });
+    this.onMessage("fire", upright((c, m) => this.fire(c, m)));
+    this.onMessage("reload", upright((c) => { if (!this.drives(c)) c.startReload(this.now); }));
+    this.onMessage("switch", upright((c, slot) => {
       if ((slot !== 0 && slot !== 1) || slot === c.inv.active) return;
       c.cancelActions();
       c.inv.active = slot;
       c.nextFire = Math.max(c.nextFire, this.now + 250);
       c.invDirty = true;
     }));
-    this.onMessage("heal", playing((c) => {
-      if (c.healUntil || !c.inv.medkits || c.state.hp >= MAX_HP || !c.move.grounded) return;
-      c.reloadUntil = 0;
+    this.onMessage("heal", upright((c) => {
+      if (c.healUntil || !c.inv.medkits || c.state.hp >= MAX_HP || !c.move.grounded || this.drives(c)) return;
+      c.cancelActions();
       c.healUntil = this.now + HEAL_MS;
       c.invDirty = true;
     }));
-    this.onMessage("pickup", playing((c, id) => {
+    this.onMessage("pickup", upright((c, id) => {
       const l = typeof id === "string" ? this.state.loot.get(id) : undefined;
-      if (l && Math.hypot(l.x - c.move.x, l.z - c.move.z, (l.y - c.move.y) * 0.8) > PICKUP_RANGE + 0.7) return;
+      if (c.state.ride) return;
+      // The same test the client makes, with a little room for the delay between them.
+      if (l && !canReach(this.world, c.move, l, 0.7)) { c.client.send("picked", { why: "Out of reach" }); return; }
+      const had = c.inv.slots[c.inv.active]?.w;
       c.client.send("picked", takeLoot(this.state, this.world, c, String(id)));
+      if (c.inv.slots[c.inv.active]?.w !== had) c.publish();
     }));
+    this.onMessage("drop", upright((c, what: DropWhat) => { if (!c.state.ride && typeof what === "string" && this.mode.royale) dropItem(this.state, this.world, c, what); }));
+    this.onMessage("throw", upright((c, m) => this.throwNade(c, m)));
+    this.onMessage("use", playing((c, m) => this.use(c, m)));
+    if (TESTING) this.onMessage("test", playing((c, m) => {
+      if (m.at) { const [x, y, z] = m.at; if (c.state.ride) this.garage.leave(c); Object.assign(c.move, { x, y, z, vx: 0, vy: 0, vz: 0, mode: MODE.GROUND, grounded: true, climb: false, vault: 0 }); c.remember(this.now); }
+      if (m.inv) Object.assign(c.inv, m.inv);
+      if (m.state) Object.assign(c.state, m.state);
+      if (m.loot) dropLoot(this.state, this.world, m.loot[0], m.loot[1], m.loot[2], m.loot[3], m.loot[4]);
+      if (m.car) this.garage.add(m.car[0], m.car[1], m.car[2], m.car[3], m.car[4] ?? 0, m.car[5] ?? 80);
+      if (m.fuel !== undefined) { const v = this.garage.of(c); if (v) v.fuel = m.fuel; }
+      c.invDirty = true;
+      c.publish();
+    }));
+  }
+
+  private drives(c: Combatant) { return !!c.state.ride && c.state.seat === 0; }
+
+  private use(c: Combatant, m: UseMsg) {
+    if (!m || typeof m.id !== "string" || c.move.mode !== MODE.GROUND) return;
+    const now = this.now, s = this.state, world = this.world;
+    if (c.move.down) {
+      if (m.k !== "help" || now < c.nextHelp) return;
+      c.nextHelp = now + 3000;
+      for (const q of this.combatants.values()) if (q !== c && q.state.alive && this.friends(c, q)) q.client.send("help", c.state.id);
+      return;
+    }
+    if (m.k === "door") {
+      const i = Number(m.id), d = world.map.doors[i];
+      if (!d || c.state.ride || !canUseDoor(world, c.move, i, 0.5)) return;
+      if (world.doors[i] === DOOR.SHUT) { world.setDoor(i, DOOR.OPEN); s.doors.set(m.id, DOOR.OPEN); return; }
+      // Nobody gets a door shut on them.
+      const nx = Math.sin(d.yaw), nz = Math.cos(d.yaw);
+      for (const q of this.combatants.values()) {
+        const dx = q.move.x - d.x, dz = q.move.z - d.z;
+        if (q.state.alive && Math.abs(q.move.y - d.y) < 1.7 && Math.abs(dx * nx + dz * nz) < 0.42 && Math.abs(dx * nz - dz * nx) < d.w / 2 + 0.3) return;
+      }
+      world.setDoor(i, DOOR.SHUT); s.doors.delete(m.id);
+    } else if (m.k === "ride") {
+      if (c.state.ride) { this.getOut(c); return; }
+      const v = this.garage.all.get(m.id);
+      if (!v || v.hp <= 0 || !nearVehicle(world, c, v, RIDE_RANGE)) return;
+      // Nobody climbs in next to an opponent.
+      if (v.seats().some((id) => id && !this.friends(c, this.combatants.get(id)))) return;
+      if (this.garage.enter(c, v)) { c.invDirty = true; c.publish(); }
+    } else if (m.k === "seat") {
+      const v = this.garage.of(c);
+      if (v) { this.garage.shift(c, v); c.invDirty = true; }
+    } else if (c.busy?.k === m.k) { this.stopBusy(c); }
+    else if (m.k === "refuel") {
+      const v = this.garage.all.get(m.id);
+      if (!v || v.hp <= 0 || c.state.ride || !c.inv.cans || v.fuel > 97 || !nearVehicle(world, c, v, 1.8)) return;
+      c.cancelActions();
+      c.busy = { k: "refuel", id: m.id, until: now + REFUEL_MS, x: c.move.x, z: c.move.z };
+      c.invDirty = true;
+    } else if (m.k === "revive") {
+      const q = this.combatants.get(m.id);
+      if (!q || c.state.ride || !this.canRevive(c, q, 0.4) || q.state.help) return;
+      c.cancelActions();
+      c.busy = { k: "revive", id: m.id, until: now + REVIVE_MS, x: c.move.x, z: c.move.z };
+      q.state.help = c.busy.until;
+      c.invDirty = true;
+    }
+  }
+  private friends(a: Combatant, b?: Combatant) { return !!b && (a === b || (this.mode.teams && a.state.team === b.state.team)); }
+  private canRevive(c: Combatant, q: Combatant, slack: number) {
+    return q !== c && q.state.alive && q.move.down && this.friends(c, q) && Math.hypot(q.move.x - c.move.x, q.move.z - c.move.z) < REVIVE_RANGE + slack && canReach(this.world, c.move, q.move, slack);
+  }
+  private stopBusy(c: Combatant) {
+    if (!c.busy) return;
+    const q = c.busy.k === "revive" ? this.combatants.get(c.busy.id) : null;
+    if (q) q.state.help = 0;
+    c.busy = null;
+    c.invDirty = true;
+  }
+  private getOut(c: Combatant) {
+    const v = this.garage.of(c), speed = v ? Math.hypot(v.drive.vx, v.drive.vz) : 0;
+    this.garage.leave(c);
+    c.publish();
+    // Jumping out at speed hurts.
+    if (speed > 8 && c.state.alive) this.hurt(c, (speed - 8) * 5, null, "fall", c.move.x, c.move.z);
+  }
+
+  /** Reviving and refuelling go on for as long as the player stays where they are. */
+  private runBusy(c: Combatant, now: number) {
+    const b = c.busy!;
+    if (b.k === "revive") {
+      const q = this.combatants.get(b.id);
+      if (!q || !this.canRevive(c, q, 0.8)) { this.stopBusy(c); return; }
+      if (now < b.until) return;
+      this.stopBusy(c);
+      q.move.down = false; q.state.hp = REVIVE_HP; q.downBy = null; q.bleed = 0; q.invDirty = true;
+      q.publish();
+      return;
+    }
+    const v = this.garage.all.get(b.id);
+    if (!v || v.hp <= 0 || !nearVehicle(this.world, c, v, 2.4) || Math.hypot(c.move.x - b.x, c.move.z - b.z) > 1.5) { this.stopBusy(c); return; }
+    if (now < b.until) return;
+    this.stopBusy(c);
+    if (!c.inv.cans) return;
+    c.inv.cans--; c.invDirty = true;
+    v.fuel = Math.min(100, v.fuel + CAN_FUEL);
+  }
+
+  private throwNade(c: Combatant, m: ThrowMsg) {
+    const now = this.now, slot = m?.k === "frag" ? "frags" : m?.k === "smoke" ? "smokes" : null;
+    if (!slot || ![m.yaw, m.pitch, m.p].every(Number.isFinite) || c.move.mode !== MODE.GROUND || c.move.climb || this.drives(c) || now < c.nextThrow || !c.inv[slot]) return;
+    c.cancelActions();
+    c.inv[slot]--; c.invDirty = true;
+    c.nextThrow = now + 700; c.nextFire = Math.max(c.nextFire, now + 450);
+    if (c.state.safe) { c.state.safe = false; c.safeUntil = 0; }
+    const world = this.world, v = this.garage.of(c);
+    world.skip = v?.hull ?? null;
+    const n = throwFrom(world, c.move, m.yaw, m.pitch, m.p, { x: c.move.vx, z: c.move.vz }), id = ++this.nadeId, fuse = THROWS[m.k].fuse;
+    world.skip = null;
+    this.nades.push({ ...n, id, k: m.k, by: c, at: now + fuse, owed: 0 });
+    this.broadcast("nade", { id, by: c.state.id, k: m.k, s: [n.x, n.y, n.z, n.vx, n.vy, n.vz], fuse } satisfies NadeMsg);
+  }
+  private runNades(now: number, ms: number) {
+    const s = this.state;
+    for (const n of this.nades) for (n.owed = Math.min(n.owed + ms / 1000 / STEP_DT, 20); n.owed >= 1; n.owed--) nadeStep(this.world, n);
+    const off = this.nades.filter((n) => now >= n.at);
+    if (off.length) this.nades = this.nades.filter((n) => now < n.at);
+    for (const n of off) {
+      if (n.k === "frag") { this.boom("frag", n.x, n.y, n.z, n.by, null, n.id); continue; }
+      const c = new SmokeState();
+      c.x = n.x; c.y = n.y; c.z = n.z; c.at = now;
+      s.smokes.set(String(n.id), c);
+    }
+    s.smokes.forEach((c, id) => { if (now - c.at > SMOKE_MS) s.smokes.delete(id); });
+    const ready = this.due.filter((d) => now >= d.at);
+    if (ready.length) this.due = this.due.filter((d) => now < d.at);
+    for (const d of ready) if (this.phase === "playing") this.boom(d.k, d.x, d.y, d.z, d.by, d.v ?? null);
+  }
+
+  /** One explosion: people, vehicles, doors and fuel cans, each only as far as the blast can reach them. */
+  private boom(k: BoomKind, x: number, y: number, z: number, by: Combatant | null, own: Vehicle | null = null, id = 0) {
+    const s = this.state, world = this.world, r = BOOMS[k].r;
+    this.broadcast("boom", { k, x, y, z, r, id } satisfies BoomMsg);
+    // The blast starts a little above what blew up, so that lying on the floor does not smother it.
+    const oy = y + (own ? 0.7 : 0.25);
+    world.skip = own?.hull ?? null;
+    const hits: [Combatant, number][] = [];
+    for (const c of this.combatants.values()) {
+      if (!c.state.alive) continue;
+      const m = c.move, inside = !!own && c.state.ride === own.id, d = Math.hypot(m.x - x, m.y + heightOf(m.stance) * 0.5 - oy, m.z - z);
+      let dmg = inside ? BOOMS.vehicle.dmg * 1.5 : blastAt(k, d);
+      if (dmg <= 0) continue;
+      // Team mates are spared, but nobody is safe from their own grenade.
+      if (by && by !== c && this.friends(by, c)) continue;
+      if (!inside) dmg *= exposure(world, x, oy, z, m);
+      if (dmg >= 1) hits.push([c, dmg]);
+    }
+    const doors: number[] = [];
+    world.map.doors.forEach((d, i) => {
+      if (world.doors[i] === DOOR.GONE || Math.abs(d.x - x) > r || Math.abs(d.z - z) > r) return;
+      const dist = Math.hypot(d.x - x, d.y + 1 - oy, d.z - z), dmg = blastAt(k, dist) * 1.6;
+      if (dmg < 20) return;
+      const l = dist || 1, t = world.raycast(x, oy, z, (d.x - x) / l, (d.y + 1 - oy) / l, (d.z - z) / l, l);
+      if (t >= l - 0.5 || (world.hitBox >= 0 && world.boxes[world.hitBox].door === i)) { this.doorHp.set(i, (this.doorHp.get(i) ?? DOOR_HP) - dmg); if (this.doorHp.get(i)! <= 0) doors.push(i); }
+    });
+    world.skip = null;
+    // Doors only break once everything has been measured, so a door still shields whoever is behind it.
+    for (const i of doors) this.breakDoor(i);
+    for (const v of this.garage.all.values()) {
+      if (v === own || v.hp <= 0) continue;
+      const d = Math.max(0, Math.hypot(v.drive.x - x, v.drive.y + 0.5 - oy, v.drive.z - z) - v.def.half[0]), dmg = blastAt(k, d) * 2.4;
+      if (dmg > 0) this.hurtVehicle(v, dmg, by);
+    }
+    s.loot.forEach((l, lid) => { if (l.kind === "fuelcan" && Math.hypot(l.x - x, l.y - y, l.z - z) < r * 0.75) this.popCan(lid, by, 120 + this.rng.next() * 160); });
+    for (const [c, dmg] of hits) {
+      if (own && c.state.ride === own.id) this.garage.leave(c);
+      if (!c.state.alive || this.phase !== "playing") continue;
+      const dealt = this.hurt(c, dmg, by, k, x, z);
+      if (by && by !== c && dealt) by.client.send("hit", { dmg: dealt, head: false, killed: !c.state.alive, down: c.move.down, x: c.move.x, y: c.move.y + 1, z: c.move.z });
+    }
+  }
+  private breakDoor(i: number) { this.doorHp.set(i, 0); this.world.setDoor(i, DOOR.GONE); this.state.doors.set(String(i), DOOR.GONE); }
+  /** A fuel can goes up, right away or a moment after whatever set it off. */
+  private popCan(id: string, by: Combatant | null, wait = 0) {
+    const l = this.state.loot.get(id);
+    if (!l) return;
+    this.state.loot.delete(id); this.canHp.delete(id);
+    this.due.push({ at: this.now + wait, k: "fuelcan", x: l.x, y: l.y, z: l.z, by });
+  }
+  private hurtVehicle(v: Vehicle, amount: number, by: Combatant | null) {
+    if (v.hp <= 0) return;
+    if (by) v.by = by;
+    v.hp -= amount;
+    if (v.hp > 0) return;
+    v.hp = 0;
+    this.due.push({ at: this.now + 60, k: "vehicle", x: v.drive.x, y: v.drive.y, z: v.drive.z, by: v.by, v });
+  }
+
+  /** Everything vehicles do besides being driven: rolling, crashing, burning, running people over. */
+  private runVehicles(now: number, ms: number) {
+    for (const v of this.garage.all.values()) {
+      if (!v.state.s0) this.crash(v, v.coast(this.world, ms));
+      const d = v.drive, speed = Math.hypot(d.vx, d.vz);
+      if (v.hp > 0 && v.hp < v.def.hp * BURN) this.hurtVehicle(v, (v.def.hp * 0.045 * ms) / 1000, null);
+      if (d.y < -1.6 && v.hp > 0) this.hurtVehicle(v, (v.def.hp * 0.2 * ms) / 1000, null);
+      if (v.hp <= 0 && !v.state.wreck) { v.state.wreck = true; for (const id of v.seats()) { const c = id && this.combatants.get(id); if (c && !this.due.some((q) => q.v === v)) this.getOut(c); } }
+      if (speed > RUN_OVER) {
+        const c = Math.cos(d.yaw), s = Math.sin(d.yaw), driver = this.combatants.get(v.state.s0) ?? null;
+        for (const q of this.combatants.values()) {
+          if (!q.state.alive || q.state.ride || now < q.bumped) continue;
+          const dx = q.move.x - d.x, dz = q.move.z - d.z;
+          if (Math.abs(q.move.y - d.y) > 1.1 || Math.abs(dx * c - dz * s) > v.def.half[0] + 0.5 || Math.abs(dx * s + dz * c) > v.def.half[2] + 0.6) continue;
+          // Only those it is moving towards.
+          if (dx * d.vx + dz * d.vz <= 0 || (driver && driver !== q && this.friends(driver, q))) continue;
+          q.bumped = now + 700;
+          q.move.vx += d.vx * 0.7; q.move.vz += d.vz * 0.7; q.move.vy = 2.5; q.move.grounded = false;
+          const dealt = this.hurt(q, (speed - RUN_OVER) * 8 + 12, driver, "crash", d.x, d.z);
+          if (driver && dealt) driver.client.send("hit", { dmg: dealt, head: false, killed: !q.state.alive, down: q.move.down, x: q.move.x, y: q.move.y + 1, z: q.move.z });
+        }
+      }
+      v.publish();
+      v.remember(now);
+    }
+  }
+  private crash(v: Vehicle, hit: number) {
+    if (hit < CRASH) return;
+    this.hurtVehicle(v, (hit - CRASH) * 16 + 10, null);
+    if (hit > 11) for (const id of v.seats()) { const c = this.combatants.get(id); if (c?.state.alive && this.phase === "playing") this.hurt(c, (hit - 11) * 5, null, "crash", v.drive.x, v.drive.z); }
   }
 
   private startBlocker(): string | null {
@@ -217,7 +461,12 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     const rng = (this.rng = makeRng((Math.random() * 2 ** 32) >>> 0));
     s.phase = "countdown";
     s.startAt = this.now + COUNTDOWN_MS;
-    this.zones = planZones(rng, this.world.map.radius);
+    const world = (this.room = getWorld(s.map as MapId).fork());
+    this.zones = planZones(rng, world.map.radius, (x, z) => world.map.height(x, z) > 1 && world.clear(x, z, 0.6, world.map.height(x, z) + 0.4, world.map.height(x, z) + 1.6));
+    this.garage = new Garage(s, world);
+    s.vehicles.clear(); s.doors.clear(); s.smokes.clear();
+    this.doorHp.clear(); this.canHp.clear();
+    this.nades = []; this.due = [];
     this.zoneClock = 0;
     this.roster.clear();
     this.guns = allowedGuns(s as any);
@@ -226,8 +475,12 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     this.litter = [];
     s.teamA = s.teamB = 0;
     s.endAt = s.duration ? s.startAt + s.duration * 60000 * TIME_SCALE : 0;
-    if (mode.royale) scatterLoot(s, this.world, rng, mode.lootFill, this.guns);
-    else { this.arena = arenaCircle(this.world, s.area, rng); s.loot.clear(); this.restock(); }
+    if (mode.royale) { this.garage.scatter(rng, Math.round(6 + world.map.radius / 55)); scatterLoot(s, world, rng, mode.lootFill, this.guns); }
+    else {
+      this.arena = arenaCircle(world, s.area, rng); s.loot.clear();
+      if (s.mode !== "chamber" && s.mode !== "gungame") this.garage.scatter(rng, 2, this.arena);
+      this.restock();
+    }
     const list = [...this.combatants.values()].filter((c) => c.state.connected);
     const spin = rng.next() * Math.PI * 2;
     // Everyone starts out dead so that spawn points only avoid players who are already placed.
@@ -235,7 +488,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     list.forEach((c, i) => {
       this.roster.set(c.state.id, { id: c.state.id, name: c.state.name, place: 0, kills: 0, deaths: 0, score: 0, team: c.state.team, damage: 0, survived: 0 });
       if (!mode.royale) { this.enterArena(c, false); return; }
-      const [x, y, z] = dropPoint(i, list.length, spin);
+      const [x, y, z] = dropPoint(i, list.length, spin, world.map.radius);
       c.spawn(x, y, z, Math.atan2(x, z));
       if (mode.startPistol) {
         const g = this.guns.includes("pistol") ? "pistol" : this.guns[0], w = WEAPONS[g];
@@ -280,6 +533,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
         c.lastGun = g;
         give(0, g);
         if (main.length && side.length) give(1, this.pick(side));
+        inv.frags = 1; inv.smokes = 1;
       }
     }
     c.invDirty = true;
@@ -313,9 +567,19 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     if (s.phase === "playing") {
       for (const c of [...this.combatants.values()]) {
         if (!c.state.alive) continue;
-        const fall = fallDamage(c.simulate(this.world, ms));
+        const v = this.garage.of(c), { impact, crash } = c.simulate(this.world, ms, v), fall = v ? 0 : fallDamage(impact);
+        if (v) {
+          this.garage.carry(c, v); c.publish();
+          if (c.state.seat === 0) this.crash(v, crash);
+        }
         c.remember(now);
         if (fall > 0) this.hurt(c, fall, null, "fall", c.move.x, c.move.z);
+        if (!c.state.alive) continue;
+        if (c.busy) this.runBusy(c, now);
+        if (c.move.down && !c.state.help && this.phase === "playing") {
+          c.bleed += (BLEED_PER_S * ms) / 1000;
+          if (c.bleed >= 4) { c.bleed -= 4; this.hurt(c, 4, null, "bleed", c.move.x, c.move.z); if (!c.state.alive) continue; }
+        }
         if (c.reloadUntil && now >= c.reloadUntil) c.finishReload();
         if (c.healUntil && now >= c.healUntil) {
           c.healUntil = 0;
@@ -324,6 +588,9 @@ export class BattleRoom extends Room<{ state: RoomState }> {
           c.invDirty = true;
         }
       }
+      if (this.phase === "playing") this.runVehicles(now, ms);
+      if (this.phase === "playing") this.runNades(now, ms);
+      if (this.phase === "playing" && this.mode.teams) this.sweepTeams();
       if (this.phase === "playing" && !this.mode.royale) this.runArena(now);
       if (this.phase === "playing") this.publishZone();
       if (this.phase === "playing" && ((s.endAt && now >= s.endAt) || now - this.started > LONGEST_MATCH_MS)) this.finish("time");
@@ -340,13 +607,17 @@ export class BattleRoom extends Room<{ state: RoomState }> {
       if (!c.state.alive || !c.state.connected) continue;
       const m = c.move;
       if (this.phase === "playing") {
-        const ack: AckMsg = { q: c.lastSeq, x: m.x, y: m.y, z: m.z, vx: m.vx, vy: m.vy, vz: m.vz, g: m.grounded, m: m.mode, c: m.stance, v: m.vault, k: m.cool };
+        const ack: AckMsg = { q: c.lastSeq, x: m.x, y: m.y, z: m.z, vx: m.vx, vy: m.vy, vz: m.vz, g: m.grounded, m: m.mode, c: m.stance, v: m.vault, k: m.cool, l: m.climb, d: m.down };
+        if (this.drives(c)) ack.r = this.garage.of(c)?.drive;
         c.client.send("ack", ack);
       }
       if (c.invDirty) {
         c.invDirty = false;
         c.inv.reload = Math.max(0, c.reloadUntil - now);
         c.inv.heal = Math.max(0, c.healUntil - now);
+        c.inv.busy = c.busy?.k ?? "";
+        c.inv.busyMs = c.busy?.k === "revive" ? REVIVE_MS : REFUEL_MS;
+        c.inv.busyLeft = c.busy ? Math.max(0, c.busy.until - now) : 0;
         c.client.send("inv", c.inv);
       }
     }
@@ -378,31 +649,48 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     if (!Array.isArray(d) || d.length !== 3 || !d.every(Number.isFinite) || !Number.isFinite(m.t) || !Number.isInteger(m.s) || !Number.isFinite(m.yaw)) return;
     const len = Math.hypot(d[0], d[1], d[2]);
     if (len < 0.5 || len > 1.5) return;
-    if (c.move.mode !== 0) return;
+    if (c.move.mode !== 0 || c.move.climb || this.drives(c)) return;
     // 60 ms of slack absorbs packets that bunch up; the average rate still holds.
     if (now < c.nextFire - 60) return;
     if (w.ammo && c.reloadUntil) return;
     if (w.ammo && (!slot || slot.mag <= 0)) { c.invDirty = true; c.startReload(now); return; }
     c.nextFire = Math.max(c.nextFire, now - 60) + w.interval;
     if (c.healUntil) { c.healUntil = 0; c.invDirty = true; }
+    if (c.busy) this.stopBusy(c);
     // Shooting ends spawn protection.
     if (c.state.safe) { c.state.safe = false; c.safeUntil = 0; }
     if (w.ammo && slot) { slot.mag--; c.invDirty = true; }
 
     const world = this.world, t = Math.max(now - MAX_REWIND_MS, Math.min(now, m.t));
-    const o = shotOrigin(c.move, m.yaw);
+    // A passenger sees their own vehicle as late as everybody else's, so they shoot from where they saw themselves.
+    const o = shotOrigin(c.state.ride ? { ...c.move, ...c.poseAt(t) } : c.move, m.yaw);
     const aiming = !!(c.buttons & BTN.AIM);
-    const spread = spreadFor(w, aiming, Math.hypot(c.move.vx, c.move.vz), c.move.stance, !c.move.grounded);
+    const spread = spreadFor(w, aiming, Math.hypot(c.move.vx, c.move.vz) * (c.state.ride ? 0.3 : 1), c.move.stance, !c.move.grounded);
     const targets = this.foesOf(c).map((q) => ({ q, pose: q.poseAt(t) }));
     const ends: number[] = [], kinds: number[] = [];
+    // Vehicles go back to where the shooter saw them, and nobody shoots the one they sit in.
+    for (const v of this.garage.all.values()) v.rewind(t);
+    world.skip = this.garage.of(c)?.hull ?? null;
+    const cans = [...this.state.loot.entries()].filter(([, l]) => l.kind === "fuelcan");
+    const wood = new Map<number, number>(), cars = new Map<Vehicle, number>(), fuel = new Map<string, number>();
     const sum = new Map<Combatant, { body: number; head: number; at: [number, number, number] }>();
     for (const [dx, dy, dz] of pelletDirs(w, m.s, [d[0] / len, d[1] / len, d[2] / len], spread)) {
       let best = world.raycast(o[0], o[1], o[2], dx, dy, dz, w.range);
       let kind = best < w.range ? 1 : 0, hit: Combatant | null = null, head = false;
+      const door = world.hitBox >= 0 ? world.boxes[world.hitBox].door : undefined, car = world.hitMover >= 0 ? this.garage.byHull(world.movers[world.hitMover]) : null;
       for (const { q, pose } of targets) {
         const h = world.hitPlayer(pose, o[0], o[1], o[2], dx, dy, dz);
         if (h && h.t < best) { best = h.t; hit = q; head = h.head; kind = 2; }
       }
+      let can = "";
+      for (const [id, l] of cans) {
+        const cx = l.x - o[0], cy = l.y + 0.22 - o[1], cz = l.z - o[2], along = cx * dx + cy * dy + cz * dz;
+        if (along > 0 && along < best && cx * cx + cy * cy + cz * cz - along * along < 0.065) { best = along; kind = 1; hit = null; can = id; }
+      }
+      const power = damageAt(w, best);
+      if (can) fuel.set(can, (fuel.get(can) ?? 0) + power);
+      else if (!hit && door !== undefined) wood.set(door, (wood.get(door) ?? 0) + power);
+      else if (!hit && car) cars.set(car, (cars.get(car) ?? 0) + power);
       const at: [number, number, number] = [o[0] + dx * best, o[1] + dy * best, o[2] + dz * best];
       ends.push(...at.map((v) => Math.round(v * 100) / 100));
       kinds.push(kind);
@@ -413,32 +701,81 @@ export class BattleRoom extends Room<{ state: RoomState }> {
         sum.set(hit, e);
       }
     }
+    world.skip = null;
+    for (const v of this.garage.all.values()) v.publish();
     const shot: ShotMsg = { id: c.state.id, w: w.id, o, e: ends, k: kinds };
     this.broadcast("shot", shot, { except: c.client });
     for (const [q, e] of sum) {
       if (!q.state.alive || this.phase !== "playing") continue;
-      const dealt = this.hurt(q, e.body, c, w.id, c.move.x, c.move.z, e.head);
-      if (dealt) c.client.send("hit", { dmg: dealt, head: e.head > 0, killed: !q.state.alive, x: e.at[0], y: e.at[1], z: e.at[2] });
+      const was = q.move.down, dealt = this.hurt(q, e.body, c, w.id, c.move.x, c.move.z, e.head);
+      if (dealt) c.client.send("hit", { dmg: dealt, head: e.head > 0, killed: !q.state.alive, down: q.move.down && !was, x: e.at[0], y: e.at[1], z: e.at[2] });
     }
+    for (const [i, n] of wood) {
+      const hp = (this.doorHp.get(i) ?? DOOR_HP) - n;
+      this.doorHp.set(i, hp);
+      if (hp <= 0) this.breakDoor(i);
+    }
+    for (const [v, n] of cars) if (v.hp > 0) { this.hurtVehicle(v, n, c); c.client.send("hit", { dmg: Math.round(n), head: false, killed: v.hp <= 0, veh: true, x: v.drive.x, y: v.drive.y + 1, z: v.drive.z }); }
+    for (const [id, n] of fuel) { const hp = (this.canHp.get(id) ?? CAN_HP) - n; this.canHp.set(id, hp); if (hp <= 0) this.popCan(id, c); }
     // Out of bullets with none in reserve: put up the fists.
     if (this.state.mode === "chamber" && c.inv.active === 0 && c.inv.slots[0]?.mag === 0) { c.inv.active = 1; c.nextFire = now + 250; c.invDirty = true; }
   }
 
-  private hurt(c: Combatant, amount: number, by: Combatant | null, src: KillMsg["weapon"], fx: number, fz: number, head = 0) {
+  private hurt(c: Combatant, amount: number, by: Combatant | null, src: KillCause, fx: number, fz: number, head = 0) {
     const s = c.state;
-    if (by && s.safe) return 0;
-    if (by) amount = soak(s, amount, head); else amount += head;
+    if (by && by !== c && s.safe) return 0;
+    if (!s.alive) return 0;
+    if (by || src === "frag" || src === "fuelcan" || src === "vehicle") {
+      amount = soak(s, amount, head);
+      // A piece that is used up falls off.
+      if (!s.armor) s.vest = 0;
+      if (!s.helmet) s.lid = 0;
+    } else amount += head;
     const dealt = Math.min(s.hp, Math.max(1, Math.round(amount)));
     s.hp -= dealt;
-    if (by) { by.damage += dealt; if (c.healUntil) { c.healUntil = 0; c.invDirty = true; } }
-    c.client.send("damage", { dmg: dealt, x: fx, z: fz, src: src === "zone" || src === "fall" ? src : "gun" });
-    if (s.hp <= 0) this.eliminate(c, by, src, head > 0);
+    if (by && by !== c) { by.damage += dealt; if (c.healUntil) { c.healUntil = 0; c.invDirty = true; } }
+    c.client.send("damage", { dmg: dealt, x: fx, z: fz, src: src === "zone" || src === "fall" || src === "bleed" ? src : src in BOOMS ? "boom" : src === "crash" ? "fall" : "gun" });
+    if (s.hp <= 0) {
+      if (this.canGoDown(c)) this.knock(c, by, src, head > 0);
+      // Whoever knocked a player down gets the credit, however it ends.
+      else this.eliminate(c, c.downBy ?? by, c.move.down && !by ? c.downWith : src, head > 0);
+    }
     return dealt;
   }
 
-  private eliminate(c: Combatant, by: Combatant | null, weapon: KillMsg["weapon"], head: boolean) {
+  /** In team modes a player goes down first, as long as somebody is left to pick them up. */
+  private canGoDown(c: Combatant) {
+    return this.mode.teams && !c.move.down && [...this.combatants.values()].some((q) => q !== c && q.state.alive && !q.move.down && q.state.team === c.state.team);
+  }
+  private knock(c: Combatant, by: Combatant | null, weapon: KillCause, head: boolean) {
+    if (c.state.ride) this.garage.leave(c);
+    this.stopBusy(c);
+    c.cancelActions();
+    c.move.down = true; c.move.climb = false;
+    c.downBy = by === c ? null : by; c.downWith = weapon; c.bleed = 0;
+    c.state.hp = DOWN_HP; c.state.safe = false; c.state.help = 0;
+    c.invDirty = true;
+    c.publish();
+    this.broadcast("kill", { killer: c.downBy?.state.name ?? "", killerId: c.downBy?.state.id ?? "", victim: c.state.name, victimId: c.state.id, weapon, head, down: true, place: 0, back: 0 } satisfies KillMsg);
+  }
+  /** Knocked players whose whole team is down have nobody left to wait for. */
+  private sweepTeams() {
+    for (const t of [0, 1]) {
+      const team = [...this.combatants.values()].filter((c) => c.state.alive && c.state.team === t);
+      if (!team.length || team.some((c) => !c.move.down)) continue;
+      for (const c of team) if (this.phase === "playing") this.eliminate(c, c.downBy, c.downWith, false);
+    }
+  }
+
+  private eliminate(c: Combatant, by: Combatant | null, weapon: KillCause, head: boolean) {
     const s = this.state, mode = this.mode;
     if (!c.state.alive) return;
+    if (by === c || (by && this.friends(by, c))) by = null;
+    if (c.state.ride) this.garage.leave(c);
+    this.stopBusy(c);
+    // Whoever was helping them stops.
+    for (const q of this.combatants.values()) if (q.busy?.k === "revive" && q.busy.id === c.state.id) this.stopBusy(q);
+    c.state.help = 0;
     c.state.alive = false;
     c.state.hp = 0;
     c.state.safe = false;
@@ -457,9 +794,13 @@ export class BattleRoom extends Room<{ state: RoomState }> {
       if (g && isWeapon(g.w)) this.litter.push([dropLoot(s, this.world, g.w, Math.max(g.mag, 1), c.move.x, c.move.y, c.move.z), this.now + DROPPED_MS]);
     }
     this.broadcast("kill", {
-      killer: by?.state.name ?? "", killerId: by?.state.id ?? "", victim: c.state.name, victimId: c.state.id, weapon, head, place, back,
+      killer: by?.state.name ?? "", killerId: by?.state.id ?? "", victim: c.state.name, victimId: c.state.id, weapon, head, down: false, place, back,
     } satisfies KillMsg);
-    if (!mode.respawns) { if (s.alive <= (this.solo ? 0 : 1)) this.finish("last"); return; }
+    if (!mode.respawns) {
+      const left = mode.teams ? new Set([...this.combatants.values()].filter((q) => q.state.alive).map((q) => q.state.team)).size : s.alive;
+      if (left <= (this.solo ? 0 : 1)) this.finish("last");
+      return;
+    }
     if (this.goal && by && (mode.teams ? Math.max(s.teamA, s.teamB) : by.state.score) >= this.goal) this.finish("score");
   }
 
@@ -512,7 +853,13 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     for (const c of this.combatants.values()) { const r = this.record(c); if (r && !r.place) r.survived = Math.max(0, this.now - s.startAt); }
     const rows = [...this.roster.values()];
     let win: ResultRow | undefined, team = -1;
-    if (!mode.respawns) {
+    if (!mode.respawns && mode.teams) {
+      // One team is still standing, or the timer decides by eliminations.
+      const alive = [0, 1].map((t) => [...this.combatants.values()].filter((c) => c.state.alive && c.state.team === t).length);
+      team = alive[0] && !alive[1] ? 0 : alive[1] && !alive[0] ? 1 : why !== "time" || alive[0] === alive[1] ? -1 : alive[0] > alive[1] ? 0 : 1;
+      rows.sort((a, b) => (team >= 0 ? Number(b.team === team) - Number(a.team === team) : 0) || byRank(a, b));
+      rows.forEach((r, i) => { r.place = i + 1; });
+    } else if (!mode.respawns) {
       // Last one standing. When the timer ends it, survivors are ranked by kills.
       const left = rows.filter((r) => !r.place).sort(byRank);
       left.forEach((r, i) => { r.place = i + 1; });
@@ -542,7 +889,8 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     s.phase = "lobby";
     s.alive = 0;
     s.endAt = 0;
-    s.loot.clear();
-    for (const p of s.players.values()) { p.inMatch = false; p.alive = false; p.ready = false; p.hp = MAX_HP; p.armor = p.helmet = 0; p.weapon = "fists"; p.flags = 0; p.backAt = 0; p.safe = false; }
+    s.loot.clear(); s.doors.clear(); s.vehicles.clear(); s.smokes.clear();
+    this.room = null; this.nades = []; this.due = [];
+    for (const p of s.players.values()) { p.inMatch = false; p.alive = false; p.ready = false; p.hp = MAX_HP; p.armor = p.helmet = p.vest = p.lid = 0; p.ride = ""; p.help = 0; p.weapon = "fists"; p.flags = 0; p.backAt = 0; p.safe = false; }
   }
 }

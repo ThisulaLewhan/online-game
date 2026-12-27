@@ -2,17 +2,18 @@
 
 import { useState } from "react";
 import {
-  CLASS_IDS, CLASS_NAMES, DURATIONS, MAX_PLAYERS, MAPS, MODES, RANDOM_AREA, RESPAWNS, TARGETS, goalOf, gunLadder,
+  CLASS_IDS, CLASS_NAMES, DURATIONS, MAX_PLAYERS, MAPS, MODES, RANDOM_AREA, RESPAWNS, TARGETS, WEAPONS, goalOf, gunLadder,
   type GameModeId, type MatchSettings,
 } from "@dropzone/shared";
+import { ItemImage } from "../hud/items";
 import { MapCard } from "../MapPicker";
 import { Choice, SLOT_COLORS } from "../ui";
 
 export const TEAM_COLORS = [SLOT_COLORS[0], SLOT_COLORS[1]];
 const GROUPS: [string, GameModeId[]][] = [
-  ["Quick matches, good with three", ["ffa", "killrace", "gungame"]],
-  ["More arena modes", ["sniper", "chamber", "survival", "tdm"]],
-  ["Battle royale, whole map", ["classic", "blitz"]],
+  ["Battle royale", ["classic", "blitz", "squads"]],
+  ["Arena, back in after every kill", ["ffa", "killrace", "gungame", "tdm", "sniper"]],
+  ["Arena, one bullet or one life", ["chamber", "survival"]],
 ];
 const label = (n: number, none: string) => (n ? String(n) : none);
 
@@ -26,7 +27,7 @@ function ModeList({ value, onPick }: { value: GameModeId; onPick: (m: GameModeId
             {ids.map((id) => (
               <button key={id} type="button" role="radio" aria-checked={id === value} data-testid={`mode-${id}`} onClick={() => onPick(id)}
                 className={`block w-full border-b border-l-4 border-b-line px-3 py-2 text-left ${id === value ? "border-l-ember bg-steel" : "border-l-transparent hover:bg-steel/60"}`}>
-                <span className="block font-display text-xl font-semibold leading-tight">{MODES[id].name}</span>
+                <span className="flex items-baseline justify-between gap-3"><span className="font-display text-xl font-semibold leading-tight">{MODES[id].name}</span><span className="shrink-0 text-sm text-ash">{MODES[id].teams ? "Teams" : "Solo"}{MODES[id].royale ? ", vehicles" : ""}</span></span>
                 <span className="block leading-snug text-ash">{MODES[id].summary}</span>
               </button>
             ))}
@@ -74,12 +75,16 @@ export default function MatchSetup({ value: s, onChange, disabled, startOpen, ma
           {m.picksWeapons && (
             <fieldset>
               <legend className="mb-2 text-ash">Weapons</legend>
-              <div className="flex flex-wrap gap-2">
+              <div className="grid grid-cols-2 gap-2">
                 {CLASS_IDS.map((c, i) => {
-                  const on = !!(s.weapons & (1 << i)), last = s.weapons === 1 << i;
+                  const on = !!(s.weapons & (1 << i)), last = s.weapons === 1 << i, guns = Object.values(WEAPONS).filter((w) => w.cls === c);
                   return (
                     <button key={c} type="button" aria-pressed={on} disabled={last} title={last ? "At least one type has to stay" : undefined} onClick={() => onChange({ weapons: s.weapons ^ (1 << i) })}
-                      className={`h-11 border px-3 font-display text-lg font-semibold ${on ? "border-bone bg-bone text-ink" : "border-line bg-steel text-ash line-through hover:bg-line"}`}>{CLASS_NAMES[c]}</button>
+                      className={`relative border p-2 text-left ${on ? "border-ash bg-steel" : "border-line bg-ink/40 opacity-55 hover:opacity-80"}`}>
+                      <span className="flex items-center justify-between font-display text-lg font-semibold leading-tight">{CLASS_NAMES[c]}<i className={`size-3 shrink-0 border ${on ? "border-ember bg-ember" : "border-ash"}`} /></span>
+                      <ItemImage kind={guns[0].id} className="my-1 h-10 w-full" />
+                      <span className="block truncate text-sm leading-tight text-ash">{guns.map((w) => w.name).join(", ")}</span>
+                    </button>
                   );
                 })}
               </div>

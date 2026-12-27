@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { Box, Gable, GameMap, MatId, Prop } from "@dropzone/shared";
+import { MAP_HALF, type Box, type Gable, type GameMap, type MatId, type Prop } from "@dropzone/shared";
 import { Geo } from "./geo";
 import type { TexName, Textures } from "./textures";
 
@@ -93,7 +93,7 @@ export function surfacesOf(map: GameMap): Set<TexName> {
   return out;
 }
 
-const AREA = 88;
+const AREA = 88, HALF = MAP_HALF + 20;
 /** Furniture and trim that nobody can make out from far away. */
 const SMALL = new Set(["bed", "table", "shelf", "sofa", "barrel"]);
 
@@ -103,7 +103,7 @@ const SMALL = new Set(["bed", "table", "shelf", "sofa", "barrel"]);
  */
 export function* makeStructures(map: GameMap, tex: Textures, detailRange: number) {
   const group = new THREE.Group(), details: { mesh: THREE.Mesh; x: number; z: number; r: number }[] = [];
-  const area = (x: number, z: number) => `${Math.floor((x + 440) / AREA)},${Math.floor((z + 440) / AREA)}`;
+  const area = (x: number, z: number) => `${Math.floor((x + HALF) / AREA)},${Math.floor((z + HALF) / AREA)}`;
   const bufs = new Map<string, Buf>();
   const get = (m: MatId, a: string, small = false) => { const k = `${m}|${a}|${small ? 1 : 0}`; let b = bufs.get(k); if (!b) bufs.set(k, (b = new Buf())); return b; };
   let n = 0;
@@ -155,6 +155,14 @@ export function* makeStructures(map: GameMap, tex: Textures, detailRange: number
     let g = geos.get(k); if (!g) geos.set(k, (g = new Geo()));
     g.base.makeRotationY(p.yaw).setPosition(p.x, p.y, p.z); prop(g, p);
     if (++n % 60 === 0) yield;
+  }
+  for (const l of map.ladders) {
+    const k = `${area(l.x, l.z)}|0`, h = l.y1 - l.y0, c = "#8b8f8c";
+    let g = geos.get(k); if (!g) geos.set(k, (g = new Geo()));
+    // Local z points from the wall to whoever climbs.
+    g.base.makeRotationY(Math.atan2(l.nx, l.nz)).setPosition(l.x, l.y0, l.z);
+    for (const x of [-0.24, 0.24]) { g.box(0.05, h, 0.035, c, x, h / 2, 0); for (let y = 0.5; y < h; y += 2.2) g.box(0.035, 0.035, 0.14, "#6a6d6a", x, y, -0.07); }
+    for (let y = 0.22; y < h - 0.05; y += 0.3) g.cyl(0.015, 0.015, 0.46, "#a3a7a3", 0, y, 0, 0, 0, Math.PI / 2, 6);
   }
   for (const [k, g] of geos) add(g.build(), paint, k.endsWith("1"));
 

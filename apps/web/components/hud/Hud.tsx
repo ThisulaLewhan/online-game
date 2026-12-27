@@ -1,15 +1,16 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ARMOR_VALUE, MAPS, MAX_HP, MODES, WEAPONS, type InvMsg } from "@dropzone/shared";
-import { input } from "@/game/systems/input";
+import { AMMO, ARMOR_VALUE, DOWN_HP, MAPS, MAX_HP, MODES, WEAPONS, type AmmoId, type DropWhat, type InvMsg, type KillMsg } from "@dropzone/shared";
+import { BAG, input } from "@/game/systems/input";
 import { session } from "@/game/systems/session";
-import { enterGameView, usePortrait, useTouch } from "@/lib/device";
+import { usePortrait, useTouch } from "@/lib/device";
 import { net } from "@/lib/net";
-import { useGame, type Feed } from "@/stores/game";
+import { useGame, type Feed, type Hud as HudState } from "@/stores/game";
 import { useSettings } from "@/stores/settings";
 import { SettingsForm } from "../screens/SettingsScreen";
-import { Btn, FullscreenBtn, clock } from "../ui";
+import { Btn, FullscreenBtn, TurnPhone, clock } from "../ui";
+import { Icon } from "./icons";
 import { ItemImage, PickupCard, Taken } from "./items";
 import MapView from "./MapView";
 import { Board, Leaderboard, Progress } from "./Scores";
@@ -25,26 +26,28 @@ export default function Hud() {
   const dead = useGame((s) => s.dead);
   const mapOpen = useGame((s) => s.mapOpen);
   const showFps = useSettings((s) => s.showFps);
-  const touch = useTouch();
-  const board = useGame((s) => s.board);
+  const touch = useTouch(), portrait = usePortrait();
+  const board = useGame((s) => s.board), bag = useGame((s) => s.bag);
   const alive = !dead, mode = MODES[hud.mode], royale = mode.royale;
+  if (touch && portrait) return <TurnPhone text="DROPZONE is played in landscape. The match is running." />;
+  const driving = hud.ride?.seat === 0;
   return (
     <div className="hud-shadow pointer-events-none absolute inset-0 z-10 font-display">
       {alive && <Scope />}
       {alive && hud.sighted && <Dot sight={hud.sight} hot={hud.onTarget} />}
       {touch && <TouchControls alive={alive} playing={phase === "playing"} />}
       {/* top centre: match */}
-      <div className="absolute inset-x-0 top-4 flex flex-col items-center touch:top-[calc(var(--st)+6px)] tall:left-[116px] tall:right-1 tall:top-[calc(var(--st)+62px)]">
-        <div className="flex items-center gap-5 bg-ink/60 px-5 py-1.5 text-xl font-semibold tabular-nums touch:gap-3 touch:px-3 touch:py-0.5 touch:text-base tall:gap-2 tall:whitespace-nowrap tall:px-2 tall:text-sm">
+      <div className="absolute inset-x-0 top-4 flex flex-col items-center touch:top-[calc(var(--st)+6px)]">
+        <div className="flex items-center gap-5 bg-ink/60 px-5 py-1.5 text-xl font-semibold tabular-nums touch:gap-3 touch:px-3 touch:py-0.5 touch:text-base">
           {royale ? (
             <>
               <span data-testid="alive"><b className="text-2xl touch:text-lg">{hud.alive}</b> alive</span>
-              <span className={hud.shrinking || hud.outside ? "text-ember" : ""}>{hud.zoneText}{hud.zoneText === "Zone closed" ? "" : ` ${clock(Math.ceil(hud.zoneTime))}`}</span>
+              <span className={hud.shrinking ? "text-[#7cc4ff]" : hud.zoneTime <= 30 && hud.zoneText !== "Zone closed" ? "text-ember" : ""}>{hud.zoneText}{hud.zoneText === "Zone closed" ? "" : ` ${clock(Math.ceil(hud.zoneTime))}`}</span>
               <span className="text-ash">{clock(hud.elapsed)}</span>
             </>
           ) : (
             <>
-              <span className="text-ash tall:hidden">{mode.name}</span>
+              <span className="text-ash">{mode.name}</span>
               <b className={`text-2xl touch:text-lg ${hud.timeLeft !== null && hud.timeLeft < 30 ? "text-ember" : ""}`} data-testid="time">{clock(hud.timeLeft === null ? hud.elapsed : Math.ceil(hud.timeLeft))}</b>
               <Progress hud={hud} />
             </>
@@ -52,6 +55,7 @@ export default function Hud() {
         </div>
         <span className="mt-1 text-lg font-semibold tabular-nums touch:hidden">{POINTS[Math.round(hud.heading / 45) % 8]} {hud.heading}°</span>
         {hud.outside && alive && <p className="mt-2 bg-blood/85 px-4 py-1 text-xl font-semibold touch:mt-1 touch:px-3 touch:py-0.5 touch:text-base" role="alert">{!royale ? "You are leaving the arena. Turn back." : touch ? "Outside the safe zone. Follow the dotted line." : "You are outside the safe zone. Follow the dotted line on the map."}</p>}
+        {hud.fallen.map((p) => <p key={p.name} className="mt-1 flex items-center gap-2 bg-ink/70 px-3 py-0.5 text-lg font-semibold text-ember touch:text-sm" data-testid="fallen"><Icon id="heal" className="size-5 touch:size-4" />{p.name} is down, {p.far} m away</p>)}
       </div>
 
       {/* top right: feed, kills */}
@@ -59,19 +63,20 @@ export default function Hud() {
         {royale && <span className="bg-ink/60 px-4 py-1.5 text-xl font-semibold tabular-nums touch:px-3 touch:py-0.5 touch:text-base"><b className="text-2xl touch:text-lg">{hud.kills}</b> {touch ? (hud.kills === 1 ? "kill" : "kills") : hud.kills === 1 ? "elimination" : "eliminations"}</span>}
         <KillFeed />
       </div>
-      {!royale && <div className="absolute left-4 top-4 touch:left-[calc(var(--sl)+120px)] touch:top-[calc(var(--st)+6px)] tall:left-[calc(var(--sl)+8px)] tall:top-[calc(var(--st)+118px)]"><Leaderboard hud={hud} touch={touch} /></div>}
-      {showFps && <span className={`absolute left-4 text-base text-ash tabular-nums touch:text-sm ${royale ? "top-3 touch:left-[calc(var(--sl)+122px)] touch:top-[calc(var(--st)+30px)]" : "bottom-3 touch:bottom-auto touch:left-[calc(var(--sl)+10px)] touch:top-[calc(var(--st)+114px)] tall:left-[calc(var(--sl)+122px)] tall:top-[calc(var(--st)+100px)]"}`}>{hud.fps} fps, {hud.ping} ms</span>}
+      {!royale && <div className="absolute left-4 top-4 touch:left-[calc(var(--sl)+120px)] touch:top-[calc(var(--st)+6px)]"><Leaderboard hud={hud} touch={touch} /></div>}
+      {showFps && <span className={`absolute left-4 text-base text-ash tabular-nums touch:text-sm ${royale ? "top-3 touch:left-[calc(var(--sl)+122px)] touch:top-[calc(var(--st)+30px)]" : "bottom-3 touch:bottom-auto touch:left-[calc(var(--sl)+10px)] touch:top-[calc(var(--st)+114px)]"}`}>{hud.fps} fps, {hud.ping} ms</span>}
 
       {touch ? (
         <>
-          <button type="button" aria-label="Open map" className="pointer-events-auto absolute left-[calc(var(--sl)+8px)] top-[calc(var(--st)+6px)] touch-none border border-ink/80" onPointerDown={() => useGame.getState().set({ mapOpen: true })}><MapView size={106} span={170} follow /></button>
+          <button type="button" aria-label="Open map" className="pointer-events-auto absolute left-[calc(var(--sl)+8px)] top-[calc(var(--st)+6px)] touch-none border border-ink/80" onPointerDown={() => useGame.getState().set({ mapOpen: true })}><MapView size={106} span={230} follow /></button>
           <button type="button" aria-label="Menu" className="pointer-events-auto absolute right-[calc(var(--sr)+8px)] top-[calc(var(--st)+6px)] flex size-12 flex-col items-center justify-center gap-1.5 bg-ink/60" onClick={() => input.pauseTouch()}>
             <i className="h-0.5 w-5 bg-bone" /><i className="h-0.5 w-5 bg-bone" /><i className="h-0.5 w-5 bg-bone" />
           </button>
+          {alive && !hud.down && <button type="button" aria-label="Bag" className="pointer-events-auto absolute right-[calc(var(--sr)+8px)] top-[calc(var(--st)+60px)] flex size-12 items-center justify-center bg-ink/60" onClick={() => useGame.getState().set({ bag: !bag })}><Icon id="bag" className="size-7" /></button>}
         </>
-      ) : <div className="absolute bottom-5 right-5 border border-ink/80"><MapView size={196} span={210} follow /></div>}
+      ) : <div className="absolute bottom-5 right-5 border border-ink/80"><MapView size={196} span={290} follow /></div>}
 
-      {alive && phase !== "countdown" && hud.altitude === null && !hud.scoped && !hud.sighted && <Crosshair spread={hud.spread} aiming={hud.aiming} blocked={hud.blocked} hot={hud.onTarget} />}
+      {alive && phase !== "countdown" && hud.altitude === null && !driving && !hud.down && !hud.scoped && !hud.sighted && <Crosshair spread={hud.spread} aiming={hud.aiming} blocked={hud.blocked} hot={hud.onTarget} />}
       <HitMark />
       <Hurt />
 
@@ -84,13 +89,19 @@ export default function Hud() {
       {phase === "playing" && alive && hud.safe && <p className="absolute inset-x-0 top-[60%] text-center text-xl font-semibold touch:text-base" data-testid="safe">Protected until you shoot</p>}
       {phase === "playing" && alive && hud.altitude !== null && <p className="absolute left-1/2 top-[64%] -translate-x-1/2 text-3xl font-semibold tabular-nums">{hud.altitude} m</p>}
 
-      {alive && !touch && hud.loot && !hud.heal && (
-        <div className="absolute left-1/2 top-[56%] ml-12 flex items-center gap-3 bg-ink/80 pr-5" data-testid="loot"><PickupCard /></div>
+      {alive && !touch && !hud.heal && !hud.cook && !hud.ride && !hud.aiming && (hud.loot || hud.use || hud.also) && (
+        <div className="absolute left-1/2 top-[56%] ml-12 flex flex-col items-start gap-1.5">
+          {hud.loot && <div className="flex items-center gap-3 bg-ink/80 pr-5" data-testid="loot"><PickupCard /></div>}
+          {([[hud.use, "F", "use"], [hud.also, "B", "also"]] as const).map(([u, key, id]) => u && (
+            <p key={id} className="flex items-stretch bg-ink/80 text-xl font-semibold" data-testid={id}><kbd className="flex w-10 items-center justify-center bg-bone py-1.5 font-bold text-ink [text-shadow:none]">{key}</kbd><span className="px-4 py-1.5">{u.text}</span></p>
+          ))}
+        </div>
       )}
-      {alive && (hud.reload > 0 || hud.heal > 0) && (
-        <div className="absolute left-1/2 top-[66%] w-52 -translate-x-1/2 text-center text-lg font-semibold">
-          {hud.heal > 0 ? "Using med kit" : "Reloading"}
-          <div className="mt-1 h-1.5 bg-ink/70"><div className={`h-full ${hud.heal > 0 ? "bg-olive" : "bg-bone"}`} style={{ width: `${Math.min(100, (hud.heal || hud.reload) * 100)}%`, transition: "width 100ms linear" }} /></div>
+      {alive && <Doing hud={hud} touch={touch} />}
+      {alive && hud.down && (
+        <div className="absolute inset-x-0 top-[24%] text-center" role="alert" data-testid="down">
+          <p className="font-stencil text-6xl leading-none touch:text-4xl">KNOCKED DOWN</p>
+          <p className="mt-2 text-2xl font-semibold touch:text-base">{hud.help !== null ? "Hold still, help is here" : touch ? "Crawl to cover and call for help" : "Crawl to cover. Press F to call for help"}</p>
         </div>
       )}
 
@@ -98,10 +109,11 @@ export default function Hud() {
 
       {/* bottom: health and weapons */}
       {(alive || hud.watching) && (
-        <div className="absolute bottom-5 left-1/2 w-[30rem] -translate-x-1/2 touch:bottom-[calc(var(--sb)+8px)] touch:w-[13rem] tall:w-[calc(100%-32px)] tall:max-w-sm">
+        <div className="absolute bottom-5 left-1/2 w-[30rem] -translate-x-1/2 touch:bottom-[calc(var(--sb)+8px)] touch:w-[13rem]">
           {alive && hud.nextGun && <p className="mb-1 text-center text-lg font-medium touch:text-sm">Next: {hud.nextGun}</p>}
-          {alive && inv && <Weapons inv={inv} touch={touch} />}
-          {(hud.armor > 0 || hud.helmet > 0) && (
+          {alive && hud.ride && <Dash hud={hud} touch={touch} />}
+          {alive && inv && !driving && !hud.down && <Weapons inv={inv} touch={touch} />}
+          {!(touch && hud.ride) && (hud.armor > 0 || hud.helmet > 0) && (
             <div className="mb-1 flex gap-2">
               <Wear label="Helmet" value={hud.helmet} max={ARMOR_VALUE.helmet2} />
               <Wear label="Vest" value={hud.armor} max={ARMOR_VALUE.vest2} />
@@ -109,8 +121,8 @@ export default function Hud() {
           )}
           <div className="flex items-stretch gap-2">
             {alive && <Stance stance={hud.stance} />}
-            <div className="relative h-8 flex-1 touch:h-6 border border-bone/40 bg-ink/65" role="meter" aria-label="Health" aria-valuenow={hud.hp} aria-valuemin={0} aria-valuemax={MAX_HP}>
-              <div className={`h-full transition-[width] duration-150 ${hud.hp > MAX_HP * 0.6 ? "bg-bone" : hud.hp > MAX_HP * 0.25 ? "bg-ember" : "bg-blood"}`} style={{ width: `${(hud.hp / MAX_HP) * 100}%` }} />
+            <div className="relative h-8 flex-1 touch:h-6 border border-bone/40 bg-ink/65" role="meter" aria-label="Health" aria-valuenow={hud.hp} aria-valuemin={0} aria-valuemax={hud.down ? DOWN_HP : MAX_HP}>
+              <div className={`h-full transition-[width] duration-150 ${hud.down ? "bg-blood" : hud.hp > MAX_HP * 0.6 ? "bg-bone" : hud.hp > MAX_HP * 0.25 ? "bg-ember" : "bg-blood"}`} style={{ width: `${(hud.hp / (hud.down ? DOWN_HP : MAX_HP)) * 100}%` }} />
               <span className="absolute inset-0 flex items-center justify-center text-lg touch:text-sm font-bold tabular-nums text-ink mix-blend-normal [text-shadow:0_0_4px_#e9e6da,0_0_2px_#e9e6da]" data-testid="hp">{hud.hp}</span>
             </div>
           </div>
@@ -120,17 +132,80 @@ export default function Hud() {
       {dead && (
         <div className="absolute inset-x-0 top-[16%] px-4 text-center">
           <p className="font-stencil text-7xl leading-none touch:text-5xl">ELIMINATED</p>
-          <p className="mt-2 text-2xl font-semibold touch:text-lg">{dead.weapon === "zone" ? "The zone got you" : dead.weapon === "fall" ? "You fell" : dead.by ? `${dead.by} got you with ${dead.weapon in WEAPONS ? WEAPONS[dead.weapon as "rifle"].name : dead.weapon}` : ""}. {dead.place > 0 && <>You placed {ordinal(dead.place)}.</>}</p>
+          <p className="mt-2 text-2xl font-semibold touch:text-lg">{dead.weapon === "zone" ? "The zone got you" : dead.weapon === "fall" ? "You fell" : dead.weapon === "bleed" ? "Nobody reached you in time" : dead.by ? (dead.weapon === "crash" ? `${dead.by} ran you over` : `${dead.by} got you with ${causeName(dead.weapon)}`) : dead.weapon === "crash" ? "You crashed" : `You were caught by ${causeName(dead.weapon)}`}. {dead.place > 0 && <>You placed {ordinal(dead.place)}.</>}</p>
           {dead.back && phase === "playing" && <p className="mt-6 text-3xl font-semibold tabular-nums touch:mt-2 touch:text-xl" data-testid="back">Back in {Math.max(1, Math.ceil(hud.back))}</p>}
           {hud.watching && !dead.back && phase === "playing" && <p className="mt-6 text-xl touch:mt-2 touch:text-lg">Watching <b>{hud.watching}</b>.{!touch && " Press A or D to switch."}</p>}
         </div>
       )}
       {board && !royale && !mapOpen && <Board hud={hud} />}
+      {bag && alive && !mapOpen && inv && <Bag inv={inv} hud={hud} touch={touch} royale={royale} />}
       {mapOpen && (
         <div className="absolute inset-0 flex items-center justify-center bg-ink/55 touch:pointer-events-auto" onPointerDown={() => touch && useGame.getState().set({ mapOpen: false })}><MapView size={Math.min(window.innerHeight * 0.86, window.innerWidth * (touch ? 0.94 : 0.8))} span={MAPS[session.mapId].radius * 2 + 30} className="border-2 border-ink" /></div>
       )}
-      {touch && <Sideways />}
       <Pause touch={touch} />
+    </div>
+  );
+}
+
+const causeName = (w: KillMsg["weapon"]) => w in WEAPONS ? WEAPONS[w as "rifle"].name : w === "frag" ? "a frag grenade" : w === "fuelcan" ? "a fuel can" : w === "vehicle" ? "an exploding vehicle" : w;
+
+/** One bar for whatever takes time: reloading, healing, helping, being helped, winding up a throw. */
+function Doing({ hud, touch }: { hud: HudState; touch: boolean }) {
+  const [text, t, col] = hud.cook ? [touch ? "Let go to throw, X to cancel" : "Let go to throw, right click cancels", hud.cook.p, "bg-ember"] as const : hud.help !== null ? ["You are being revived", hud.help, "bg-olive"] as const : hud.busy ? [hud.busy.text, hud.busy.t, "bg-olive"] as const
+    : hud.heal > 0 ? ["Using med kit", hud.heal, "bg-olive"] as const : hud.reload > 0 ? ["Reloading", hud.reload, "bg-bone"] as const : [null, 0, ""] as const;
+  if (!text) return null;
+  return (
+    <div className="absolute left-1/2 top-[69%] w-80 -translate-x-1/2 text-center text-lg font-semibold touch:top-[62%] touch:w-56 touch:text-base" data-testid="doing">
+      {text}
+      <div className="mx-auto mt-1 h-1.5 w-52 bg-ink/70"><div className={`h-full ${col}`} style={{ width: `${Math.min(100, t * 100)}%`, transition: "width 100ms linear" }} /></div>
+    </div>
+  );
+}
+
+/** Speed, body and tank of the vehicle someone sits in, and who sits where. */
+function Dash({ hud, touch }: { hud: HudState; touch: boolean }) {
+  const r = hud.ride!, bar = (label: string, v: number, col: string) => (
+    <div className="flex items-center gap-2" role="meter" aria-label={label} aria-valuenow={Math.round(v * 100)} aria-valuemin={0} aria-valuemax={100}><span className="w-12 text-base font-medium leading-5 touch:w-8 touch:text-xs touch:leading-4">{label}</span><div className="h-2 flex-1 bg-ink/80 touch:h-1.5"><div className={`h-full ${v < 0.2 ? "bg-blood" : col}`} style={{ width: `${v * 100}%` }} /></div></div>
+  );
+  return (
+    <div className="mb-2 bg-ink/65 px-4 py-2 touch:mb-1 touch:px-2 touch:py-1" data-testid="dash">
+      <div className="flex items-center gap-5 touch:gap-2">
+        <p className="w-24 text-right font-bold leading-none tabular-nums touch:w-14"><span className="text-4xl touch:text-xl" data-testid="speed">{r.speed}</span><span className="ml-1 text-base font-medium text-ash touch:text-xs">km/h</span></p>
+        <div className="flex-1">{bar("Body", r.hp, "bg-bone")}{bar("Fuel", r.fuel, "bg-ember")}</div>
+        <div className={`grid grid-cols-2 gap-1 ${r.kind === "bike" ? "!grid-cols-1" : ""}`} aria-label={`Seat ${r.seat + 1} of ${r.seats}`}>{r.taken.map((t, i) => <i key={i} className={`size-3.5 border touch:size-2.5 ${i === r.seat ? "border-ember bg-ember" : t ? "border-bone bg-bone" : "border-bone/60"}`} />)}</div>
+      </div>
+      {!touch && <p className="mt-1 text-center text-base text-ash">{r.seat === 0 ? "W S drive, A D steer, Space handbrake, " : ""}{r.seats > 1 ? "X change seat, " : ""}F get out</p>}
+    </div>
+  );
+}
+
+const BAG_NAME: Partial<Record<DropWhat, string>> = { medkit: "Med kits", frag: "Frag grenades", smoke: "Smoke grenades", fuelcan: "Fuel cans" };
+/** Everything carried. On a keyboard the numbers drop things, so the mouse stays on the fight. */
+function Bag({ inv, hud, touch, royale }: { inv: InvMsg; hud: HudState; touch: boolean; royale: boolean }) {
+  const can = royale && !hud.ride;
+  const count: Partial<Record<DropWhat, number>> = { medkit: inv.medkits, frag: inv.frags, smoke: inv.smokes, fuelcan: inv.cans };
+  const rows = BAG.map((what, i) => {
+    if (what === "slot0" || what === "slot1") { const s = inv.slots[what === "slot0" ? 0 : 1]; return s && s.w !== "fists" ? { what, i, pic: s.w as string, name: WEAPONS[s.w].name, n: `${s.mag} loaded` } : null; }
+    if (what === "vest" || what === "helmet") { const v = what === "vest" ? hud.armor : hud.helmet, lv = what === "vest" ? hud.vestLevel : hud.lidLevel; return v > 0 && lv ? { what, i, pic: `${what}${lv}`, name: `${lv === 2 ? "Heavy" : "Light"} ${what}`, n: `${v} left` } : null; }
+    return count[what] ? { what, i, pic: what as string, name: BAG_NAME[what]!, n: `x${count[what]}` } : null;
+  }).filter((r) => r !== null);
+  const ammo = (Object.keys(AMMO) as AmmoId[]).filter((k) => inv.ammo[k] > 0);
+  return (
+    <div className="pointer-events-auto absolute right-5 top-24 w-96 bg-ink/90 p-4 touch:right-[calc(var(--sr)+64px)] touch:top-[calc(var(--st)+8px)] touch:z-20 touch:max-h-[calc(100dvh-16px)] touch:w-80 touch:overflow-y-auto touch:p-3" data-testid="bag" data-scroll>
+      <div className="mb-2 flex items-center justify-between"><h2 className="text-2xl font-bold uppercase touch:text-xl">Bag</h2>{touch ? <button type="button" className="h-10 px-3 text-lg font-semibold underline underline-offset-4" onClick={() => useGame.getState().set({ bag: false })}>Close</button> : <span className="text-base text-ash">{can ? "Number drops it, I closes" : "I closes"}</span>}</div>
+      {!rows.length && <p className="text-lg text-ash">Nothing but empty pockets.</p>}
+      <ul>
+        {rows.map((r) => (
+          <li key={r.what} className="flex items-center gap-3 border-b border-steel py-1">
+            {!touch && can && <kbd className="w-7 bg-steel text-center text-lg font-bold">{r.i + 1}</kbd>}
+            <ItemImage kind={r.pic} className="h-9 w-16 shrink-0 touch:h-8 touch:w-12" />
+            <span className="min-w-0 flex-1 truncate text-lg font-semibold touch:text-base">{r.name}</span><span className="text-base tabular-nums text-ash">{r.n}</span>
+            {touch && can && <button type="button" aria-label={`Drop ${r.name}`} className="h-10 bg-steel px-3 text-base font-semibold active:bg-ember active:text-ink" onClick={() => input.onAction?.(`drop:${r.what}`)}>Drop</button>}
+          </li>
+        ))}
+      </ul>
+      {ammo.length > 0 && <p className="mt-2 text-base leading-snug text-ash">{ammo.map((k) => `${AMMO[k].name}: ${inv.ammo[k]}`).join(", ")}</p>}
+      {!royale && <p className="mt-2 text-base text-ash">Everyone starts with this kit, so nothing can be dropped.</p>}
     </div>
   );
 }
@@ -174,7 +249,8 @@ function Weapons({ inv, touch }: { inv: InvMsg; touch: boolean }) {
           </div>
         );
       })}
-      <div {...act("heal")} aria-label={touch ? "Use med kit" : undefined} className={`w-20 bg-ink/60 px-3 py-1 touch:w-11 touch:px-2 touch:py-0.5 ${inv.medkits ? "" : "text-ash"}`}><p className="flex justify-between text-base font-medium touch:text-sm"><span>Med</span><span className="text-ash touch:hidden">H</span></p><p className="h-8 text-3xl font-bold leading-8 tabular-nums touch:h-6 touch:text-xl touch:leading-6">{inv.medkits}</p></div>
+      {!touch && ([["frag", inv.frags, "G"], ["smoke", inv.smokes, "T"]] as const).map(([k, n, key]) => n > 0 && <div key={k} className="w-14 bg-ink/60 px-2 py-1" aria-label={`${k === "frag" ? "Frag" : "Smoke"} grenades: ${n}`}><p className="flex justify-between text-base font-medium"><Icon id={k} className="size-5" /><span className="text-ash">{key}</span></p><p className="h-8 text-3xl font-bold leading-8 tabular-nums">{n}</p></div>)}
+      <div {...act("heal")} aria-label={touch ? "Use med kit" : undefined} className={`w-16 bg-ink/60 px-2 py-1 touch:w-11 touch:px-2 touch:py-0.5 ${inv.medkits ? "" : "text-ash"}`}><p className="flex justify-between text-base font-medium touch:text-sm"><span>Med</span><span className="text-ash touch:hidden">H</span></p><p className="h-8 text-3xl font-bold leading-8 tabular-nums touch:h-6 touch:text-xl touch:leading-6">{inv.medkits}</p></div>
     </div>
   );
 }
@@ -222,30 +298,15 @@ function Hurt() {
 function KillFeed() {
   const feed = useGame((s) => s.feed);
   const me = useGame((s) => s.me);
-  const line = (f: Feed) => f.weapon === "zone" ? "died outside the zone" : f.weapon === "fall" ? "fell" : f.weapon === "left" ? "left the match" : null;
+  const line = (f: Feed) => f.down ? (f.killer ? null : "was knocked down") : f.weapon === "zone" ? "died outside the zone" : f.weapon === "fall" ? "fell" : f.weapon === "left" ? "left the match" : f.weapon === "bleed" ? "bled out" : f.killer ? null : f.weapon === "crash" ? "crashed" : `was caught by ${causeName(f.weapon)}`;
   return (
     <ul className="flex flex-col items-end gap-1" aria-live="polite">
       {feed.map((f) => (
         <li key={f.key} className={`px-3 py-0.5 text-lg font-medium touch:px-2 touch:py-0 touch:text-sm ${f.killerId === me || f.victimId === me ? "bg-ember/85 text-ink [text-shadow:none]" : "bg-ink/60"}`}>
-          {f.killer && !line(f) ? <><b>{f.killer}</b> <span className="opacity-75">{f.weapon in WEAPONS ? WEAPONS[f.weapon as "rifle"].name : ""}{f.head ? " headshot" : ""}</span> <b>{f.victim}</b></> : <><b>{f.victim}</b> {line(f)}</>}
+          {f.killer && !line(f) ? <><b>{f.killer}</b> <span className="opacity-75">{f.down ? "knocked down" : f.weapon === "crash" ? "ran over" : f.weapon in WEAPONS ? WEAPONS[f.weapon as "rifle"].name : f.weapon === "frag" ? "frag grenade" : f.weapon === "fuelcan" ? "fuel can" : "vehicle"}{f.head && !f.down ? " headshot" : ""}</span> <b>{f.victim}</b></> : <><b>{f.victim}</b> {line(f)}</>}
         </li>
       ))}
     </ul>
-  );
-}
-
-/** Landscape gives both thumbs room. Browsers that allow it rotate by themselves; the rest get asked. */
-function Sideways() {
-  const portrait = usePortrait();
-  const [stay, setStay] = useState(false);
-  if (!portrait || stay) return null;
-  return (
-    <div className="pointer-events-auto absolute inset-0 z-20 flex flex-col items-center justify-center gap-5 bg-ink/85 px-8 text-center font-text [text-shadow:none]" data-testid="sideways">
-      <svg width="96" height="72" viewBox="0 0 96 72" fill="none" stroke="#e9e6da" strokeWidth="3" aria-hidden><rect x="6" y="20" width="72" height="40" rx="5" /><path d="M66 36v8" /><path d="M58 8a30 30 0 0 1 32 20M90 14v14H76" stroke="#d9813a" /></svg>
-      <h2 className="font-display text-3xl font-bold uppercase">Turn your phone sideways</h2>
-      <p className="text-ash">The match has started. Landscape gives your thumbs room and shows more of the map.</p>
-      <Btn onClick={() => { setStay(true); void enterGameView(); }}>Keep playing upright</Btn>
-    </div>
   );
 }
 

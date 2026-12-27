@@ -27,6 +27,8 @@ export interface Settings {
   invertY: boolean;
   /** gentle pull toward an opponent who is almost under the crosshair */
   aimAssist: boolean;
+  /** shooting with a scoped weapon looks through the scope by itself */
+  autoScope: boolean;
   quality: Quality | null;
   /** lets the game lower render resolution when frames run long */
   adaptive: boolean;
@@ -37,7 +39,7 @@ export interface Settings {
 export const useSettings = create<Settings & { set: (p: Partial<Settings>) => void }>()(
   persist(
     (set) => ({
-      nickname: "", sensitivity: 1, aimSensitivity: 0.7, scopeSensitivity: 1, sightView: "sight", wheel: "up", sights: {}, aimHold: false, haptics: true, touchSensitivity: 1, mobileFps: 60, invertY: false, aimAssist: true, quality: null, adaptive: true, volume: 0.7, muted: false, showFps: false,
+      nickname: "", sensitivity: 1, aimSensitivity: 0.7, scopeSensitivity: 1, sightView: "sight", wheel: "up", sights: {}, aimHold: false, haptics: true, touchSensitivity: 1, mobileFps: 60, invertY: false, aimAssist: true, autoScope: false, quality: null, adaptive: true, volume: 0.7, muted: false, showFps: false,
       set: (p) => set(p),
     }),
     { name: "dropzone-settings" },

@@ -18,7 +18,16 @@ export interface Box {
   soft?: boolean;
   /** a decal: only the local +z face is drawn */
   flat?: boolean;
+  /** the closed leaf of this door; drawn by whoever knows if it is open */
+  door?: number;
 }
+/** A wooden door. `x y z` is the middle of its threshold, the hinge is at local -w/2, and it opens by `swing` quarter turns. */
+export interface Door { x: number; y: number; z: number; yaw: number; w: number; h: number; swing: 1 | -1; tint: number }
+export const DOOR = { SHUT: 0, OPEN: 1, GONE: 2 } as const;
+/** `nx nz` points from the wall to whoever climbs. `y1` is the edge they get off at. */
+export interface Ladder { x: number; z: number; y0: number; y1: number; nx: number; nz: number }
+/** Room for a vehicle. */
+export interface Park { x: number; y: number; z: number; yaw: number }
 export interface Cyl { x: number; z: number; r: number; y0: number; y1: number }
 export interface Gable { x: number; y: number; z: number; w: number; h: number; d: number; yaw: number; mat: MatId; tint: number; wall: MatId; wallTint: number }
 export type PropKind = "sandbags" | "barrel" | "hedgehog" | "truck" | "radar" | "mast" | "silo" | "hay" | "bed" | "table" | "shelf" | "lamp" | "car" | "tank" | "logs" | "sofa";
@@ -58,6 +67,9 @@ export interface GameMap {
   /** footpaths, drawn thinner than roads */
   trails: [number, number][][];
   lootSpots: Spot[];
+  doors: Door[];
+  ladders: Ladder[];
+  parks: Park[];
   height: (x: number, z: number) => number;
 }
 
@@ -123,12 +135,7 @@ export class Builder {
       seg(c - w / 2, c + w / 2, 0, b);
       seg(c - w / 2, c + w / 2, top, h);
       const door = b === 0 && w < 1.8 && top < 2.6;
-      if (door) {
-        // an open door leaf, swung inwards against the jamb
-        const o = at > 0.8 ? -1 : 1;
-        if (axis === "x") this.box(c - w / 2 + 0.05, y + 0.02, at + o * (t / 2 + 0.48), 0.05, top - 0.06, 0.94, "planks", 0x8f7355, { solid: false });
-        else this.box(at + o * (t / 2 + 0.48), y + 0.02, c - w / 2 + 0.05, 0.94, top - 0.06, 0.05, "planks", 0x8f7355, { solid: false });
-      }
+      if (door && (t > 0.2 || this.coin(c, at))) this.door(axis === "x" ? c : at, y, axis === "x" ? at : c, w, top, axis === "x" ? 0 : Math.PI / 2, at > 0.8 ? 1 : -1);
       if (b > 0.3 || door) {
         // frame: visual only
         const f = 0.07, d = t + 0.08;
@@ -146,6 +153,21 @@ export class Builder {
     }
     seg(cur, to, 0, h);
   }
+  /** Same answer every time for the same place, without using up a random number. */
+  private coin(a: number, b: number) { const [x, z] = this.w(a, b), v = Math.sin(x * 12.99 + z * 78.2 + this.oy) * 43758.5; return v - Math.floor(v) < 0.45; }
+  door(x: number, y: number, z: number, w: number, h: number, yaw: number, swing: 1 | -1) {
+    const [wx, wz] = this.w(x, z), a = this.yaw + yaw, tint = [0x8f7355, 0x7c5f43, 0x6f7a6a, 0x8a4a3a][Math.floor(Math.abs(wx * 3.1 + wz * 1.7)) % 4];
+    this.map.doors.push({ x: wx, y: this.oy + y + 0.02, z: wz, yaw: a, w: w - 0.04, h: h - 0.05, swing, tint });
+    this.map.boxes.push({ x: wx, y: this.oy + y + h / 2, z: wz, hx: w / 2, hy: h / 2 - 0.02, hz: 0.045, yaw: a, c: Math.cos(a), s: Math.sin(a), mat: "planks", tint, vis: false, solid: true, door: this.map.doors.length - 1 });
+  }
+  /** Rungs against a wall whose outside faces local `out` (an angle: 0 is +z, a quarter turn is +x). `x z` is on that face. */
+  ladder(x: number, z: number, y0: number, y1: number, out: number) {
+    const a = this.yaw + out, nx = Math.sin(a), nz = Math.cos(a), [wx, wz] = this.w(x, z), b = this.at(x, z, out), o = { solid: false };
+    this.map.ladders.push({ x: wx + nx * 0.1, z: wz + nz * 0.1, y0: this.oy + y0, y1: this.oy + y1, nx, nz });
+    for (const s of [-0.24, 0.24]) b.box(s, y0 - 0.2, 0.1, 0.05, y1 - y0 + 0.75, 0.05, "metal", 0x4b5552, o);
+    for (let y = y0 + 0.25; y < y1 + 0.3; y += 0.32) b.box(0, y, 0.1, 0.46, 0.035, 0.035, "metal", 0x5d6864, o);
+  }
+  park(x: number, z: number, yaw = 0, y = 0) { const [wx, wz] = this.w(x, z); this.map.parks.push({ x: wx, y: this.oy + y, z: wz, yaw: this.yaw + yaw }); }
   gable(w: number, y: number, h: number, d: number, mat: MatId, tint: number, wall: MatId, wallTint: number) {
     this.map.gables.push({ x: this.ox, y: this.oy + y, z: this.oz, w, h, d, yaw: this.yaw, mat, tint, wall, wallTint });
     // Collision is a stack of slabs narrowing toward the ridge (ridge runs along local x).

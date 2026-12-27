@@ -2,11 +2,11 @@ import { clamp, lerp, type Rng } from "./rng";
 
 export interface ZoneStage { wait: number; shrink: number; radius: number; dps: number }
 
-/** Seconds and metres. Totals about 9 minutes; the last circle closes fully so a match always ends. */
+/** Seconds and metres. Totals about 10 minutes; the last circle closes fully so a match always ends. */
 export const ZONE_STAGES: ZoneStage[] = [
-  { wait: 110, shrink: 45, radius: 155, dps: 1.5 },
-  { wait: 65, shrink: 40, radius: 92, dps: 3 },
-  { wait: 50, shrink: 35, radius: 50, dps: 6 },
+  { wait: 110, shrink: 65, radius: 155, dps: 1.5 },
+  { wait: 65, shrink: 50, radius: 92, dps: 3 },
+  { wait: 50, shrink: 40, radius: 50, dps: 6 },
   { wait: 40, shrink: 30, radius: 24, dps: 10 },
   { wait: 30, shrink: 25, radius: 9, dps: 16 },
   { wait: 20, shrink: 25, radius: 0, dps: 24 },
@@ -15,16 +15,22 @@ export const ZONE_START_RADIUS = 290;
 
 export interface ZoneCircle { x: number; z: number; r: number }
 
-/** Every circle sits fully inside the previous one. */
-export function planZones(rng: Rng, mapRadius = ZONE_START_RADIUS): ZoneCircle[] {
-  // Smaller maps get proportionally smaller circles.
+/**
+ * Picks where the match will end first, anywhere on the map that `land` accepts, then lays the circles around it.
+ * Every circle sits fully inside the previous one and still holds the final spot, and where it goes is random.
+ */
+export function planZones(rng: Rng, mapRadius = ZONE_START_RADIUS, land: (x: number, z: number) => boolean = () => true): ZoneCircle[] {
+  // Circles keep their proportion to the size of the map.
   const k = mapRadius / ZONE_START_RADIUS, out: ZoneCircle[] = [{ x: 0, z: 0, r: mapRadius }];
+  const inside = (c: ZoneCircle, room: number) => { const a = rng.next() * Math.PI * 2, d = Math.sqrt(rng.next()) * room; return { x: c.x + Math.cos(a) * d, z: c.z + Math.sin(a) * d }; };
+  let end = { x: 0, z: 0 };
+  for (let i = 0; i < 80; i++) { const e = inside(out[0], mapRadius * 0.78); if (land(e.x, e.z)) { end = e; break; } }
   for (const s of ZONE_STAGES) {
-    const p = out[out.length - 1];
-    // The first circle stays near the centre so it never lands mostly on water.
-    const r = s.radius * k, room = Math.min(p.r - r, 85 * k);
-    const a = rng.next() * Math.PI * 2, d = Math.sqrt(rng.next()) * room;
-    out.push({ x: p.x + Math.cos(a) * d, z: p.z + Math.sin(a) * d, r });
+    const p = out[out.length - 1], r = s.radius * k, room = p.r - r;
+    let c: { x: number; z: number } | null = null;
+    for (let i = 0; i < 40 && !c; i++) { const t = inside(p, room); if (Math.hypot(t.x - end.x, t.z - end.z) <= r) c = t; }
+    if (!c) { const dx = end.x - p.x, dz = end.z - p.z, l = Math.hypot(dx, dz) || 1, d = Math.min(l, room); c = { x: p.x + (dx / l) * d, z: p.z + (dz / l) * d }; }
+    out.push({ ...c, r });
   }
   return out;
 }

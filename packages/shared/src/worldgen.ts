@@ -35,7 +35,7 @@ const bump = (x: number, z: number, bx: number, bz: number, amp: number, s: numb
 /** Where Green Valley's river runs at a given z. */
 const river = (z: number) => Math.sin(z * 0.012) * 34;
 const BLOCK = 46;
-const MAX_SPOTS = 280;
+const MAX_SPOTS = 340;
 
 const island: Recipe = {
   raw(x, z, seed) {
@@ -46,7 +46,7 @@ const island: Recipe = {
     h = Math.max(h, 2.2 + noise2(x * 0.03, z * 0.03, seed + 9) * 0.6);
     return lerp(-9, h, smoothstep(coast + 16, coast - 34, d));
   },
-  builds: [B.fort, B.village, B.hamlet, B.farm, B.garrison, B.radar, B.landing],
+  builds: [B.fort, B.village, B.hamlet, B.farm, B.garrison, B.radar, B.landing, (b) => B.town(b), B.camp],
   padMin: 3.2, roadMin: 2.4, rocks: 190, trees: 1150, spread: [0.025, 0.9], bushes: 560, tall: [40, 4, 8, 0.7], minY: 2.3,
   tree: (y, n) => (n + y * 0.018 > 0.12 ? 0 : 1),
 };
@@ -92,6 +92,8 @@ const valley: Recipe = {
       B.house(b.at(17, -10, 0.2), 9, 7); B.bunker(b.at(16, 13, 2.6)); B.barracks(b.at(-19, -4, Math.PI / 2)); B.tent(b.at(-17, 14, 0.3));
       B.sandbags(b, 9, 2, 1.5); B.sandbags(b, -10, 4, 1.6); B.truck(b, 20, 2, 1.2); b.tall(10, -20, 4); b.tall(-12, 20, 3.5); b.fence(12, 21, 22, 17); b.bush(8, -12); B.crates(b.at(-11, -12));
     },
+    (b) => B.town(b, [["brick", 0xe2d6c8], ["plaster", 0xe9ddc6]]),
+    B.camp,
   ],
   padMin: 2.6, roadMin: 1.9, rocks: 150, trees: 1350, spread: [0.02, 1], bushes: 640, tall: [74, 5, 10, 0.7], minY: 1.8,
   tree: (y, n) => (n + y * 0.012 > 0.22 ? 0 : 1),
@@ -146,6 +148,12 @@ const desert: Recipe = {
       for (const [x, z, s, t] of [[-15, -6, 4.6, 1.3], [-17, 6, 3.8, 1.1], [15, -9, 4.4, 1.4], [18, 3, 3.6, 1.2], [13, 16, 3.2, 1], [-11, 18, 3, 1], [-9, -19, 2.8, 1], [6, -21, 2.4, 1], [3, 14, 1.6, 0.8], [-5, -9, 1.4, 0.8], [8, 7, 1.3, 0.9]]) b.rock(x, z, s, t);
       B.bunker(b.at(-1, 23, Math.PI)); B.tent(b.at(6, -9, 0.4)); B.sandbags(b, -4, 2, 0.1); B.sandbags(b, 6, 1, -0.2); B.barrier(b, 1, 6, 0); B.truck(b, -6, 9, 0.7); B.crates(b.at(9, 1)); B.mudhouse(b.at(-22, -17, 0.6), 8.5, 7); B.tower(b.at(22, 17)); b.loot(0, 0, -2); b.loot(-8, 0, 12); palms(b, [[0, -16], [11, 24]]);
     },
+    B.camp,
+    (b) => {
+      for (const [x, z, y, w, d] of [[-18, -16, 0.1, 9, 7], [2, -20, -0.05, 10, 7.5], [20, -12, 1.5, 9, 7], [-21, 6, 1.6, 9.5, 7], [-6, 21, 3.1, 10, 7.5]]) B.mudhouse(b.at(x, z, y), w, d);
+      B.block(b.at(15, 14, Math.PI), "concrete", 0xe0c9a0); B.shop(b.at(-1, 2, 0.1), 0x9c5a3a); B.well(b, 10, 0); B.truck(b, -10, -5, 0.7); B.car(b, 10, -7, 1.1, 0xb3a489);
+      b.lowWall(-10, 12, 6, 0.4, "plaster", 0xdfc094); B.crates(b.at(24, 2)); palms(b, [[-12, 0], [8, 8], [26, 8]]); b.park(4, 10, 0.3); b.park(-10, -26, 1.5); b.loot(6, 0, -4); b.loot(-14, 0, 12);
+    },
   ],
   padMin: 4, roadMin: 3.4, rocks: 300, trees: 150, spread: [0.1, 0.35], bushes: 330, tall: [30, 3, 5, 0.5], minY: 2,
   tree: () => 2,
@@ -180,7 +188,7 @@ const cityBlock = (b: Builder, r: Rng, k: number) => {
 /** Blocks taken up by named places, by grid position. */
 const DISTRICTS = new Set(["0,0", "2,-1", "-2,1", "0,2", "-1,-2", "2,2"]);
 const urban: Recipe = {
-  raw: (x, z, seed) => 4 + smoothstep(230, 300, Math.hypot(x, z)) * (6 + noise2(x * 0.02, z * 0.02, seed) * 5),
+  raw: (x, z, seed) => 4 + smoothstep(280, 360, Math.hypot(x, z)) * (6 + noise2(x * 0.02, z * 0.02, seed) * 5),
   builds: [
     (b, r) => {
       // square with a monument, trees and a barricaded bus stop
@@ -218,21 +226,22 @@ const urban: Recipe = {
     },
   ],
   extra(b, r) {
-    const N = 5;
+    const N = 6;
     for (let i = -N; i <= N; i++) for (let j = -N; j <= N; j++) {
       const x = i * BLOCK, z = j * BLOCK, R = Math.hypot(x, z);
-      if (R > 262 || DISTRICTS.has(`${i},${j}`)) continue;
+      if (R > 312 || DISTRICTS.has(`${i},${j}`)) continue;
       const c = b.at(x, z, r.int(4) * (Math.PI / 2));
-      if (R > 172) { const w = r.range(26, 34); B.sealed(c, w, r.range(24, 32), r.range(14, 36), ...facade(r)); continue; }
+      if (R > 222) { const w = r.range(26, 34); B.sealed(c, w, r.range(24, 32), r.range(14, 36), ...facade(r)); continue; }
       // neighbours never repeat, and the mix favours buildings that can be entered
       cityBlock(c, r, [0, 5, 1, 0, 3, 4, 0, 2, 1][(((i * 2 + j * 5) % 9) + 9) % 9]);
     }
-    for (let i = -4; i < 4; i++) for (let j = -4; j <= 4; j++) for (const flip of [false, true]) {
+    for (let i = -5; i < 5; i++) for (let j = -5; j <= 5; j++) for (const flip of [false, true]) {
       // along each street between two crossings
       const s = (i + 0.5) * BLOCK, t = j * BLOCK, x = flip ? t : s, z = flip ? s : t, R = Math.hypot(x, z);
-      if (R > 205) continue;
+      if (R > 255) continue;
       const c = b.at(x, z, flip ? 0 : Math.PI / 2);
-      if (R > 168) { B.roadblock(c); continue; }
+      if (R > 218) { B.roadblock(c); continue; }
+      if ((i + j * 3 + (flip ? 1 : 0)) % 4 === 0) { c.park(2.4, 0, 0); continue; }
       B.lamp(c, -12, 5.6); B.lamp(c, 12, -5.6, Math.PI);
       if (r.chance(0.75)) B.car(c, r.range(-14, -5), r.pick([-2.6, 2.6]), r.range(-0.3, 0.3), r.pick(CARS));
       if (r.chance(0.5)) B.car(c, r.range(4, 14), r.pick([-2.6, 2.6]), r.range(2.8, 3.5), r.pick(CARS));
@@ -272,6 +281,8 @@ const mountain: Recipe = {
     (b) => {
       B.bunker(b.at(0, 2, 0.2)); b.prop("mast", -10, 0, -8); b.hid(-10, 0, -8, 1.2, 18, 1.2); B.tower(b.at(12, 10, 0.8)); B.tent(b.at(-13, 5, 1.2)); B.barracks(b.at(4, -13, 0.1)); B.sandbags(b, 0, 14, 0.1); B.sandbags(b, 17, -3, 1.6); B.container(b.at(-8, 14, 0.6), 0x7d8a82); B.crates(b.at(10, -2)); b.rock(-17, -3, 1.9); b.rock(6, 18, 1.6); b.loot(-6, 0, -3); b.loot(12, 0, 4);
     },
+    (b) => B.town(b, [["concrete", 0xc9ccc6], ["plaster", 0xdfe3e0]]),
+    B.camp,
   ],
   padMin: 6, roadMin: 4, rocks: 300, trees: 1250, spread: [0.05, 0.9], bushes: 380, tall: [40, 4, 7, 0.65], minY: 2, treeLine: 36,
   tree: () => 0,
@@ -281,8 +292,13 @@ export const RECIPES: Record<MapId, Recipe> = { island, valley, desert, urban, m
 
 /** Builds a map in stages, handing back progress from 0 to 1 so a page can breathe in between. */
 export function* buildSteps(id: MapId): Generator<number, GameMap> {
-  const info: MapInfo = MAPS[id], rec = RECIPES[id], { seed, radius } = info, N = GRID_N;
-  const pois = info.places.map(([name, x, z, r, blend]) => ({ name, x, z, r, blend }));
+  const info: MapInfo = MAPS[id], base = RECIPES[id], { seed, radius, scale } = info, N = GRID_N, area = scale * scale;
+  // Recipes are written at a small scale: ground shapes stretch to the size of the map, buildings do not.
+  const rec: Recipe = {
+    ...base, raw: (x, z, s) => base.raw(x / scale, z / scale, s), dry: base.dry && ((x, z) => base.dry!(x / scale, z / scale)),
+    rocks: base.rocks * area * 0.75, trees: base.trees * area * 0.8, bushes: base.bushes * area * 0.75, tall: [base.tall[0] * area * 0.6, base.tall[1], base.tall[2], base.tall[3]],
+  };
+  const named = info.places.map(([name, x, z, r, blend]) => ({ name, x, z, r, blend })), pois = [...named];
   const heights = new Float32Array(N * N), road = new Float32Array(N * N), pad = new Float32Array(N * N), forest = new Float32Array(N * N);
   const at = (i: number) => i * CELL - MAP_HALF;
   for (let iz = 0; iz < N; iz++) {
@@ -291,10 +307,34 @@ export function* buildSteps(id: MapId): Generator<number, GameMap> {
   }
   const map: GameMap = {
     id, radius, top: 0, heights, road, pad, forest, boxes: [], cyls: [], gables: [], props: [], trees: [], rocks: [], bushes: [], tall: [],
-    pois: pois.map(({ name, x, z, r }) => ({ name, x, z, r })), roads: [], trails: [], lootSpots: [],
+    pois: named.map(({ name, x, z, r }) => ({ name, x, z, r })), roads: [], trails: [], lootSpots: [], doors: [], ladders: [], parks: [],
     height: (x, z) => sampleGrid(heights, x, z),
   };
   const dry = rec.dry ?? (() => 1);
+
+  const line = ([a, b]: [number, number], salt: number, wander: number) => {
+    const A = pois[a], Z = pois[b], len = Math.hypot(Z.x - A.x, Z.z - A.z), n = Math.ceil(len / 2), nx = -(Z.z - A.z) / len, nz = (Z.x - A.x) / len, pts: [number, number][] = [];
+    for (let i = 0; i <= n; i++) {
+      const t = i / n, w = Math.sin(t * Math.PI) * noise2(t * 3.1, salt * 7.7, seed + 40) * wander;
+      pts.push([lerp(A.x, Z.x, t) + nx * w, lerp(A.z, Z.z, t) + nz * w]);
+    }
+    return pts;
+  };
+  // Lone buildings beside the roads, wherever the ground is fairly even and nothing else is near.
+  const stops: { x: number; z: number; yaw: number }[] = [];
+  info.roads.forEach((pair, ri) => {
+    const pts = line(pair, ri, 24);
+    for (let i = 20, side = ri % 2 ? 1 : -1; i < pts.length - 20; i += 9) {
+      const [x, z] = pts[i], tx = pts[i + 2][0] - pts[i - 2][0], tz = pts[i + 2][1] - pts[i - 2][1], l = Math.hypot(tx, tz), nx = (-tz / l) * side, nz = (tx / l) * side, px = x + nx * 18, pz = z + nz * 18;
+      const y = rec.raw(px, pz, seed), flat = [[9, 0], [-9, 0], [0, 9], [0, -9]].every(([a, c]) => Math.abs(rec.raw(px + a, pz + c, seed) - y) < 2.6);
+      if (!flat || y < rec.padMin || y > (rec.treeLine ?? 1e9) || dry(px, pz) < 0.999 || Math.hypot(px, pz) > radius - 34) continue;
+      if (named.some((p) => Math.hypot(p.x - px, p.z - pz) < p.r + p.blend + 16) || stops.some((p) => Math.hypot(p.x - px, p.z - pz) < 74)) continue;
+      // Every other road has to keep its distance too, or it would run through the building.
+      if (info.roads.some((q, k) => line(q, k, 24).some(([a, c]) => Math.hypot(a - px, c - pz) < 14.5))) continue;
+      stops.push({ x: px, z: pz, yaw: Math.atan2(nx, nz) }); side = side > 0 ? -1 : 1;
+    }
+  });
+  for (const s of stops) pois.push({ name: "", x: s.x, z: s.z, r: 11, blend: 9 });
 
   // 1. level the ground under each location
   const padY = pois.map((p) => Math.max(rec.padMin, rec.raw(p.x, p.z, seed)));
@@ -321,14 +361,6 @@ export function* buildSteps(id: MapId): Generator<number, GameMap> {
     const x0 = Math.floor((x - R + MAP_HALF) / CELL), x1 = Math.ceil((x + R + MAP_HALF) / CELL), z0 = Math.floor((z - R + MAP_HALF) / CELL), z1 = Math.ceil((z + R + MAP_HALF) / CELL);
     for (let iz = Math.max(0, z0); iz <= Math.min(N - 1, z1); iz++) for (let ix = Math.max(0, x0); ix <= Math.min(N - 1, x1); ix++) f(gi(ix, iz), Math.hypot(at(ix) - x, at(iz) - z), i);
   });
-  const line = ([a, b]: [number, number], salt: number, wander: number) => {
-    const A = pois[a], Z = pois[b], len = Math.hypot(Z.x - A.x, Z.z - A.z), n = Math.ceil(len / 2), nx = -(Z.z - A.z) / len, nz = (Z.x - A.x) / len, pts: [number, number][] = [];
-    for (let i = 0; i <= n; i++) {
-      const t = i / n, w = Math.sin(t * Math.PI) * noise2(t * 3.1, salt * 7.7, seed + 40) * wander;
-      pts.push([lerp(A.x, Z.x, t) + nx * w, lerp(A.z, Z.z, t) + nz * w]);
-    }
-    return pts;
-  };
   const decks: [number, number][][] = [], deckY: number[][] = [];
   info.roads.forEach((pair, ri) => {
     const pts = line(pair, ri, 24), n = pts.length - 1, ys = pts.map(([x, z]) => Math.max(rec.roadMin, map.height(x, z)));
@@ -351,7 +383,8 @@ export function* buildSteps(id: MapId): Generator<number, GameMap> {
 
   // 3. buildings, and a plank bridge wherever a road meets water
   const rng = makeRng(seed + 11), ground = new Builder(map, rng);
-  for (const [k, p] of pois.entries()) { rec.builds[k](new Builder(map, rng, p.x, padY[k], p.z, 0), rng); yield 0.35 + (0.2 * (k + 1)) / pois.length; }
+  for (const [k, p] of named.entries()) { rec.builds[k](new Builder(map, rng, p.x, padY[k], p.z, 0), rng); yield 0.35 + (0.2 * (k + 1)) / named.length; }
+  stops.forEach((s, i) => B.wayside(new Builder(map, rng, s.x, padY[named.length + i], s.z, s.yaw), (i * 5 + seed) % 6, id === "desert"));
   rec.extra?.(new Builder(map, rng, 0, rec.padMin, 0, 0), rng);
   decks.forEach((pts, ri) => pts.forEach(([x, z], i) => {
     if (i === 0 || i === pts.length - 1 || dry(x, z) > 0.97 || map.boxes.some((q) => q.mat === "planks" && q.hx === 1.2 && Math.hypot(q.x - x, q.z - z) < 1.6)) return;
@@ -371,7 +404,7 @@ export function* buildSteps(id: MapId): Generator<number, GameMap> {
   if (rec.trees || rec.bushes) for (let iz = 0; iz < N; iz++) for (let ix = 0; ix < N; ix++) forest[gi(ix, iz)] = forestAt(at(ix), at(iz)) * (1 - pad[gi(ix, iz)]) * Math.min(1, rec.spread[1] + 0.1);
 
   const taken = new Map<number, [number, number, number][]>();
-  const cellKey = (x: number, z: number) => Math.floor((x + 400) / 8) * 1000 + Math.floor((z + 400) / 8);
+  const cellKey = (x: number, z: number) => Math.floor((x + 600) / 8) * 1000 + Math.floor((z + 600) / 8);
   const free = (x: number, z: number, r: number) => {
     for (let dx = -8; dx <= 8; dx += 8) for (let dz = -8; dz <= 8; dz += 8)
       for (const [ox, oz, or] of taken.get(cellKey(x + dx, z + dz)) ?? []) if (Math.hypot(ox - x, oz - z) < r + or) return false;
@@ -382,7 +415,7 @@ export function* buildSteps(id: MapId): Generator<number, GameMap> {
   const onRoad = (x: number, z: number) => sampleGrid(road, x, z) > 0.05;
   const spot = (R: number): [number, number, number] => { const a = rng.next() * Math.PI * 2, d = Math.sqrt(rng.next()) * R, x = Math.cos(a) * d, z = Math.sin(a) * d; return [x, z, map.height(x, z)]; };
   // Inland maps carry their scenery past the edge of play; the island ends at its beach.
-  const reach = id === "island" ? 245 : radius + 24;
+  const reach = id === "island" ? 245 * scale : radius + 24;
 
   const wild = map.rocks.length;
   for (let i = 0; i < rec.rocks * 5 && map.rocks.length - wild < rec.rocks; i++) {
@@ -411,15 +444,28 @@ export function* buildSteps(id: MapId): Generator<number, GameMap> {
   }
   map.tall = map.tall.filter((t) => dry(t.x, t.z) > 0.8 && sampleGrid(road, t.x, t.z) < 0.2);
   yield 0.82;
+  // vehicles wait at the road just outside each place, and here and there along the way
+  map.roads.forEach((pts) => {
+    const off = (i: number) => { const [x, z] = pts[i], [ax, az] = pts[Math.max(0, i - 1)], [cx, cz] = pts[Math.min(pts.length - 1, i + 1)], l = Math.hypot(cx - ax, cz - az) || 1; const px = x - ((cz - az) / l) * 3, pz = z + ((cx - ax) / l) * 3; if (dry(px, pz) > 0.99) map.parks.push({ x: px, y: map.height(px, pz), z: pz, yaw: Math.atan2(-(cx - ax), -(cz - az)) }); };
+    const out = pts.findIndex(([x, z]) => !inPoi(x, z, 4)), back = pts.length - 1 - [...pts].reverse().findIndex(([x, z]) => !inPoi(x, z, 4));
+    if (out > 0) off(out); if (back > out + 40) off(back); if (back > out + 90) off(Math.round((out + back) / 2));
+  });
+  for (const p of map.parks) p.y = Math.max(p.y, map.height(p.x, p.z));
   // a little loot in the open, always beside cover
   for (let i = wild; i < map.rocks.length; i += 6) {
     const k = map.rocks[i], x = k.x + k.sx + 0.8, z = k.z, y = map.height(x, z);
     if (y > 1 && Math.hypot(x, z) < radius - 10) map.lootSpots.push({ x, y, z });
   }
   // rubble and furniture are placed at random, so drop any spot they landed on
-  map.lootSpots = map.lootSpots.filter((s) => !map.boxes.some((b) => {
+  const near = new Map<number, GameMap["boxes"]>(), cell = (v: number) => Math.floor(v / 4);
+  for (const b of map.boxes) {
+    if (!b.solid) continue;
+    const r = Math.hypot(b.hx, b.hz) + 0.1;
+    for (let i = cell(b.x - r); i <= cell(b.x + r); i++) for (let k = cell(b.z - r); k <= cell(b.z + r); k++) { const key = i * 4096 + k, l = near.get(key); if (l) l.push(b); else near.set(key, [b]); }
+  }
+  map.lootSpots = map.lootSpots.filter((s) => !near.get(cell(s.x) * 4096 + cell(s.z))?.some((b) => {
     const dx = s.x - b.x, dz = s.z - b.z;
-    return b.solid && Math.abs(s.y + 0.3 - b.y) < b.hy && Math.abs(dx * b.c - dz * b.s) < b.hx + 0.05 && Math.abs(dx * b.s + dz * b.c) < b.hz + 0.05;
+    return Math.abs(s.y + 0.3 - b.y) < b.hy && Math.abs(dx * b.c - dz * b.s) < b.hx + 0.05 && Math.abs(dx * b.s + dz * b.c) < b.hz + 0.05;
   }));
   // a city has more rooms than a match needs items
   if (map.lootSpots.length > MAX_SPOTS) { const n = map.lootSpots.length; map.lootSpots = map.lootSpots.filter((_, i) => Math.floor((i * MAX_SPOTS) / n) !== Math.floor(((i + 1) * MAX_SPOTS) / n)); }

@@ -1,5 +1,5 @@
 import {
-  CROUCH_HEIGHT, DROP_HEIGHT, MAX_HP, PLAYER_RADIUS, PRONE_HEIGHT, STAND_HEIGHT, STEP_DT, STEP_HEIGHT,
+  CROUCH_HEIGHT, DOOR_RANGE, DROP_HEIGHT, MAX_HP, PICKUP_RANGE, PLAYER_RADIUS, PRONE_HEIGHT, STAND_HEIGHT, STEP_DT, STEP_HEIGHT,
 } from "./constants";
 import type { Box, Cyl, GameMap } from "./map";
 import { BTN } from "./protocol";
@@ -9,7 +9,9 @@ export const MODE = { GROUND: 0, FREEFALL: 1, CHUTE: 2 } as const;
 const GRAVITY = 18;
 const JUMP_V = 6.5;
 /** Highest edge a player can climb over, from the ground and in the middle of a jump. */
-const VAULT_MAX = 1.42, VAULT_AIR = 0.7, VAULT_S = 0.6;
+const VAULT_MAX = 2.05, VAULT_AIR = 1.5, VAULT_S = 0.6;
+/** Metres per second on a ladder, and how close to it a hand has to be. */
+const CLIMB_V = 2.7, REACH = 0.62;
 /** Pause between landing and the next jump, so holding the key does not bounce. */
 const JUMP_PAUSE = 0.14;
 /** Water is waist deep at most: nobody drowns, they just wade. */
@@ -27,18 +29,25 @@ export interface MoveState {
   vault: number;
   /** seconds until the next jump is allowed */
   cool: number;
+  /** on a ladder */
+  climb: boolean;
+  /** knocked down: crawling is all that is left */
+  down: boolean;
   /** downward speed at the last touchdown, consumed by the server for fall damage */
   impact: number;
 }
 
 export const newMoveState = (x: number, y: number, z: number, mode: number = MODE.GROUND): MoveState => ({
-  x, y, z, vx: 0, vy: 0, vz: 0, grounded: false, mode, stance: 0, vault: 0, cool: 0, impact: 0,
+  x, y, z, vx: 0, vy: 0, vz: 0, grounded: false, mode, stance: 0, vault: 0, cool: 0, climb: false, down: false, impact: 0,
 });
 export const heightOf = (stance: number) => (stance <= 1 ? STAND_HEIGHT + (CROUCH_HEIGHT - STAND_HEIGHT) * stance : CROUCH_HEIGHT + (PRONE_HEIGHT - CROUCH_HEIGHT) * (stance - 1));
 
-const CELL = 8, SIDE = 80, OFF = (CELL * SIDE) / 2;
+const CELL = 8, SIDE = 128, OFF = (CELL * SIDE) / 2;
 
-/** Static collision world with a uniform grid as broad phase. */
+/**
+ * Collision world with a uniform grid as broad phase. The map part never changes and is shared between rooms;
+ * `fork` gives a match its own doors and vehicles on top of it.
+ */
 export class World {
   private boxCells: Int32Array[] = [];
   private cylCells: Int32Array[] = [];
@@ -48,10 +57,25 @@ export class World {
   private cover = new Map<number, [number, number, number, number][]>();
   readonly boxes: Box[];
   readonly cyls: Cyl[];
+  /** boxes that are not there right now: open and broken doors */
+  private off: Uint8Array;
+  /** the box of each door */
+  private doorBox: Int32Array;
+  readonly doors: Uint8Array;
+  /** vehicles, as boxes that can move */
+  movers: Box[] = [];
+  /** a vehicle that rays and pushes ignore, for whoever sits in it */
+  skip: Box | null = null;
+  /** what the last ray ended on: an index into `boxes`, or one into `movers`. -1 for neither */
+  hitBox = -1; hitMover = -1; private hitCyl = -1;
 
   constructor(readonly map: GameMap) {
     this.boxes = map.boxes.filter((b) => b.solid);
     this.cyls = map.cyls;
+    this.off = new Uint8Array(this.boxes.length);
+    this.doors = new Uint8Array(map.doors.length);
+    this.doorBox = new Int32Array(map.doors.length).fill(-1);
+    this.boxes.forEach((b, i) => { if (b.door !== undefined) this.doorBox[b.door] = i; });
     const bc: number[][] = Array.from({ length: SIDE * SIDE }, () => []);
     const cc: number[][] = Array.from({ length: SIDE * SIDE }, () => []);
     const put = (cells: number[][], i: number, x: number, z: number, ex: number, ez: number) => {
@@ -73,18 +97,37 @@ export class World {
     for (const t of map.tall) hide(t.x, t.z, 1, 1.5);
   }
 
+  /** The same map with doors and vehicles of its own. */
+  fork(): World {
+    const w: World = Object.create(World.prototype);
+    return Object.assign(w, this, {
+      stampB: new Int32Array(this.boxes.length), stampC: new Int32Array(this.cyls.length), stamp: 0, off: new Uint8Array(this.boxes.length), doors: new Uint8Array(this.map.doors.length), movers: [], skip: null,
+    });
+  }
+  setDoor(i: number, state: number) { if (this.doors[i] === state || !(i in this.doors)) return; this.doors[i] = state; this.off[this.doorBox[i]] = state ? 1 : 0; }
+  resetDoors(state: number = 0) { for (let i = 0; i < this.doors.length; i++) this.setDoor(i, state); }
+
   private ci(v: number) { return clamp(Math.floor((v + OFF) / CELL), 0, SIDE - 1); }
   private cell(x: number, z: number) { return this.ci(z) * SIDE + this.ci(x); }
 
   /** Indices of the boxes that can touch a player standing here. */
   near(x: number, z: number) { return this.boxCells[this.cell(x, z)]; }
 
+  /** The j-th obstacle of a cell: what is built there, then every vehicle. */
+  private item(list: Int32Array, j: number): Box | null {
+    if (j < list.length) return this.off[list[j]] ? null : this.boxes[list[j]];
+    const m = this.movers[j - list.length];
+    return m === this.skip ? null : m;
+  }
+
   /** Highest surface at or below `maxY` under a small footprint. */
   groundAt(x: number, z: number, maxY: number, foot = 0.22) {
     let g = Math.max(this.map.height(x, z), WADE_FLOOR);
     const k = this.cell(x, z);
-    for (const i of this.boxCells[k]) {
-      const b = this.boxes[i], top = b.y + b.hy;
+    const list = this.boxCells[k];
+    for (let j = 0, n = list.length + this.movers.length; j < n; j++) {
+      const b = this.item(list, j); if (!b) continue;
+      const top = b.y + b.hy;
       if (top <= g || top > maxY) continue;
       const dx = x - b.x, dz = z - b.z;
       if (Math.abs(dx * b.c - dz * b.s) < b.hx + foot && Math.abs(dx * b.s + dz * b.c) < b.hz + foot) g = top;
@@ -99,14 +142,32 @@ export class World {
   }
 
   /** True when a box fills any part of a standing cylinder. */
-  private blocked(x: number, z: number, r: number, lo: number, hi: number) {
-    for (const i of this.boxCells[this.cell(x, z)]) {
-      const b = this.boxes[i];
+  blocked(x: number, z: number, r: number, lo: number, hi: number) {
+    const list = this.boxCells[this.cell(x, z)];
+    for (let j = 0, n = list.length + this.movers.length; j < n; j++) {
+      const b = this.item(list, j); if (!b) continue;
       if (b.y + b.hy <= lo || b.y - b.hy >= hi) continue;
       const dx = x - b.x, dz = z - b.z, ex = Math.max(0, Math.abs(dx * b.c - dz * b.s) - b.hx), ez = Math.max(0, Math.abs(dx * b.s + dz * b.c) - b.hz);
       if (ex * ex + ez * ez < r * r) return true;
     }
     return false;
+  }
+
+  /** True when nothing solid, trees and rocks included, stands in a cylinder. */
+  clear(x: number, z: number, r: number, lo: number, hi: number) {
+    if (this.blocked(x, z, r, lo, hi)) return false;
+    for (const i of this.cylCells[this.cell(x, z)]) { const c = this.cyls[i]; if (c.y1 > lo && c.y0 < hi && Math.hypot(x - c.x, z - c.z) < r + c.r) return false; }
+    return true;
+  }
+
+  /** The ladder within arm's reach, if any. */
+  private ladder(s: MoveState) {
+    for (const l of this.map.ladders) {
+      if (Math.abs(l.x - s.x) > 1.2 || Math.abs(l.z - s.z) > 1.2 || s.y > l.y1 + 0.15 || s.y < l.y0 - 0.6) continue;
+      const dx = s.x - l.x, dz = s.z - l.z, out = dx * l.nx + dz * l.nz, along = Math.abs(dx * l.nz - dz * l.nx);
+      if (out > -0.35 && out < REACH + 0.1 && along < 0.45) return l;
+    }
+    return null;
   }
 
   /** Height of something ahead that can be climbed over or through, or null. */
@@ -143,8 +204,9 @@ export class World {
   /** Someone lying down also needs room for their head. The body is resolved last, so it always wins. */
   private pushHead(s: MoveState, yaw: number) {
     const reach = 0.5 * (s.stance - 1), hx = s.x - Math.sin(yaw) * reach, hz = s.z - Math.cos(yaw) * reach, R = 0.2, lo = s.y + STEP_HEIGHT, hi = s.y + PRONE_HEIGHT;
-    for (const i of this.boxCells[this.cell(hx, hz)]) {
-      const b = this.boxes[i];
+    const list = this.boxCells[this.cell(hx, hz)];
+    for (let j = 0, n = list.length + this.movers.length; j < n; j++) {
+      const b = this.item(list, j); if (!b) continue;
       if (b.y + b.hy <= lo || b.y - b.hy >= hi) continue;
       const dx = hx - b.x, dz = hz - b.z, lx = dx * b.c - dz * b.s, lz = dx * b.s + dz * b.c;
       const px = b.hx + R - Math.abs(lx), pz = b.hz + R - Math.abs(lz);
@@ -160,8 +222,9 @@ export class World {
       let moved = false;
       const k = this.cell(s.x, s.z);
       const lo = s.y + STEP_HEIGHT, hi = s.y + h;
-      for (const i of this.boxCells[k]) {
-        const b = this.boxes[i];
+      const list = this.boxCells[k];
+      for (let j = 0, n = list.length + this.movers.length; j < n; j++) {
+        const b = this.item(list, j); if (!b) continue;
         if (b.y + b.hy <= lo || b.y - b.hy >= hi) continue;
         const dx = s.x - b.x, dz = s.z - b.z;
         const lx = dx * b.c - dz * b.s, lz = dx * b.s + dz * b.c;
@@ -190,6 +253,34 @@ export class World {
       if (!moved) break;
     }
   }
+  /** Reports every way a standing circle has to be pushed to leave what it overlaps. */
+  pushCircle(x: number, z: number, r: number, lo: number, hi: number, f: (nx: number, nz: number, push: number) => void) {
+    // Cells are only padded by a player's radius, so a wider circle looks into its neighbours too.
+    const x0 = this.ci(x - r), x1 = this.ci(x + r), z0 = this.ci(z - r), z1 = this.ci(z + r), seen: Box[] = [], st = ++this.stamp;
+    const box = (b: Box) => {
+      if (b.y + b.hy <= lo || b.y - b.hy >= hi) return;
+      const dx = x - b.x, dz = z - b.z, lx = dx * b.c - dz * b.s, lz = dx * b.s + dz * b.c;
+      let ex = lx - clamp(lx, -b.hx, b.hx), ez = lz - clamp(lz, -b.hz, b.hz), push: number;
+      const d = Math.hypot(ex, ez);
+      if (d >= r) return;
+      if (d > 1e-5) { push = r - d; ex /= d; ez /= d; }
+      else { const px = b.hx - Math.abs(lx), pz = b.hz - Math.abs(lz); if (px < pz) { ex = lx < 0 ? -1 : 1; ez = 0; push = px + r; } else { ex = 0; ez = lz < 0 ? -1 : 1; push = pz + r; } }
+      f(ex * b.c + ez * b.s, -ex * b.s + ez * b.c, push);
+    };
+    for (let cz = z0; cz <= z1; cz++) for (let cx = x0; cx <= x1; cx++) {
+      const k = cz * SIDE + cx;
+      for (const i of this.boxCells[k]) { if (this.stampB[i] === st || this.off[i]) continue; this.stampB[i] = st; seen.push(this.boxes[i]); }
+      for (const i of this.cylCells[k]) {
+        if (this.stampC[i] === st) continue;
+        this.stampC[i] = st;
+        const c = this.cyls[i]; if (c.y1 <= lo || c.y0 >= hi) continue;
+        const dx = x - c.x, dz = z - c.z, d = Math.hypot(dx, dz) || 1e-4;
+        if (d < c.r + r) f(dx / d, dz / d, c.r + r - d);
+      }
+    }
+    for (const b of seen) box(b);
+    for (const b of this.movers) if (b !== this.skip) box(b);
+  }
   private slide(s: MoveState, nx: number, nz: number, push: number) {
     s.x += nx * push; s.z += nz * push;
     const vn = s.vx * nx + s.vz * nz;
@@ -197,8 +288,10 @@ export class World {
   }
   private ceiling(x: number, z: number, from: number, to: number) {
     let c = Infinity;
-    for (const i of this.boxCells[this.cell(x, z)]) {
-      const b = this.boxes[i], bot = b.y - b.hy;
+    const list = this.boxCells[this.cell(x, z)];
+    for (let j = 0, n = list.length + this.movers.length; j < n; j++) {
+      const b = this.item(list, j); if (!b) continue;
+      const bot = b.y - b.hy;
       if (bot < from - 0.05 || bot > to || bot >= c) continue;
       const dx = x - b.x, dz = z - b.z;
       if (Math.abs(dx * b.c - dz * b.s) < b.hx + 0.2 && Math.abs(dx * b.s + dz * b.c) < b.hz + 0.2) c = bot;
@@ -210,6 +303,7 @@ export class World {
   step(s: MoveState, buttons: number, yaw: number) {
     const dt = STEP_DT;
     s.impact = 0;
+    if (s.down) buttons = (buttons & (BTN.FWD | BTN.BACK | BTN.LEFT | BTN.RIGHT)) | BTN.PRONE;
     const f = (buttons & BTN.FWD ? 1 : 0) - (buttons & BTN.BACK ? 1 : 0);
     const r = (buttons & BTN.RIGHT ? 1 : 0) - (buttons & BTN.LEFT ? 1 : 0);
     const sy = Math.sin(yaw), cy = Math.cos(yaw);
@@ -228,6 +322,7 @@ export class World {
       if (want || s.stance > 0.5) speed = Math.max(want, s.stance) > 1.4 ? 1.1 : 2.3;
       if (aim) speed = Math.min(speed, 2.7);
       if (buttons & BTN.SLOW) speed = Math.min(speed, 1.9);
+      if (s.down) speed = Math.min(speed, 0.85);
       if (s.y < -0.35) speed *= 0.55;
       accel = s.grounded ? (wl > 0 ? 38 : 46) : 11;
       if (s.vault > 0) { speed = 3.7; accel = 60; }
@@ -236,6 +331,26 @@ export class World {
       // Nobody stands up into a ceiling: they stay low until there is room.
       if (next >= s.stance || !this.blocked(s.x, s.z, PLAYER_RADIUS * 0.97, s.y + heightOf(s.stance) - 0.01, s.y + heightOf(next))) s.stance = next;
     }
+    const lad = s.mode === MODE.GROUND && !s.down && !s.vault && s.stance < 0.6 ? this.ladder(s) : null;
+    if (lad) {
+      const toward = -(wx * lad.nx + wz * lad.nz), up = toward > 0.3 && s.y < lad.y1 - 0.02, down = toward < -0.3 && !s.grounded;
+      if (buttons & BTN.JUMP && s.climb) { s.climb = false; s.vx = lad.nx * 3; s.vz = lad.nz * 3; s.cool = 0.3; }
+      else if (up || (down && (s.climb || s.vy < 0)) || (s.climb && !s.grounded)) {
+        // Hand over hand: drawn to the middle of the rungs, and nothing else moves the player.
+        const k = Math.min(1, 9 * dt), h = heightOf(s.stance), y0 = s.y;
+        s.climb = true; s.grounded = false; s.vx = s.vz = 0;
+        s.x += (lad.x + lad.nx * 0.36 - s.x) * k; s.z += (lad.z + lad.nz * 0.36 - s.z) * k;
+        s.vy = up ? CLIMB_V : down ? -CLIMB_V : 0;
+        this.pushOut(s, h);
+        s.y = Math.min(s.y + s.vy * dt, this.ceiling(s.x, s.z, y0 + h, y0 + h + 0.1) - h);
+        const g = this.groundAt(s.x, s.z, y0 + STEP_HEIGHT);
+        if (s.y <= g) { s.y = g; s.vy = 0; s.climb = false; s.grounded = true; }
+        // Over the edge at the top, as if climbing through a window.
+        else if (up && s.y >= lad.y1 - 0.03) { s.climb = false; s.vault = VAULT_S; s.vy = 3.4; }
+        return;
+      }
+    }
+    s.climb = false;
     const dvx = wx * speed - s.vx, dvz = wz * speed - s.vz, dv = Math.hypot(dvx, dvz), mx = accel * dt;
     const k = dv > mx ? mx / dv : 1;
     if (s.mode !== MODE.GROUND || s.grounded || wl > 0) { s.vx += dvx * k; s.vz += dvz * k; }
@@ -289,7 +404,11 @@ export class World {
   /** Distance to the first solid surface along a unit ray, or `max`. */
   raycast(ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, max: number, terrain = true): number {
     let best = max;
+    this.hitBox = this.hitMover = this.hitCyl = -1;
+    this.movers.forEach((b, i) => { if (b === this.skip) return; const h = rayBox(b, ox, oy, oz, dx, dy, dz); if (h < best) { best = h; this.hitMover = i; } });
+    const near = best;
     if (terrain) best = this.rayTerrain(ox, oy, oz, dx, dy, dz, best);
+    if (best < near) this.hitMover = -1;
     const st = ++this.stamp;
     // walk grid cells front to back
     let cx = this.ci(ox), cz = this.ci(oz);
@@ -303,19 +422,34 @@ export class World {
       for (const i of this.boxCells[k]) {
         if (this.stampB[i] === st) continue;
         this.stampB[i] = st;
-        if (this.boxes[i].soft) continue;
+        if (this.boxes[i].soft || this.off[i]) continue;
         const h = rayBox(this.boxes[i], ox, oy, oz, dx, dy, dz);
-        if (h < best) best = h;
+        if (h < best) { best = h; this.hitBox = i; this.hitMover = -1; }
       }
       for (const i of this.cylCells[k]) {
         if (this.stampC[i] === st) continue;
         this.stampC[i] = st;
         const c = this.cyls[i], h = rayCyl(c.x, c.z, c.r, c.y0, c.y1, ox, oy, oz, dx, dy, dz);
-        if (h < best) best = h;
+        if (h < best) { best = h; this.hitCyl = i; this.hitBox = this.hitMover = -1; }
       }
       if (tx < tz) { t = tx; tx += CELL * ix; cx += sx; } else { t = tz; tz += CELL * iz; cz += sz; }
     }
     return best;
+  }
+
+  /** Which way the surface under the last ray's end point faces. */
+  normal(x: number, y: number, z: number): [number, number, number] {
+    const b = this.hitBox >= 0 ? this.boxes[this.hitBox] : this.hitMover >= 0 ? this.movers[this.hitMover] : null;
+    if (b) {
+      const dx = x - b.x, dz = z - b.z, lx = dx * b.c - dz * b.s, lz = dx * b.s + dz * b.c, ly = y - b.y;
+      const ex = b.hx - Math.abs(lx), ey = b.hy - Math.abs(ly), ez = b.hz - Math.abs(lz);
+      if (ey <= ex && ey <= ez) return [0, Math.sign(ly) || 1, 0];
+      const nx = ex < ez ? Math.sign(lx) || 1 : 0, nz = ex < ez ? 0 : Math.sign(lz) || 1;
+      return [nx * b.c + nz * b.s, 0, -nx * b.s + nz * b.c];
+    }
+    if (this.hitCyl >= 0) { const c = this.cyls[this.hitCyl]; if (y > c.y1 - 0.02) return [0, 1, 0]; const l = Math.hypot(x - c.x, z - c.z) || 1; return [(x - c.x) / l, 0, (z - c.z) / l]; }
+    const e = 0.5, gx = (this.map.height(x + e, z) - this.map.height(x - e, z)) / (2 * e), gz = (this.map.height(x, z + e) - this.map.height(x, z - e)) / (2 * e), l = Math.hypot(gx, 1, gz);
+    return [-gx / l, 1 / l, -gz / l];
   }
 
   private rayTerrain(ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, max: number) {
@@ -338,7 +472,7 @@ export class World {
   }
 }
 
-function rayBox(b: Box, ox: number, oy: number, oz: number, dx: number, dy: number, dz: number) {
+export function rayBox(b: Box, ox: number, oy: number, oz: number, dx: number, dy: number, dz: number) {
   const rx = ox - b.x, rz = oz - b.z;
   let lo = 0, hi = Infinity;
   const slab = (o: number, d: number, h: number) => {
@@ -416,7 +550,32 @@ export function shotOrigin(p: { x: number; y: number; z: number; stance: number 
 export const fallDamage = (impact: number) => (impact > 13.6 ? Math.min(MAX_HP, (impact - 13.6) * 13) : 0);
 
 /** Evenly spread drop points on a ring, rotated per match. */
-export function dropPoint(i: number, n: number, spin: number): [number, number, number] {
-  const a = spin + (i / Math.max(1, n)) * Math.PI * 2;
-  return [Math.cos(a) * 105, DROP_HEIGHT, Math.sin(a) * 105];
+export function dropPoint(i: number, n: number, spin: number, mapRadius = 288): [number, number, number] {
+  const a = spin + (i / Math.max(1, n)) * Math.PI * 2, r = mapRadius * 0.37;
+  return [Math.cos(a) * r, DROP_HEIGHT, Math.sin(a) * r];
+}
+
+/**
+ * Whether someone standing at `p` can put their hand on an item: near enough, on the same storey, and with
+ * nothing solid between their eyes and it.
+ */
+export function canReach(w: World, p: { x: number; y: number; z: number; stance: number }, l: { x: number; y: number; z: number }, slack = 0) {
+  const dy = l.y - p.y, flat = Math.hypot(l.x - p.x, l.z - p.z);
+  if (dy > 1.75 || dy < -1.35 || flat > PICKUP_RANGE + slack) return false;
+  return sees(w, p.x, p.y + heightOf(p.stance) - 0.2, p.z, l.x, l.y + 0.12, l.z) || sees(w, p.x, p.y + heightOf(p.stance) - 0.2, p.z, l.x, l.y + 0.45, l.z);
+}
+/** Clear line from one point to another, give or take a hand's width at the far end. */
+export function sees(w: World, x: number, y: number, z: number, tx: number, ty: number, tz: number, slack = 0.12) {
+  const dx = tx - x, dy = ty - y, dz = tz - z, l = Math.hypot(dx, dy, dz);
+  return l < 0.05 || w.raycast(x, y, z, dx / l, dy / l, dz / l, l) >= l - slack;
+}
+
+/** Whether a door is at hand: near, on this storey, and not behind something else. */
+export function canUseDoor(w: World, p: { x: number; y: number; z: number; stance: number }, i: number, slack = 0) {
+  const d = w.map.doors[i];
+  if (!d || w.doors[i] === 2 || Math.abs(d.y - p.y) > 1.3) return false;
+  const dx = d.x - p.x, dz = d.z - p.z;
+  if (Math.hypot(dx, dz) > DOOR_RANGE + slack) return false;
+  const y = p.y + heightOf(p.stance) - 0.25, dy = d.y + 1.1 - y, l = Math.hypot(dx, dy, dz) || 1;
+  return w.raycast(p.x, y, p.z, dx / l, dy / l, dz / l, l) >= l - 0.35 || (w.hitBox >= 0 && w.boxes[w.hitBox].door === i);
 }

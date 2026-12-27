@@ -17,7 +17,7 @@ export const LOBBY_RECONNECT_S = 20;
 export const MATCH_RECONNECT_S = 45;
 
 /** Bumped whenever client and server must be deployed together. */
-export const PROTOCOL = 2;
+export const PROTOCOL = 3;
 
 export const MAX_HP = 150;
 /** Share of a body hit a vest takes, and of a head hit a helmet takes, until it is used up. */
@@ -34,13 +34,13 @@ export const CROUCH_HEIGHT = 1.28;
 export const PRONE_HEIGHT = 0.7;
 export const STEP_HEIGHT = 0.45;
 
-export const MAP_SIZE = 600;
+export const MAP_SIZE = 1000;
 export const MAP_HALF = MAP_SIZE / 2;
-export const GRID_N = 241;
+export const GRID_N = 321;
 export const CELL = MAP_SIZE / (GRID_N - 1);
 export const WATER_LEVEL = 0;
 
-export const DROP_HEIGHT = 170;
+export const DROP_HEIGHT = 230;
 export const COUNTDOWN_MS = 4000;
 
 /** Arena modes: radius around the chosen location, and what crossing it costs per second. */
@@ -56,3 +56,22 @@ export const CHAMBER_MELEE = 75;
 export const LOAD_GRACE_MS = 20000;
 /** Backstop for matches without a timer. */
 export const LONGEST_MATCH_MS = 60 * 60000;
+
+/** Team modes: a knocked player crawls with this much left, losing it by the second, until a team mate helps. */
+export const DOWN_HP = 100;
+export const BLEED_PER_S = 3.5;
+export const REVIVE_MS = 5000;
+export const REVIVE_HP = 45;
+export const REVIVE_RANGE = 2.2;
+
+export const DOOR_HP = 110;
+export const DOOR_RANGE = 2.6;
+
+export const MAX_FRAGS = 4;
+export const MAX_SMOKES = 4;
+export const MAX_CANS = 2;
+export const CAN_HP = 45;
+/** Share of a tank that one fuel can fills, and how long pouring takes. */
+export const CAN_FUEL = 45;
+export const REFUEL_MS = 3000;
+export const RIDE_RANGE = 3.4;

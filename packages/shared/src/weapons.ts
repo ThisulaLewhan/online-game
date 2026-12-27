@@ -1,8 +1,8 @@
 import { clamp, makeRng } from "./rng";
 
-export type WeaponId = "fists" | "rifle" | "ak" | "smg" | "pdw" | "shotgun" | "auto12" | "pistol" | "magnum" | "lmg" | "dmr" | "scout" | "sniper";
+export type WeaponId = "fists" | "rifle" | "scar" | "ak" | "smg" | "pdw" | "shotgun" | "auto12" | "pistol" | "magnum" | "lmg" | "dmr" | "scout" | "sniper";
 export type GunId = Exclude<WeaponId, "fists">;
-export type AmmoId = "ammo556" | "ammo762" | "ammo9" | "shells";
+export type AmmoId = "ammo556" | "ammo762" | "ammo9" | "ammo50" | "shells";
 export type WeaponClass = "melee" | "assault" | "smg" | "shotgun" | "pistol" | "lmg" | "dmr" | "sniper";
 
 /** Order matters: match settings store the allowed classes as one bit each. */
@@ -77,65 +77,72 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     mag: 0, reloadMs: 0, ammo: null, range: 2.1, hipSpread: 0, aimSpread: 0,
     falloffStart: 99, falloffEnd: 100, falloffMin: 1, kick: 0, sights: ["iron"], sight: "iron",
   },
+  // 5.56 rifle: quick and easy to hold on target
   rifle: {
-    id: "rifle", name: "KR-7", kind: "Assault rifle", cls: "assault", damage: 26, pellets: 1, headMult: 1.8, interval: 95, auto: true,
-    mag: 30, reloadMs: 2300, ammo: "ammo556", range: 420, hipSpread: 2.4 * deg, aimSpread: 0.3 * deg,
-    falloffStart: 90, falloffEnd: 240, falloffMin: 0.6, kick: 0.0105, sights: ["reddot", "holo", "x2", "x4"], sight: "reddot",
+    id: "rifle", name: "M416", kind: "Assault rifle", cls: "assault", damage: 24, pellets: 1, headMult: 1.8, interval: 86, auto: true,
+    mag: 30, reloadMs: 2100, ammo: "ammo556", range: 420, hipSpread: 2.3 * deg, aimSpread: 0.28 * deg,
+    falloffStart: 90, falloffEnd: 240, falloffMin: 0.6, kick: 0.0104, sights: ["reddot", "holo", "x2", "x4", "x6"], sight: "reddot",
+  },
+  // slower than the M416, but steadier and it hits a little harder
+  scar: {
+    id: "scar", name: "SCAR-L", kind: "Assault rifle", cls: "assault", damage: 27.5, pellets: 1, headMult: 1.8, interval: 100, auto: true,
+    mag: 30, reloadMs: 2350, ammo: "ammo556", range: 430, hipSpread: 2.6 * deg, aimSpread: 0.22 * deg,
+    falloffStart: 110, falloffEnd: 270, falloffMin: 0.65, kick: 0.0088, sights: ["reddot", "holo", "x2", "x4"], sight: "holo",
   },
   ak: {
-    id: "ak", name: "VK-47", kind: "Heavy assault rifle", cls: "assault", damage: 32, pellets: 1, headMult: 1.8, interval: 125, auto: true,
-    mag: 30, reloadMs: 2500, ammo: "ammo762", range: 420, hipSpread: 2.9 * deg, aimSpread: 0.45 * deg,
-    falloffStart: 80, falloffEnd: 220, falloffMin: 0.6, kick: 0.017, sights: ["iron", "reddot", "holo", "x2"], sight: "reddot",
+    id: "ak", name: "AKM", kind: "Assault rifle", cls: "assault", damage: 33, pellets: 1, headMult: 1.8, interval: 108, auto: true,
+    mag: 30, reloadMs: 2600, ammo: "ammo762", range: 420, hipSpread: 3 * deg, aimSpread: 0.48 * deg,
+    falloffStart: 80, falloffEnd: 220, falloffMin: 0.6, kick: 0.0195, sights: ["iron", "reddot", "holo", "x2"], sight: "iron",
   },
   smg: {
-    id: "smg", name: "Wasp 9", kind: "Submachine gun", cls: "smg", damage: 20, pellets: 1, headMult: 1.6, interval: 70, auto: true,
-    mag: 35, reloadMs: 1900, ammo: "ammo9", range: 220, hipSpread: 1.9 * deg, aimSpread: 0.75 * deg,
-    falloffStart: 30, falloffEnd: 100, falloffMin: 0.5, kick: 0.0062, sights: ["reddot", "holo", "x2"], sight: "holo",
+    id: "smg", name: "MP5", kind: "Submachine gun", cls: "smg", damage: 21, pellets: 1, headMult: 1.6, interval: 75, auto: true,
+    mag: 30, reloadMs: 1950, ammo: "ammo9", range: 220, hipSpread: 1.8 * deg, aimSpread: 0.6 * deg,
+    falloffStart: 32, falloffEnd: 110, falloffMin: 0.5, kick: 0.0058, sights: ["iron", "reddot", "holo", "x2"], sight: "holo",
   },
   pdw: {
-    id: "pdw", name: "Hornet", kind: "Personal defence weapon", cls: "smg", damage: 15.5, pellets: 1, headMult: 1.6, interval: 52, auto: true,
-    mag: 45, reloadMs: 2100, ammo: "ammo9", range: 180, hipSpread: 2.2 * deg, aimSpread: 1 * deg,
-    falloffStart: 18, falloffEnd: 70, falloffMin: 0.45, kick: 0.0052, sights: ["reddot", "holo"], sight: "reddot",
+    id: "pdw", name: "UZI", kind: "Submachine gun", cls: "smg", damage: 16.8, pellets: 1, headMult: 1.6, interval: 50, auto: true,
+    mag: 25, reloadMs: 1700, ammo: "ammo9", range: 170, hipSpread: 2.3 * deg, aimSpread: 1.1 * deg,
+    falloffStart: 16, falloffEnd: 65, falloffMin: 0.45, kick: 0.0066, sights: ["iron", "reddot"], sight: "iron",
   },
   shotgun: {
-    id: "shotgun", name: "Breacher 12", kind: "Shotgun", cls: "shotgun", damage: 13.5, pellets: 9, headMult: 1.4, interval: 820, auto: false,
-    mag: 6, reloadMs: 2700, ammo: "shells", range: 70, hipSpread: 3.6 * deg, aimSpread: 2.6 * deg,
+    id: "shotgun", name: "M870", kind: "Pump shotgun", cls: "shotgun", damage: 13.5, pellets: 9, headMult: 1.4, interval: 850, auto: false,
+    mag: 5, reloadMs: 2900, ammo: "shells", range: 70, hipSpread: 3.5 * deg, aimSpread: 2.5 * deg,
     falloffStart: 10, falloffEnd: 38, falloffMin: 0.2, kick: 0.045, sights: ["iron", "reddot"], sight: "iron",
   },
   auto12: {
-    id: "auto12", name: "Mauler", kind: "Automatic shotgun", cls: "shotgun", damage: 8, pellets: 8, headMult: 1.3, interval: 340, auto: true,
-    mag: 10, reloadMs: 3100, ammo: "shells", range: 55, hipSpread: 4.6 * deg, aimSpread: 3.6 * deg,
-    falloffStart: 8, falloffEnd: 30, falloffMin: 0.2, kick: 0.028, sights: ["iron", "reddot", "holo"], sight: "reddot",
+    id: "auto12", name: "Saiga-12", kind: "Automatic shotgun", cls: "shotgun", damage: 8, pellets: 8, headMult: 1.3, interval: 320, auto: true,
+    mag: 8, reloadMs: 2900, ammo: "shells", range: 55, hipSpread: 4.6 * deg, aimSpread: 3.6 * deg,
+    falloffStart: 8, falloffEnd: 30, falloffMin: 0.2, kick: 0.028, sights: ["iron", "reddot", "holo"], sight: "iron",
   },
   pistol: {
-    id: "pistol", name: "M19", kind: "Pistol", cls: "pistol", damage: 25, pellets: 1, headMult: 1.8, interval: 150, auto: false,
-    mag: 15, reloadMs: 1500, ammo: "ammo9", range: 160, hipSpread: 1.5 * deg, aimSpread: 0.5 * deg,
-    falloffStart: 25, falloffEnd: 80, falloffMin: 0.5, kick: 0.016, sights: ["iron", "reddot"], sight: "iron",
+    id: "pistol", name: "Glock 17", kind: "Pistol", cls: "pistol", damage: 24, pellets: 1, headMult: 1.8, interval: 135, auto: false,
+    mag: 17, reloadMs: 1450, ammo: "ammo9", range: 160, hipSpread: 1.5 * deg, aimSpread: 0.5 * deg,
+    falloffStart: 25, falloffEnd: 80, falloffMin: 0.5, kick: 0.015, sights: ["iron", "reddot"], sight: "iron",
   },
   magnum: {
-    id: "magnum", name: "Judge", kind: "Heavy pistol", cls: "pistol", damage: 52, pellets: 1, headMult: 1.9, interval: 400, auto: false,
-    mag: 6, reloadMs: 2300, ammo: "ammo9", range: 190, hipSpread: 2 * deg, aimSpread: 0.4 * deg,
-    falloffStart: 30, falloffEnd: 100, falloffMin: 0.55, kick: 0.04, sights: ["iron", "reddot"], sight: "iron",
+    id: "magnum", name: "Desert Eagle", kind: "Heavy pistol", cls: "pistol", damage: 56, pellets: 1, headMult: 1.9, interval: 330, auto: false,
+    mag: 7, reloadMs: 1950, ammo: "ammo50", range: 190, hipSpread: 2.1 * deg, aimSpread: 0.42 * deg,
+    falloffStart: 30, falloffEnd: 100, falloffMin: 0.55, kick: 0.044, sights: ["iron", "reddot"], sight: "iron",
   },
   lmg: {
-    id: "lmg", name: "Bulwark", kind: "Light machine gun", cls: "lmg", damage: 23, pellets: 1, headMult: 1.6, interval: 78, auto: true,
-    mag: 90, reloadMs: 4800, ammo: "ammo556", range: 420, hipSpread: 3.9 * deg, aimSpread: 0.6 * deg,
-    falloffStart: 90, falloffEnd: 240, falloffMin: 0.65, kick: 0.0095, sights: ["iron", "reddot", "holo", "x2", "x4"], sight: "holo",
+    id: "lmg", name: "M249", kind: "Light machine gun", cls: "lmg", damage: 23, pellets: 1, headMult: 1.6, interval: 75, auto: true,
+    mag: 100, reloadMs: 5400, ammo: "ammo556", range: 420, hipSpread: 3.9 * deg, aimSpread: 0.6 * deg,
+    falloffStart: 90, falloffEnd: 240, falloffMin: 0.65, kick: 0.0095, sights: ["iron", "reddot", "holo", "x2", "x4"], sight: "iron",
   },
   dmr: {
-    id: "dmr", name: "Marksman 14", kind: "Marksman rifle", cls: "dmr", damage: 50, pellets: 1, headMult: 1.9, interval: 290, auto: false,
-    mag: 12, reloadMs: 2700, ammo: "ammo762", range: 500, hipSpread: 3.6 * deg, aimSpread: 0.12 * deg,
-    falloffStart: 160, falloffEnd: 400, falloffMin: 0.75, kick: 0.022, sights: ["x2", "x4", "x6"], sight: "x4",
+    id: "dmr", name: "SKS", kind: "Marksman rifle", cls: "dmr", damage: 50, pellets: 1, headMult: 1.9, interval: 260, auto: false,
+    mag: 10, reloadMs: 2700, ammo: "ammo762", range: 500, hipSpread: 3.6 * deg, aimSpread: 0.13 * deg,
+    falloffStart: 160, falloffEnd: 400, falloffMin: 0.75, kick: 0.023, sights: ["iron", "x2", "x4", "x6"], sight: "x4",
   },
   scout: {
-    id: "scout", name: "Fieldfare", kind: "Light sniper rifle", cls: "sniper", damage: 78, pellets: 1, headMult: 2.1, interval: 950, auto: false,
-    mag: 8, reloadMs: 2800, ammo: "ammo762", range: 560, hipSpread: 4 * deg, aimSpread: 0.05 * deg,
-    falloffStart: 250, falloffEnd: 520, falloffMin: 0.8, kick: 0.034, sights: ["x4", "x6", "x8"], sight: "x4",
+    id: "scout", name: "Kar98k", kind: "Bolt-action rifle", cls: "sniper", damage: 84, pellets: 1, headMult: 2.2, interval: 1350, auto: false,
+    mag: 5, reloadMs: 3100, ammo: "ammo762", range: 560, hipSpread: 4 * deg, aimSpread: 0.05 * deg,
+    falloffStart: 250, falloffEnd: 520, falloffMin: 0.8, kick: 0.036, sights: ["iron", "x4", "x6"], sight: "x4",
   },
   sniper: {
-    id: "sniper", name: "Longreach", kind: "Bolt-action sniper", cls: "sniper", damage: 115, pellets: 1, headMult: 2.4, interval: 1500, auto: false,
-    mag: 5, reloadMs: 3500, ammo: "ammo762", range: 620, hipSpread: 5.5 * deg, aimSpread: 0.02 * deg,
-    falloffStart: 400, falloffEnd: 620, falloffMin: 0.9, kick: 0.055, sights: ["x4", "x6", "x8"], sight: "x6",
+    id: "sniper", name: "AWM", kind: "Bolt-action sniper", cls: "sniper", damage: 120, pellets: 1, headMult: 2.5, interval: 1750, auto: false,
+    mag: 5, reloadMs: 3700, ammo: "ammo762", range: 680, hipSpread: 5.5 * deg, aimSpread: 0.02 * deg,
+    falloffStart: 420, falloffEnd: 680, falloffMin: 0.9, kick: 0.055, sights: ["x4", "x6", "x8"], sight: "x6",
   },
 };
 
@@ -143,12 +150,14 @@ export const AMMO: Record<AmmoId, { name: string; pickup: number; max: number }>
   ammo556: { name: "5.56 mm", pickup: 30, max: 180 },
   ammo762: { name: "7.62 mm", pickup: 20, max: 120 },
   ammo9: { name: "9 mm", pickup: 35, max: 210 },
+  ammo50: { name: ".50 AE", pickup: 14, max: 56 },
   shells: { name: "12 gauge", pickup: 8, max: 40 },
 };
 
 export const GUNS = (Object.keys(WEAPONS) as WeaponId[]).filter((k): k is GunId => k !== "fists");
 export type ArmorId = "vest1" | "vest2" | "helmet1" | "helmet2";
-export type LootKind = GunId | AmmoId | "medkit" | ArmorId;
+export type GearId = "medkit" | "frag" | "smoke" | "fuelcan";
+export type LootKind = GunId | AmmoId | GearId | ArmorId;
 /** How much damage each piece soaks up before it is gone. */
 export const ARMOR_VALUE: Record<ArmorId, number> = { vest1: 60, vest2: 120, helmet1: 40, helmet2: 80 };
 export const isHelmet = (k: string) => k === "helmet1" || k === "helmet2";
@@ -160,6 +169,9 @@ export function lootLabel(kind: string): string {
   if (isWeapon(kind)) return WEAPONS[kind].name;
   if (isAmmo(kind)) return AMMO[kind].name;
   if (kind === "medkit") return "Med kit";
+  if (kind === "frag") return "Frag grenade";
+  if (kind === "smoke") return "Smoke grenade";
+  if (kind === "fuelcan") return "Fuel can";
   if (kind === "vest1") return "Light vest";
   if (kind === "vest2") return "Heavy vest";
   return kind === "helmet1" ? "Light helmet" : "Heavy helmet";

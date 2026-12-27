@@ -8,3 +8,5 @@ export * from "./map";
 export * from "./maps";
 export * from "./worldgen";
 export * from "./physics";
+export * from "./vehicles";
+export * from "./explosives";

@@ -1,9 +1,10 @@
 import type { Client } from "@colyseus/core";
 import {
   AMMO, ARMOR_ABSORB, BTN, FLAG, HELMET_ABSORB, MAX_HP, MODE, STEP_HZ, TICK_HZ, WEAPONS, heightOf, lerp, newMoveState,
-  type GunId, type InputTuple, type InvMsg, type MoveState, type WeaponDef, type World,
+  type GunId, type KillCause, type InputTuple, type InvMsg, type MoveState, type WeaponDef, type World,
 } from "@dropzone/shared";
 import type { PlayerState } from "../schemas/state";
+import type { Vehicle } from "./vehicles";
 
 const STEPS_PER_TICK = STEP_HZ / TICK_HZ;
 /** Unused steps a client may save up to absorb jitter. Beyond this, extra inputs are dropped. */
@@ -34,6 +35,17 @@ export class Combatant {
   healUntil = 0;
   damage = 0;
   safeUntil = 0;
+  nextThrow = 0;
+  /** earliest time to call the team again while knocked down */
+  nextHelp = 0;
+  /** what they are holding the use button for */
+  busy: { k: "revive" | "refuel"; id: string; until: number; x: number; z: number } | null = null;
+  /** knocked down: by whom, with what, and the health still owed to bleeding */
+  downBy: Combatant | null = null;
+  downWith: KillCause = "bleed";
+  bleed = 0;
+  /** when a vehicle may run them over again */
+  bumped = 0;
   /** when this player was last asked to load a map */
   loadSince = 0;
   /** main gun of the previous life, so the next one differs */
@@ -57,11 +69,12 @@ export class Combatant {
     this.inv = emptyInventory();
     this.queue = [];
     this.past = [];
-    this.buttons = this.nextFire = this.reloadUntil = this.healUntil = this.safeUntil = this.budget = 0;
+    this.buttons = this.nextFire = this.reloadUntil = this.healUntil = this.safeUntil = this.budget = this.nextThrow = this.nextHelp = this.bleed = this.bumped = 0;
+    this.busy = this.downBy = null;
     if (!back) { this.damage = 0; this.state.kills = this.state.deaths = this.state.score = 0; }
     this.invDirty = true;
     const s = this.state;
-    s.yaw = yaw; s.pitch = 0; s.hp = MAX_HP; s.armor = s.helmet = 0; s.backAt = 0; s.safe = false; s.alive = true; s.inMatch = true; s.weapon = "fists";
+    s.yaw = yaw; s.pitch = 0; s.hp = MAX_HP; s.armor = s.helmet = s.vest = s.lid = 0; s.ride = ""; s.seat = 0; s.help = 0; s.backAt = 0; s.safe = false; s.alive = true; s.inMatch = true; s.weapon = "fists";
     this.publish();
   }
 
@@ -80,25 +93,27 @@ export class Combatant {
    * It grows with the time that really passed: timers fire a little late, and a fixed two steps per tick
    * would fall behind the players for good.
    */
-  simulate(world: World, ms: number) {
+  simulate(world: World, ms: number, ride: Vehicle | null = null) {
+    const step = (yaw: number) => { if (!ride) world.step(this.move, this.buttons, yaw); else if (this.state.seat === 0) { ride.step(world, this.buttons); crash = Math.max(crash, ride.drive.hit); } };
+    let crash = 0;
     this.budget = Math.min(this.budget + (ms * STEP_HZ * (this.queue.length > BACKLOG ? CATCH_UP : 1)) / 1000, MAX_BUDGET);
     if (!this.queue.length) {
       // Nobody at the keyboard: keep falling, stop walking, stay down.
-      if (++this.idle > 8) for (let i = 0; i < STEPS_PER_TICK; i++) { this.buttons &= BTN.CROUCH | BTN.PRONE; world.step(this.move, this.buttons, this.state.yaw); this.budget--; }
+      if (++this.idle > 8) for (let i = 0; i < STEPS_PER_TICK; i++) { this.buttons &= BTN.CROUCH | BTN.PRONE; step(this.state.yaw); this.budget--; }
     } else this.idle = 0;
     let impact = this.move.impact;
     while (this.queue.length && this.budget >= 1) {
       const [seq, buttons, yaw, pitch] = this.queue.shift()!;
       this.budget--;
       this.lastSeq = seq;
-      this.buttons = this.healUntil ? buttons | BTN.SLOW : buttons;
+      this.buttons = this.healUntil && !ride ? buttons | BTN.SLOW : buttons;
       this.state.yaw = yaw;
       this.state.pitch = Math.max(-1.55, Math.min(1.55, pitch));
-      world.step(this.move, this.buttons, yaw);
+      step(yaw);
       impact = Math.max(impact, this.move.impact);
     }
-    this.publish();
-    return impact;
+    if (!ride) this.publish();
+    return { impact, crash };
   }
 
   publish() {
@@ -108,8 +123,12 @@ export class Combatant {
     if (m.stance > 1.5) f |= FLAG.PRONE;
     else if (m.stance > 0.5) f |= FLAG.CROUCH;
     if (m.vault > 0) f |= FLAG.VAULT;
-    if (b & BTN.AIM) f |= FLAG.AIM;
-    if (b & BTN.SPRINT && b & BTN.FWD && !(b & (BTN.AIM | BTN.CROUCH | BTN.PRONE)) && m.stance < 0.5) f |= FLAG.SPRINT;
+    if (m.climb) f |= FLAG.CLIMB;
+    if (m.down) f |= FLAG.DOWN;
+    if (s.ride) f |= FLAG.RIDE;
+    if (this.busy) f |= FLAG.BUSY;
+    if (b & BTN.AIM && !m.down && !m.climb && !(s.ride && s.seat === 0)) f |= FLAG.AIM;
+    if (!s.ride && !m.climb && b & BTN.SPRINT && b & BTN.FWD && !(b & (BTN.AIM | BTN.CROUCH | BTN.PRONE)) && m.stance < 0.5) f |= FLAG.SPRINT;
     if (m.grounded) f |= FLAG.GROUND;
     if (this.reloadUntil) f |= FLAG.RELOAD;
     if (this.healUntil) f |= FLAG.HEAL;
@@ -139,7 +158,7 @@ export class Combatant {
 
   startReload(now: number) {
     const s = this.inv.slots[this.inv.active], w = this.weapon;
-    if (!s || !w.ammo || this.reloadUntil || s.mag >= w.mag || this.inv.ammo[w.ammo] <= 0) return;
+    if (!s || !w.ammo || this.move.down || this.reloadUntil || s.mag >= w.mag || this.inv.ammo[w.ammo] <= 0) return;
     this.healUntil = 0;
     this.reloadUntil = now + w.reloadMs;
     this.invDirty = true;
@@ -154,7 +173,8 @@ export class Combatant {
     this.inv.ammo[w.ammo] -= n;
   }
   cancelActions() {
-    if (this.reloadUntil || this.healUntil) this.invDirty = true;
+    if (this.reloadUntil || this.healUntil || this.busy) this.invDirty = true;
+    this.busy = null;
     this.reloadUntil = this.healUntil = 0;
   }
   addAmmo(kind: keyof typeof AMMO, n: number) {
@@ -166,5 +186,5 @@ export class Combatant {
 }
 
 function emptyInventory(): InvMsg {
-  return { slots: [null, null], active: 0, ammo: { ammo556: 0, ammo762: 0, ammo9: 0, shells: 0 }, medkits: 0, reload: 0, heal: 0 };
+  return { slots: [null, null], active: 0, ammo: { ammo556: 0, ammo762: 0, ammo9: 0, ammo50: 0, shells: 0 }, medkits: 0, frags: 0, smokes: 0, cans: 0, reload: 0, heal: 0, busy: "", busyMs: 0, busyLeft: 0 };
 }

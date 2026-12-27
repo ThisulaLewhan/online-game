@@ -5,7 +5,7 @@ import { CONTROL_IDS, cleanPlace, defaultLayout, type Layout, type Shape } from 
 /** What the player moved, per screen shape. Anything not in here follows the defaults. Kept on this device only. */
 type Moved = Partial<Record<Shape, Partial<Layout>>>;
 interface Controls { left: boolean; moved: Moved; save: (shape: Shape, left: boolean, l: Layout | null) => void }
-const SHAPES: Shape[] = ["phone-wide", "phone-tall", "tablet-wide", "tablet-tall"];
+const SHAPES: Shape[] = ["phone-wide", "tablet-wide"];
 
 export const useControls = create<Controls>()(
   persist(

@@ -47,7 +47,7 @@ export const THEMES: Record<MapId, Theme> = {
     leaves: "#dfe6bd", needles: "#d3e0c6", stone: "#c3c8c6", water: true, beyond: null,
     grade: { lift: [0, 0.004, 0.01], gain: [1.03, 1, 0.96], saturation: 1.05, contrast: 1.05 },
     chart: { ground: [132, 136, 90], forest: [90, 104, 66], high: [150, 146, 120], road: "#cdbf98" },
-    stage: { x: 14, z: 39, yaw: Math.PI * 0.9 }, view: { x: 0, z: -15, r: 118, y: 46, look: 7 },
+    stage: { x: 17, z: 27, yaw: 2.356 }, view: { x: 0, z: -15, r: 118, y: 46, look: 7 },
   },
   valley: {
     ...green, tints: { ground: [0.62, 1.34, 0.46], under: [0.6, 0.78, 0.42], dirt: [0.74, 0.8, 0.82], road: [0.8, 0.84, 0.84], rock: [0.86, 0.88, 0.86] },
@@ -58,7 +58,7 @@ export const THEMES: Record<MapId, Theme> = {
     leaves: "#d2ecaa", needles: "#c6dfb4", stone: "#bcc3b4", water: true, beyond: { color: "#5d7046", rise: 60 },
     grade: { lift: [0, 0.006, 0.004], gain: [1.03, 1.02, 0.94], saturation: 1.14, contrast: 1.03 },
     chart: { ground: [122, 146, 78], forest: [72, 98, 52], high: [138, 146, 104], road: "#d8c9a0" },
-    stage: { x: -57, z: 30, yaw: -1.9 }, view: { x: -40, z: 10, r: 96, y: 44, look: 8 },
+    stage: { x: -63, z: 24, yaw: 5.105 }, view: { x: -40, z: 10, r: 96, y: 44, look: 8 },
   },
   desert: {
     ground: 4, under: 4, tints: { ground: [1.62, 1.28, 0.86], under: [1.5, 1.16, 0.76], dirt: [1.18, 1, 0.78], road: [1.3, 1.12, 0.9], rock: [1.45, 1.06, 0.78] }, paved: 0.25,
@@ -69,11 +69,11 @@ export const THEMES: Record<MapId, Theme> = {
     leaves: "#cfc790", needles: "#cfd0a0", stone: "#e2b88c", water: false, beyond: { color: "#b98d5c", rise: 55 },
     grade: { lift: [0.008, 0.003, 0], gain: [1.05, 1, 0.92], saturation: 1.04, contrast: 1.07 },
     chart: { ground: [206, 178, 128], forest: [190, 160, 112], high: [172, 126, 86], road: "#efe0b8" },
-    stage: { x: 3, z: 23, yaw: -2.6 }, view: { x: 0, z: 10, r: 92, y: 40, look: 6 },
+    stage: { x: 6, z: 56, yaw: 3.927 }, view: { x: 0, z: 10, r: 92, y: 40, look: 6 },
   },
   urban: {
     ground: 2, under: 1, tints: { ground: [0.9, 0.92, 0.96], under: [0.62, 0.7, 0.45], dirt: [0.98, 0.98, 1], road: [0.4, 0.42, 0.46], rock: [0.9, 0.9, 0.92] }, paved: 0.9,
-    sun: [-0.7, 0.34, -0.3], sunColor: "#ffcfa0", sunPower: 3.6, skyLight: "#b4bfcc", groundLight: "#5b5850", fill: 1.15,
+    sun: [-0.7, 0.34, -0.3], sunColor: "#ffcfa0", sunPower: 3.6, skyLight: "#b4bfcc", groundLight: "#5b5850", fill: 1.4,
     haze: "#b5afa6", fog: 0.0042, zenith: [0.2, 0.27, 0.36], middle: [0.42, 0.45, 0.48], clouds: 0.4, exposure: 1.18,
     beach: -99, snow: 999, dry: 0.2, moss: 0.5,
     blades: { density: 0.22, root: [0.06, 0.08, 0.03], tip: [0.18, 0.21, 0.08], dry: [0.3, 0.27, 0.13] }, tall: { root: "#54602f", tip: "#aaa562" },
@@ -84,7 +84,7 @@ export const THEMES: Record<MapId, Theme> = {
   },
   mountain: {
     ...green, tints: { ground: [0.72, 0.98, 0.64], under: [0.58, 0.62, 0.46], dirt: [0.7, 0.78, 0.86], road: [0.74, 0.8, 0.88], rock: [0.86, 0.92, 1.04] },
-    sun: [0.5, 0.36, 0.58], sunColor: "#ffe8cf", sunPower: 4.2, skyLight: "#c4d8f2", groundLight: "#6d7072", fill: 1.05,
+    sun: [0.5, 0.36, 0.58], sunColor: "#ffe8cf", sunPower: 4.2, skyLight: "#c4d8f2", groundLight: "#6d7072", fill: 1.32,
     haze: "#b9c8d6", fog: 0.0023, zenith: [0.06, 0.18, 0.42], middle: [0.28, 0.46, 0.68], clouds: 0.5, exposure: 1.06,
     beach: -99, snow: 34, dry: 0.4, moss: 0.15,
     blades: { density: 0.75, root: [0.05, 0.08, 0.03], tip: [0.15, 0.21, 0.08], dry: [0.29, 0.28, 0.15] }, tall: { root: "#4b5a2f", tip: "#9ba46a" },

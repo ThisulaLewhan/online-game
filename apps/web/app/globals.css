@@ -63,7 +63,6 @@ button:disabled { cursor: not-allowed; }
 @media (hover: none) and (pointer: coarse) {
   html, body { overscroll-behavior: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; touch-action: manipulation; -webkit-text-size-adjust: 100%; }
 }
-@media (orientation: portrait) { :root { --lift: calc(var(--sb) + 104px); } }
 
 .touch-layer { position: absolute; inset: 0; pointer-events: auto; touch-action: none; }
 .touch-layer * { touch-action: none; }

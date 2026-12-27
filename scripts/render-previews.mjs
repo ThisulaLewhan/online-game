@@ -53,7 +53,7 @@ if (what !== "items") {
 
 if (what !== "maps") {
   await mkdir(file("items"), { recursive: true });
-  for (const kind of await page.evaluate(() => [...window.__dz.guns, "ammo556", "ammo762", "ammo9", "shells", "medkit", "vest1", "vest2", "helmet1", "helmet2"])) {
+  for (const kind of await page.evaluate(() => [...window.__dz.guns, "ammo556", "ammo762", "ammo9", "ammo50", "shells", "frag", "smoke", "fuelcan", "medkit", "vest1", "vest2", "helmet1", "helmet2"])) {
     const data = await page.evaluate((kind) => {
       const d = window.__dz, T = d.three, gun = d.guns.includes(kind), geo = d.item(kind);
       d.engine.update = () => {};

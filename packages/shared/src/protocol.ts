@@ -1,4 +1,5 @@
 import type { GameModeId } from "./modes";
+import type { DriveState } from "./vehicles";
 import type { AmmoId, WeaponId } from "./weapons";
 
 export type Phase = "lobby" | "countdown" | "playing" | "ended";
@@ -10,7 +11,7 @@ export const BTN = {
 
 /** Bits of the public per-player animation state. */
 export const FLAG = {
-  CROUCH: 1, AIM: 2, SPRINT: 4, GROUND: 8, RELOAD: 16, HEAL: 32, FREEFALL: 64, CHUTE: 128, PRONE: 256, VAULT: 512,
+  CROUCH: 1, AIM: 2, SPRINT: 4, GROUND: 8, RELOAD: 16, HEAL: 32, FREEFALL: 64, CHUTE: 128, PRONE: 256, VAULT: 512, CLIMB: 1024, DOWN: 2048, RIDE: 4096, BUSY: 8192,
 } as const;
 
 /** [seq, buttons, yaw, pitch] */
@@ -31,6 +32,10 @@ export interface AckMsg {
   q: number; x: number; y: number; z: number; vx: number; vy: number; vz: number; g: boolean; m: number;
   /** stance, seconds of vault left, seconds until the next jump */
   c: number; v: number; k: number;
+  /** on a ladder, knocked down */
+  l: boolean; d: boolean;
+  /** the vehicle this player drives, as the server has it */
+  r?: DriveState;
 }
 
 export interface InvSlot { w: WeaponId; mag: number }
@@ -39,10 +44,29 @@ export interface InvMsg {
   active: 0 | 1;
   ammo: Record<AmmoId, number>;
   medkits: number;
+  frags: number;
+  smokes: number;
+  cans: number;
   /** ms remaining, 0 when idle */
   reload: number;
   heal: number;
+  /** reviving someone or pouring fuel: what, how long it takes and how much is left */
+  busy: "" | "revive" | "refuel";
+  busyMs: number;
+  busyLeft: number;
 }
+export type ThrowKind = "frag" | "smoke";
+/** `p` is how hard it is thrown, 0..1 */
+export interface ThrowMsg { k: ThrowKind; yaw: number; pitch: number; p: number }
+/** Everyone flies the same grenade with the same physics, so only its start is sent. */
+export interface NadeMsg { id: number; by: string; k: ThrowKind; s: [number, number, number, number, number, number]; fuse: number }
+export type BoomKind = "frag" | "fuelcan" | "vehicle";
+export interface BoomMsg { k: BoomKind; x: number; y: number; z: number; r: number; /** grenade that caused it */ id: number }
+/** What a player can use besides loot. */
+export type UseKind = "door" | "ride" | "seat" | "revive" | "refuel" | "help";
+export interface UseMsg { k: UseKind; id: string }
+export type DropWhat = "slot0" | "slot1" | "vest" | "helmet" | "medkit" | "frag" | "smoke" | "fuelcan" | AmmoId;
+export type KillCause = WeaponId | "zone" | "fall" | "left" | "bleed" | "crash" | BoomKind;
 
 export interface ShotMsg {
   id: string;
@@ -53,9 +77,9 @@ export interface ShotMsg {
   /** what each ray ended on: 0 nothing, 1 world, 2 player */
   k: number[];
 }
-export interface HitMsg { dmg: number; head: boolean; killed: boolean; x: number; y: number; z: number }
-export interface DamageMsg { dmg: number; x: number; z: number; src: "gun" | "zone" | "fall" }
-export interface KillMsg { killer: string; victim: string; killerId: string; victimId: string; weapon: WeaponId | "zone" | "fall" | "left"; head: boolean; place: number; /** ms until the victim returns, 0 when out for good */ back: number }
+export interface HitMsg { dmg: number; head: boolean; killed: boolean; /** knocked by this hit */ down?: boolean; /** a vehicle, not a person */ veh?: boolean; x: number; y: number; z: number }
+export interface DamageMsg { dmg: number; x: number; z: number; src: "gun" | "zone" | "fall" | "bleed" | "boom" }
+export interface KillMsg { killer: string; victim: string; killerId: string; victimId: string; weapon: KillCause; head: boolean; /** knocked, not out yet */ down: boolean; place: number; /** ms until the victim returns, 0 when out for good */ back: number }
 export interface ResultRow { id: string; name: string; place: number; kills: number; deaths: number; score: number; team: number; damage: number; survived: number }
 export interface ResultMsg {
   mode: GameModeId;
