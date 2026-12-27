@@ -2,7 +2,7 @@ import * as B from "./buildings";
 import { CELL, GRID_N, MAP_HALF } from "./constants";
 import { Builder, gi, sampleGrid, type GameMap, type TreeKind } from "./map";
 import { MAPS, type MapId, type MapInfo } from "./maps";
-import { World } from "./physics";
+import { World, rayBox } from "./physics";
 import { fbm, lerp, makeRng, noise2, smoothstep, type Rng } from "./rng";
 
 type Build = (b: Builder, r: Rng) => void;
@@ -417,8 +417,8 @@ export function* buildSteps(id: MapId): Generator<number, GameMap> {
   // Inland maps carry their scenery past the edge of play; the island ends at its beach.
   const reach = id === "island" ? 245 * scale : radius + 24;
 
-  const wild = map.rocks.length;
-  for (let i = 0; i < rec.rocks * 5 && map.rocks.length - wild < rec.rocks; i++) {
+  const stop = map.rocks.length + rec.rocks;
+  for (let i = 0; i < rec.rocks * 5 && map.rocks.length < stop; i++) {
     const [x, z, y] = spot(reach), s = rng.chance(0.28) ? rng.range(1.5, id === "island" ? 2.9 : 3.6) : rng.range(0.5, 1.2);
     if (y < 0.4 || dry(x, z) < 0.5 || inPoi(x, z, 3) || onRoad(x, z) || !free(x, z, s + 0.8)) continue;
     take(x, z, s); ground.rock(x, z, s);
@@ -451,11 +451,6 @@ export function* buildSteps(id: MapId): Generator<number, GameMap> {
     if (out > 0) off(out); if (back > out + 40) off(back); if (back > out + 90) off(Math.round((out + back) / 2));
   });
   for (const p of map.parks) p.y = Math.max(p.y, map.height(p.x, p.z));
-  // a little loot in the open, always beside cover
-  for (let i = wild; i < map.rocks.length; i += 6) {
-    const k = map.rocks[i], x = k.x + k.sx + 0.8, z = k.z, y = map.height(x, z);
-    if (y > 1 && Math.hypot(x, z) < radius - 10) map.lootSpots.push({ x, y, z });
-  }
   // rubble and furniture are placed at random, so drop any spot they landed on
   const near = new Map<number, GameMap["boxes"]>(), cell = (v: number) => Math.floor(v / 4);
   for (const b of map.boxes) {
@@ -467,10 +462,24 @@ export function* buildSteps(id: MapId): Generator<number, GameMap> {
     const dx = s.x - b.x, dz = s.z - b.z;
     return Math.abs(s.y + 0.3 - b.y) < b.hy && Math.abs(dx * b.c - dz * b.s) < b.hx + 0.05 && Math.abs(dx * b.s + dz * b.c) < b.hz + 0.05;
   }));
+  // items belong in buildings: only keep spots with a roof over them and walls around them
+  map.lootSpots = map.lootSpots.filter((s) => indoors(near, s));
   // a city has more rooms than a match needs items
   if (map.lootSpots.length > MAX_SPOTS) { const n = map.lootSpots.length; map.lootSpots = map.lootSpots.filter((_, i) => Math.floor((i * MAX_SPOTS) / n) !== Math.floor(((i + 1) * MAX_SPOTS) / n)); }
   for (const h of heights) if (h > map.top) map.top = h;
   return map;
+}
+
+const RING = Array.from({ length: 8 }, (_, i) => [Math.cos(i * 0.785 + 0.2), Math.sin(i * 0.785 + 0.2)]);
+/** Whether a spot is inside a building: something overhead, and walls in most directions. */
+function indoors(near: Map<number, GameMap["boxes"]>, s: { x: number; y: number; z: number }) {
+  const cell = (v: number) => Math.floor(v / 4), cx = cell(s.x), cz = cell(s.z);
+  if (!near.get(cx * 4096 + cz)?.some((b) => b.y - b.hy > s.y + 1.6 && rayBox(b, s.x, s.y + 1.5, s.z, 0, 1, 0) < 14)) return false;
+  const round = new Set<GameMap["boxes"][number]>();
+  for (let i = -4; i <= 4; i++) for (let k = -4; k <= 4; k++) for (const b of near.get((cx + i) * 4096 + cz + k) ?? []) if (b.y - b.hy < s.y + 0.6 && b.y + b.hy > s.y + 0.6) round.add(b);
+  let walls = 0;
+  for (const [dx, dz] of RING) for (const b of round) if (rayBox(b, s.x, s.y + 0.6, s.z, dx, 0, dz) < 16) { walls++; break; }
+  return walls >= 5;
 }
 
 export function buildMap(id: MapId = "island"): GameMap {

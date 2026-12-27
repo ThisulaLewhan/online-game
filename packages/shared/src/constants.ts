@@ -17,7 +17,7 @@ export const LOBBY_RECONNECT_S = 20;
 export const MATCH_RECONNECT_S = 45;
 
 /** Bumped whenever client and server must be deployed together. */
-export const PROTOCOL = 3;
+export const PROTOCOL = 4;
 
 export const MAX_HP = 150;
 /** Share of a body hit a vest takes, and of a head hit a helmet takes, until it is used up. */
@@ -26,7 +26,9 @@ export const HELMET_ABSORB = 0.45;
 export const HEAL_AMOUNT = 90;
 export const HEAL_MS = 4000;
 export const PICKUP_RANGE = 2.8;
-export const MAX_MEDKITS = 5;
+/** Useful things this close are picked up without asking. */
+export const AUTO_RANGE = 1.9;
+export const MAX_MEDKITS = 4;
 
 export const PLAYER_RADIUS = 0.35;
 export const STAND_HEIGHT = 1.8;
@@ -48,6 +50,9 @@ export const ARENA_PAD = 14;
 export const ARENA_MIN = 50;
 export const ARENA_DPS = 18;
 export const SPAWN_SAFE_MS = 2500;
+/** Hold the zone: size of the spot, and how long it stays in one place. */
+export const HOLD_RADIUS = 8;
+export const HOLD_MS = 60000;
 /** How often an arena's loot spots are filled again, and how long dropped guns lie around. */
 export const RESTOCK_MS = 30000;
 export const DROPPED_MS = 25000;
@@ -67,9 +72,9 @@ export const REVIVE_RANGE = 2.2;
 export const DOOR_HP = 110;
 export const DOOR_RANGE = 2.6;
 
-export const MAX_FRAGS = 4;
-export const MAX_SMOKES = 4;
-export const MAX_CANS = 2;
+export const MAX_FRAGS = 3;
+export const MAX_SMOKES = 3;
+export const MAX_CANS = 1;
 export const CAN_HP = 45;
 /** Share of a tank that one fuel can fills, and how long pouring takes. */
 export const CAN_FUEL = 45;

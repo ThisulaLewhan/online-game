@@ -17,6 +17,14 @@ export const canFullscreen = () => typeof document !== "undefined" && !!document
 const noWatch = () => () => {};
 export const useCanFullscreen = () => useSyncExternalStore(noWatch, canFullscreen, () => true);
 
+/** How this phone installs the game: "ios", "android", or null on computers and when it already runs as an app. */
+const installKind = () => {
+  if (!isTouch() || window.matchMedia("(display-mode: standalone), (display-mode: fullscreen)").matches || (navigator as { standalone?: boolean }).standalone) return null;
+  // iPads call themselves Macs.
+  return /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent) ? "ios" : "android";
+};
+export const useInstallKind = () => useSyncExternalStore(watchTouch, installKind, () => null);
+
 /**
  * Full screen and sideways, as far as the browser allows. Needs a tap to work, so it is tied to the
  * buttons that lead into a match. Failing is fine: the game also runs inside the browser bars.

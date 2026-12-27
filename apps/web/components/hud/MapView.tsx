@@ -1,12 +1,13 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { FLAG, MAP_HALF, MAP_SIZE, MODES } from "@dropzone/shared";
+import { FLAG, MAP_HALF, MAP_SIZE, MODES, clamp } from "@dropzone/shared";
 import { input } from "@/game/systems/input";
 import { session } from "@/game/systems/session";
 import { isTouch } from "@/lib/device";
 import { net } from "@/lib/net";
 import { useGame } from "@/stores/game";
+import { TEAM_COLORS } from "../screens/MatchSetup";
 import { mapImage, mapSea } from "./mapImage";
 
 /** `span` is how many metres the view covers. The minimap follows the player; the full map is fixed. */
@@ -41,6 +42,14 @@ export default function MapView({ size, span, follow, className = "" }: { size: 
         // shortest way in
         const dx = q.nx - x, dz = q.nz - z, d = Math.hypot(dx, dz);
         if (d > q.nr) { c.setLineDash([4 * dpr, 4 * dpr]); c.lineWidth = 1.2 * dpr; c.beginPath(); c.moveTo(px(x), pz(z)); c.lineTo(px(x + (dx / d) * (d - q.nr)), pz(z + (dz / d) * (d - q.nr))); c.stroke(); c.setLineDash([]); }
+      }
+      const h = s.hold;
+      if (h?.r > 0) {
+        const col = h.fight ? "#fff" : h.team >= 0 ? TEAM_COLORS[h.team] : "#e9e6da";
+        // Off the edge of the small map it stays on the rim, so there is always a direction to go.
+        const lim = S / 2 - 9 * dpr, hx = clamp(px(h.x), S / 2 - lim, S / 2 + lim), hz = clamp(pz(h.z), S / 2 - lim, S / 2 + lim);
+        c.beginPath(); c.arc(px(h.x), pz(h.z), h.r * k, 0, 7); c.globalAlpha = 0.45; c.fillStyle = col; c.fill(); c.globalAlpha = 1; c.lineWidth = 2 * dpr; c.strokeStyle = col; c.stroke();
+        c.beginPath(); c.moveTo(hx, hz - 6 * dpr); c.lineTo(hx + 6 * dpr, hz); c.lineTo(hx, hz + 6 * dpr); c.lineTo(hx - 6 * dpr, hz); c.closePath(); c.fillStyle = col; c.fill(); c.lineWidth = 1.5 * dpr; c.strokeStyle = "#14170f"; c.stroke();
       }
       if (!follow) {
         c.textAlign = "center"; c.font = `600 ${17 * dpr}px ${getComputedStyle(document.body).getPropertyValue("--f-display") || "sans-serif"}`; c.lineWidth = 4 * dpr; c.strokeStyle = "rgba(20,23,15,0.8)"; c.fillStyle = "#f1eee2";

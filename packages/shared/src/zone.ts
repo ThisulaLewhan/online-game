@@ -11,6 +11,8 @@ export const ZONE_STAGES: ZoneStage[] = [
   { wait: 30, shrink: 25, radius: 9, dps: 16 },
   { wait: 20, shrink: 25, radius: 0, dps: 24 },
 ];
+/** How long the whole schedule takes at its normal pace. */
+export const ZONE_SECONDS = ZONE_STAGES.reduce((a, s) => a + s.wait + s.shrink, 0);
 export const ZONE_START_RADIUS = 290;
 
 export interface ZoneCircle { x: number; z: number; r: number }

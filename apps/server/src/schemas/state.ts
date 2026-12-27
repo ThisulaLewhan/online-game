@@ -84,12 +84,25 @@ export const ZoneState = schema({
   until: t.float64().default(0),
 }, "ZoneState");
 
+/** The spot both teams fight over in Hold the zone. */
+export const HoldState = schema({
+  x: t.float32().default(0), y: t.float32().default(0), z: t.float32().default(0),
+  /** 0 when the mode has none */
+  r: t.float32().default(0),
+  /** team that holds it, or -1 */
+  team: t.int8().default(-1),
+  /** both teams are on it, so nobody scores */
+  fight: t.boolean().default(false),
+  /** room time (ms) when it moves */
+  until: t.float64().default(0),
+}, "HoldState");
+
 export const RoomState = schema({
   code: t.string(),
   phase: t.string().default("lobby"),
   map: t.string().default("island"),
   mode: t.string().default("classic"),
-  duration: t.uint8().default(0),
+  duration: t.uint8().default(20),
   target: t.uint8().default(0),
   respawn: t.uint8().default(0),
   area: t.int8().default(0),
@@ -107,6 +120,7 @@ export const RoomState = schema({
   teamB: t.uint16().default(0),
   alive: t.uint8().default(0),
   zone: ZoneState,
+  hold: HoldState,
   players: t.map(PlayerState),
   loot: t.map(LootState),
   /** doors that are open (1) or gone (2), by index; every other one is shut */

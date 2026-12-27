@@ -94,3 +94,9 @@ it("limits a speed hacker to real time", async () => {
   expect(a.left).toBeNull();
   await a.room.leave();
 }, 20000);
+
+it("gives a room made without rules a full set", async () => {
+  const host = await new Bot(URL_, "Host").create({});
+  expect([host.state.mode, host.state.duration]).toEqual(["classic", 20]);
+  await host.room.leave();
+});

@@ -5,11 +5,11 @@ import { Bot, sleep, startServer, until } from "./harness";
 
 const FAST = "http://localhost:2602", REAL = "http://localhost:2603";
 let fast: ChildProcess, real: ChildProcess;
-beforeAll(async () => { [fast, real] = await Promise.all([startServer(2602, { DROPZONE_TIME_SCALE: "0.03" }), startServer(2603)]); }, 20000);
+beforeAll(async () => { [fast, real] = await Promise.all([startServer(2602, { DROPZONE_TIME_SCALE: "0.03" }), startServer(2603, { DROPZONE_TEST: "1" })]); }, 20000);
 afterAll(() => { fast.kill(); real.kill(); });
 
-async function lobby(url: string, n: number, mode: string) {
-  const host = await new Bot(url, "P0").create({ mode, minPlayers: Math.min(n, 2) });
+async function lobby(url: string, n: number, mode: string, more: object = {}) {
+  const host = await new Bot(url, "P0").create({ mode, minPlayers: Math.min(n, 2), ...more });
   const rest = await Promise.all(Array.from({ length: n - 1 }, (_, i) => new Bot(url, `P${i + 1}`).join(host.state.code)));
   rest.forEach((b) => b.room.send("ready", true));
   await until(() => host.others.length === n - 1 && host.others.every((p) => p.ready));
@@ -45,7 +45,7 @@ it.concurrent("six clients fight to one winner and all get the same result", asy
 }, 150000);
 
 it.concurrent("the zone shrinks, hurts, and ends a solo match", async () => {
-  const [a] = await lobby(FAST, 1, "classic");
+  const [a] = await lobby(FAST, 1, "classic", { duration: 15 });
   const radii: number[] = [];
   const loop = setInterval(() => { radii.push(a.state.zone.r); a.input(0, 0); }, 33);
   try { await until(() => a.results.length, 60000, "zone kill"); } finally { clearInterval(loop); }
@@ -64,35 +64,11 @@ it.concurrent("loot goes to exactly one player and ammunition is counted by the 
   a.room.send("pickup", items[0][0]);
   await sleep(150);
   expect(a.state.loot.has(items[0][0])).toBe(true);
-  // glide to the nearest item lying in the open, as a player would, and grab it on the same frame
-  const world = a.world;
-  await until(() => a.ack && b.ack);
-  const open = (t: { x: number; y: number; z: number }) => Math.abs(t.y - world.map.height(t.x, t.z)) < 0.5 && world.raycast(t.x, t.y + 0.5, t.z, 0, 1, 0, 60, false) >= 60
-    && Array.from({ length: 24 }, (_, i) => (i / 24) * Math.PI * 2).every((q) => world.raycast(t.x, t.y + 0.6, t.z, Math.sin(q), 0, Math.cos(q), 5, false) >= 5);
-  const far = (t: { x: number; z: number }) => Math.max(...[a, b].map((p) => Math.hypot(t.x - p.ack!.x, t.z - p.ack!.z)));
-  // rehearse the glide and the walk in the shared physics, so a roof or a tree on the way rules an item out
-  const arrives = (p: Bot, t: { x: number; y: number; z: number }) => {
-    const k = p.ack!, m = { x: k.x, y: k.y, z: k.z, vx: k.vx, vy: k.vy, vz: k.vz, grounded: k.g, mode: k.m, stance: k.c, vault: k.v, cool: k.k, climb: k.l, down: k.d, impact: 0 };
-    for (let i = 0; i < 60 * 40; i++) {
-      const d = Math.hypot(t.x - m.x, t.z - m.z);
-      if (m.mode === 0 && m.grounded && d < 1.5) return Math.abs(m.y - t.y) < 1;
-      world.step(m, d > 1 ? BTN.FWD : 0, Math.atan2(-(t.x - m.x), -(t.z - m.z)));
-    }
-    return false;
-  };
-  const target = items.filter(([, t]) => open(t)).sort((p, q) => far(p[1]) - far(q[1])).find(([, t]) => arrives(a, t) && arrives(b, t))!;
-  expect(target).toBeDefined();
-  const [id, l] = target;
-  const go = (p: Bot) => {
-    if (!p.ack) { p.input(0, 0); return; }
-    const d = Math.hypot(l.x - p.ack.x, l.z - p.ack.z), stuck = p.ack.m === 0 && Math.hypot(p.ack.vx, p.ack.vz) < 0.7;
-    p.input(d > 1 ? BTN.FWD | (stuck ? BTN.JUMP | (Math.floor(Date.now() / 1000) % 2 ? BTN.LEFT : BTN.RIGHT) : 0) : 0, Math.atan2(-(l.x - p.ack.x), -(l.z - p.ack.z)));
-  };
-  const loop = setInterval(() => { go(a); go(b); }, 33);
-  await until(() => a.ack?.m === 0 && b.ack?.m === 0, 40000, "both landed");
-  const close = (p: Bot) => p.ack!.m === 0 && p.ack!.g && Math.abs(l.y - p.ack!.y) < 1 && Math.hypot(l.x - p.ack!.x, l.z - p.ack!.z) < 2;
-  await until(() => close(a) && close(b), 30000, "both at the item");
-  clearInterval(loop);
+  // both stand over the same thing, one that nobody picks up by accident, and grab it on the same frame
+  const p = a.world.map.pois[0], x = p.x + 4, z = p.z + 13, y = a.world.map.height(x, z), had = new Set(a.state.loot.keys());
+  b.test({ at: [x + 0.8, y, z] }); a.test({ at: [x - 0.8, y, z], loot: ["fuelcan", 1, x, y, z] });
+  let id = ""; await until(() => { for (const [k, l] of a.state.loot) if (!had.has(k) && l.kind === "fuelcan") id = k; return id; });
+  await sleep(400); expect(a.state.loot.has(id)).toBe(true);
   a.picked = []; b.picked = [];
   a.room.send("pickup", id); b.room.send("pickup", id);
   await until(() => a.picked.length && b.picked.length);

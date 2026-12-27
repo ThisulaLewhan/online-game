@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { sfx } from "@/game/audio";
-import { useCanFullscreen } from "@/lib/device";
+import { useCanFullscreen, useInstallKind } from "@/lib/device";
 import { useGame } from "@/stores/game";
 
 export const SLOT_COLORS = ["#d9813a", "#6f9fc2", "#a9bf5c", "#c9594a", "#c7b36b", "#9a86b8"];
@@ -26,6 +26,18 @@ export function Sheet({ title, onBack, children, wide }: { title: string; onBack
       </header>
       {children}
     </section>
+  );
+}
+
+/** How to put the game on the phone's home screen. Shows nothing on computers or once it is installed. */
+export function InstallTip({ className = "" }: { className?: string }) {
+  const kind = useInstallKind();
+  if (!kind) return null;
+  return (
+    <p className={`border-l-4 border-ember bg-ink/70 px-3 py-2 leading-snug ${className}`} data-testid="install">
+      <b className="block font-display text-lg font-semibold leading-tight">Install on your phone</b>
+      {kind === "ios" ? "In Safari, tap Share, then Add to Home Screen." : "In Chrome, tap the \u22ee menu, then Add to Home screen."}
+    </p>
   );
 }
 

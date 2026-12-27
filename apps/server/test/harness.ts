@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { Client, type Room } from "@colyseus/sdk";
 import {
-  BTN, ROOM_NAME, getWorld, shotOrigin,
+  BTN, MODES, ROOM_NAME, getWorld, shotOrigin,
   type AckMsg, type InputTuple, type InvMsg, type KillMsg, type ResultMsg, type ShotMsg,
 } from "@dropzone/shared";
 
@@ -89,7 +89,7 @@ export class Bot {
     if (!a || !me?.alive) return;
     // Doors in the way get opened, as a person would.
     if (a.m === 0 && Math.random() < 0.15) this.world.map.doors.forEach((d, i) => { if (Math.hypot(d.x - a.x, d.z - a.z) < 1.6 && Math.abs(d.y - a.y) < 1 && !this.state.doors.has(String(i))) this.use("door", i); });
-    const foes = this.others.filter((p) => p.alive && !((this.state.mode === "tdm" || this.state.mode === "squads") && p.team === me.team));
+    const foes = this.others.filter((p) => p.alive && !(MODES[this.state.mode as "tdm"].teams && p.team === me.team));
     if (a.m !== 0 || !foes.length) { this.input(Math.hypot(meet[0] - a.x, meet[1] - a.z) > 3 ? BTN.FWD : 0, Math.atan2(-(meet[0] - a.x), -(meet[1] - a.z))); return; }
     const f = foes.sort((p, q) => Math.hypot(p.x - a.x, p.z - a.z) - Math.hypot(q.x - a.x, q.z - a.z))[0];
     const yaw = Math.atan2(-(f.x - a.x), -(f.z - a.z)), dist = Math.hypot(f.x - a.x, f.z - a.z);

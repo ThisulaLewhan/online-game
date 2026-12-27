@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { AMMO, ARMOR_VALUE, DOWN_HP, MAPS, MAX_HP, MODES, WEAPONS, type AmmoId, type DropWhat, type InvMsg, type KillMsg } from "@dropzone/shared";
+import { AMMO, ARMOR_VALUE, DOWN_HP, MAPS, MAX_CANS, MAX_FRAGS, MAX_HP, MAX_MEDKITS, MAX_SMOKES, MODES, TEAM_NAMES, WEAPONS, type AmmoId, type DropWhat, type InvMsg, type KillMsg } from "@dropzone/shared";
 import { BAG, input } from "@/game/systems/input";
 import { session } from "@/game/systems/session";
 import { usePortrait, useTouch } from "@/lib/device";
@@ -9,6 +9,7 @@ import { net } from "@/lib/net";
 import { useGame, type Feed, type Hud as HudState } from "@/stores/game";
 import { useSettings } from "@/stores/settings";
 import { SettingsForm } from "../screens/SettingsScreen";
+import { TEAM_COLORS } from "../screens/MatchSetup";
 import { Btn, FullscreenBtn, TurnPhone, clock } from "../ui";
 import { Icon } from "./icons";
 import { ItemImage, PickupCard, Taken } from "./items";
@@ -29,7 +30,7 @@ export default function Hud() {
   const touch = useTouch(), portrait = usePortrait();
   const board = useGame((s) => s.board), bag = useGame((s) => s.bag);
   const alive = !dead, mode = MODES[hud.mode], royale = mode.royale;
-  if (touch && portrait) return <TurnPhone text="DROPZONE is played in landscape. The match is running." />;
+  if (touch && portrait) return <TurnPhone text="DropZone is played in landscape. The match is running." />;
   const driving = hud.ride?.seat === 0;
   return (
     <div className="hud-shadow pointer-events-none absolute inset-0 z-10 font-display">
@@ -53,8 +54,16 @@ export default function Hud() {
             </>
           )}
         </div>
+        {hud.hold && (
+          <p className="mt-1 flex items-center gap-2 bg-ink/70 py-0.5 pl-1 pr-3 text-lg font-semibold tabular-nums touch:text-sm" data-testid="hold">
+            <i className="h-5 w-2 touch:h-4" style={{ background: hud.hold.fight ? "#fff" : hud.hold.team >= 0 ? TEAM_COLORS[hud.hold.team] : "#6b705f" }} />
+            {hud.hold.fight ? "Contested" : hud.hold.team >= 0 ? `${TEAM_NAMES[hud.hold.team]} holds it` : "Nobody holds it"}
+            {hud.hold.far > 0 && <span className="flex items-center gap-1"><svg viewBox="0 0 12 12" className="size-3.5" style={{ rotate: `${-hud.hold.turn}rad` }} aria-hidden><path d="M6 0l4.500 11L6 8.500 1.500 11z" fill="currentColor" /></svg>{hud.hold.far} m</span>}
+            <span className="font-medium text-ash">moves in {clock(Math.ceil(hud.hold.left))}</span>
+          </p>
+        )}
         <span className="mt-1 text-lg font-semibold tabular-nums touch:hidden">{POINTS[Math.round(hud.heading / 45) % 8]} {hud.heading}°</span>
-        {hud.outside && alive && <p className="mt-2 bg-blood/85 px-4 py-1 text-xl font-semibold touch:mt-1 touch:px-3 touch:py-0.5 touch:text-base" role="alert">{!royale ? "You are leaving the arena. Turn back." : touch ? "Outside the safe zone. Follow the dotted line." : "You are outside the safe zone. Follow the dotted line on the map."}</p>}
+        {hud.outside && alive && <p className="mt-2 bg-blood/85 px-4 py-1 text-xl font-semibold touch:mt-1 touch:px-3 touch:py-0.5 touch:text-base" role="alert">{!royale ? "Edge of the arena. Turn back or lose health." : "Outside the safe zone. Follow the line on the map."}</p>}
         {hud.fallen.map((p) => <p key={p.name} className="mt-1 flex items-center gap-2 bg-ink/70 px-3 py-0.5 text-lg font-semibold text-ember touch:text-sm" data-testid="fallen"><Icon id="heal" className="size-5 touch:size-4" />{p.name} is down, {p.far} m away</p>)}
       </div>
 
@@ -180,6 +189,7 @@ function Dash({ hud, touch }: { hud: HudState; touch: boolean }) {
 }
 
 const BAG_NAME: Partial<Record<DropWhat, string>> = { medkit: "Med kits", frag: "Frag grenades", smoke: "Smoke grenades", fuelcan: "Fuel cans" };
+const BAG_MAX: Partial<Record<DropWhat, number>> = { medkit: MAX_MEDKITS, frag: MAX_FRAGS, smoke: MAX_SMOKES, fuelcan: MAX_CANS };
 /** Everything carried. On a keyboard the numbers drop things, so the mouse stays on the fight. */
 function Bag({ inv, hud, touch, royale }: { inv: InvMsg; hud: HudState; touch: boolean; royale: boolean }) {
   const can = royale && !hud.ride;
@@ -187,7 +197,7 @@ function Bag({ inv, hud, touch, royale }: { inv: InvMsg; hud: HudState; touch: b
   const rows = BAG.map((what, i) => {
     if (what === "slot0" || what === "slot1") { const s = inv.slots[what === "slot0" ? 0 : 1]; return s && s.w !== "fists" ? { what, i, pic: s.w as string, name: WEAPONS[s.w].name, n: `${s.mag} loaded` } : null; }
     if (what === "vest" || what === "helmet") { const v = what === "vest" ? hud.armor : hud.helmet, lv = what === "vest" ? hud.vestLevel : hud.lidLevel; return v > 0 && lv ? { what, i, pic: `${what}${lv}`, name: `${lv === 2 ? "Heavy" : "Light"} ${what}`, n: `${v} left` } : null; }
-    return count[what] ? { what, i, pic: what as string, name: BAG_NAME[what]!, n: `x${count[what]}` } : null;
+    return count[what] ? { what, i, pic: what as string, name: BAG_NAME[what]!, n: `${count[what]} of ${BAG_MAX[what]}` } : null;
   }).filter((r) => r !== null);
   const ammo = (Object.keys(AMMO) as AmmoId[]).filter((k) => inv.ammo[k] > 0);
   return (
@@ -204,7 +214,7 @@ function Bag({ inv, hud, touch, royale }: { inv: InvMsg; hud: HudState; touch: b
           </li>
         ))}
       </ul>
-      {ammo.length > 0 && <p className="mt-2 text-base leading-snug text-ash">{ammo.map((k) => `${AMMO[k].name}: ${inv.ammo[k]}`).join(", ")}</p>}
+      {ammo.length > 0 && <p className="mt-2 text-base leading-snug text-ash">{ammo.map((k) => `${AMMO[k].name}: ${inv.ammo[k]} of ${AMMO[k].max}`).join(", ")}</p>}
       {!royale && <p className="mt-2 text-base text-ash">Everyone starts with this kit, so nothing can be dropped.</p>}
     </div>
   );

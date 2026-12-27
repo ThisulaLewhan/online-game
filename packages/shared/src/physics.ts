@@ -12,6 +12,8 @@ const JUMP_V = 6.5;
 const VAULT_MAX = 2.05, VAULT_AIR = 1.5, VAULT_S = 0.6;
 /** Metres per second on a ladder, and how close to it a hand has to be. */
 const CLIMB_V = 2.7, REACH = 0.62;
+/** Distance from the rungs at which a climber is clear of the wall behind them. */
+const EDGE = 0.22;
 /** Pause between landing and the next jump, so holding the key does not bounce. */
 const JUMP_PAUSE = 0.14;
 /** Water is waist deep at most: nobody drowns, they just wade. */
@@ -170,6 +172,24 @@ export class World {
     return null;
   }
 
+  /** The ladder whose top someone on a roof is walking off: they turn around and climb down instead of falling. */
+  private brink(s: MoveState, wx: number, wz: number) {
+    for (const l of this.map.ladders) {
+      if (Math.abs(l.x - s.x) > 1.6 || Math.abs(l.z - s.z) > 1.6 || s.y < l.y1 - 1.3 || s.y > l.y1 + 0.3 || l.y1 - l.y0 < 2) continue;
+      const dx = s.x - l.x, dz = s.z - l.z, out = dx * l.nx + dz * l.nz, along = Math.abs(dx * l.nz - dz * l.nx);
+      if (out > -1.25 && out < EDGE && along < 0.6 && wx * l.nx + wz * l.nz > 0.6) return l;
+    }
+    return null;
+  }
+  /** The ladder someone is swinging a leg over to, on the inside of its top. */
+  private over(s: MoveState) {
+    return this.map.ladders.find((l) => {
+      if (Math.abs(l.x - s.x) > 1.7 || Math.abs(l.z - s.z) > 1.7 || s.y < l.y1 - 1.4 || s.y > l.y1 + 0.4) return false;
+      const dx = s.x - l.x, dz = s.z - l.z;
+      return dx * l.nx + dz * l.nz < EDGE && Math.abs(dx * l.nz - dz * l.nx) < 0.7;
+    }) ?? null;
+  }
+
   /** Height of something ahead that can be climbed over or through, or null. */
   private ledge(s: MoveState, wx: number, wz: number): number | null {
     const own = this.groundAt(s.x, s.z, s.y + 0.1), max = s.y + (s.grounded ? VAULT_MAX : VAULT_AIR);
@@ -304,6 +324,9 @@ export class World {
     const dt = STEP_DT;
     s.impact = 0;
     if (s.down) buttons = (buttons & (BTN.FWD | BTN.BACK | BTN.LEFT | BTN.RIGHT)) | BTN.PRONE;
+    // On a ladder, crouching means sliding down, not letting go.
+    const slide = s.climb && !!(buttons & (BTN.CROUCH | BTN.PRONE));
+    if (s.climb) buttons &= ~(BTN.CROUCH | BTN.PRONE | BTN.AIM);
     const f = (buttons & BTN.FWD ? 1 : 0) - (buttons & BTN.BACK ? 1 : 0);
     const r = (buttons & BTN.RIGHT ? 1 : 0) - (buttons & BTN.LEFT ? 1 : 0);
     const sy = Math.sin(yaw), cy = Math.cos(yaw);
@@ -331,16 +354,25 @@ export class World {
       // Nobody stands up into a ceiling: they stay low until there is room.
       if (next >= s.stance || !this.blocked(s.x, s.z, PLAYER_RADIUS * 0.97, s.y + heightOf(s.stance) - 0.01, s.y + heightOf(next))) s.stance = next;
     }
+    const edge = s.mode !== MODE.GROUND || s.down || s.vault ? null : s.climb ? this.over(s) : s.grounded && s.stance < 0.6 && wl > 0 ? this.brink(s, wx, wz) : null;
+    if (edge) {
+      // Up and over the low wall, then onto the rungs. Nothing is in the way: hands and feet go over it.
+      const out = (s.x - edge.x) * edge.nx + (s.z - edge.z) * edge.nz, rise = edge.y1 + 0.02 - s.y, go = s.y > edge.y1 - 0.3 || out < -0.75 ? 2.2 * dt : 0.6 * dt, k = Math.min(1, 9 * dt);
+      s.climb = true; s.grounded = false; s.vx = s.vz = 0; s.vy = 0;
+      s.x += (edge.x + edge.nx * out - s.x) * k + edge.nx * go; s.z += (edge.z + edge.nz * out - s.z) * k + edge.nz * go;
+      s.y += clamp(rise, -3.4 * dt, 3.4 * dt);
+      return;
+    }
     const lad = s.mode === MODE.GROUND && !s.down && !s.vault && s.stance < 0.6 ? this.ladder(s) : null;
     if (lad) {
-      const toward = -(wx * lad.nx + wz * lad.nz), up = toward > 0.3 && s.y < lad.y1 - 0.02, down = toward < -0.3 && !s.grounded;
+      const toward = -(wx * lad.nx + wz * lad.nz), up = toward > 0.3 && (s.climb || s.y < lad.y1 - 0.02), down = !up && (toward < -0.3 || slide) && !s.grounded;
       if (buttons & BTN.JUMP && s.climb) { s.climb = false; s.vx = lad.nx * 3; s.vz = lad.nz * 3; s.cool = 0.3; }
       else if (up || (down && (s.climb || s.vy < 0)) || (s.climb && !s.grounded)) {
         // Hand over hand: drawn to the middle of the rungs, and nothing else moves the player.
         const k = Math.min(1, 9 * dt), h = heightOf(s.stance), y0 = s.y;
         s.climb = true; s.grounded = false; s.vx = s.vz = 0;
         s.x += (lad.x + lad.nx * 0.36 - s.x) * k; s.z += (lad.z + lad.nz * 0.36 - s.z) * k;
-        s.vy = up ? CLIMB_V : down ? -CLIMB_V : 0;
+        s.vy = up ? CLIMB_V : down ? (slide ? -1.7 : -1) * CLIMB_V : 0;
         this.pushOut(s, h);
         s.y = Math.min(s.y + s.vy * dt, this.ceiling(s.x, s.z, y0 + h, y0 + h + 0.1) - h);
         const g = this.groundAt(s.x, s.z, y0 + STEP_HEIGHT);

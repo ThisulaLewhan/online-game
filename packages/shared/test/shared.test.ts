@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   DOOR, THROWS, VEHICLES, VEHICLE_IDS, blastAt, canReach, driveSpeed, driveStep, exposure, nadeStep, newDrive, newHull, seatAt, setHull, smoked, throwFrom,
-  SIGHTS, stepSight, zoomFov, BTN, GUNS, MODE, MODES, World, allowedGuns, damageAt, defaultSettings, mergeSettings, ZONE_STAGES, buildMap, dropPoint, makeRng, newMoveState, pelletDirs, planZones, rayPlayer, MAPS, MAP_IDS, MAX_HP, getWorld, heightOf, stanceOf, FLAG, CROUCH_HEIGHT, WEAPONS, zoneAt, PLAYER_RADIUS, CELL, GRID_N, MAP_HALF,
+  SIGHTS, stepSight, zoomFov, BTN, GUNS, MODE, MODES, World, allowedGuns, damageAt, defaultSettings, mergeSettings, ZONE_SECONDS, ZONE_STAGES, zonePace, buildMap, dropPoint, makeRng, newMoveState, pelletDirs, planZones, rayPlayer, MAPS, MAP_IDS, MAX_HP, getWorld, heightOf, stanceOf, FLAG, CROUCH_HEIGHT, WEAPONS, zoneAt, PLAYER_RADIUS, CELL, GRID_N, MAP_HALF,
 } from "../src";
 
 const map = buildMap();
@@ -29,7 +29,9 @@ describe.each(MAP_IDS)("%s", (id) => {
   const w = getWorld(id), m = w.map;
   it("is populated and named", () => {
     process.stderr.write(JSON.stringify({ id, boxes: m.boxes.length, solid: w.boxes.length, trees: m.trees.length, rocks: m.rocks.length, bushes: m.bushes.length, tall: m.tall.length, loot: m.lootSpots.length, top: Math.round(m.top) }) + "\n");
-    expect(m.lootSpots.length).toBeGreaterThan(180);
+    expect(m.lootSpots.length).toBeGreaterThan(130);
+    // items belong indoors
+    for (const s of m.lootSpots) expect(w.raycast(s.x, s.y + 1.5, s.z, 0, 1, 0, 14, false), `${s.x.toFixed(0)},${s.z.toFixed(0)}`).toBeLessThan(14);
     expect(m.doors.length).toBeGreaterThan(50); expect(m.ladders.length).toBeGreaterThan(0); expect(m.parks.length).toBeGreaterThan(20);
     expect(m.pois.map((p) => p.name)).toEqual(MAPS[id].areas);
     expect(m.bushes.length + m.tall.length).toBeGreaterThan(150);
@@ -226,6 +228,12 @@ describe("weapons and modes", () => {
   it("starts every mode from settings that survive validation", () => {
     for (const m of Object.values(MODES)) { const d = defaultSettings(m.id); expect(mergeSettings(d, d)).toEqual(d); expect(allowedGuns(d).length).toBeGreaterThan(0); }
   });
+  it("closes the classic zone in the 15 to 25 minutes the host picked", () => {
+    const d = defaultSettings("classic"); expect(d.duration).toBe(20); expect(MODES.classic.teams).toBe(true);
+    for (const duration of [15, 20, 25]) { const s = mergeSettings(d, { duration }); expect(s.duration).toBe(duration); expect((zonePace(s) * ZONE_SECONDS) / 60).toBeCloseTo(duration, 6); }
+    expect(mergeSettings(d, { duration: 5 }).duration).toBe(20);
+    expect(mergeSettings(defaultSettings("hold"), { target: 150 }).target).toBe(150); expect(mergeSettings(defaultSettings("hold"), { target: 0 }).target).toBe(100);
+  });
   it("keeps the area inside whichever map is chosen", () => {
     const d = { ...defaultSettings("ffa"), area: 6 };
     expect(mergeSettings(d, { map: "urban" })).toMatchObject({ map: "urban", area: 0 });
@@ -249,6 +257,13 @@ describe("sights", () => {
       const z = w.sights.map((s) => SIGHTS[s].zoom); expect(z, w.id).toEqual([...z].sort((a, b) => a - b));
     }
     expect(WEAPONS.sniper.sights).toEqual(["x4", "x6", "x8"]); expect(WEAPONS.scout.sights).toContain("x4");
+  });
+  it("keeps long scopes to marksmen, short ones to other guns, and pistols without", () => {
+    for (const w of Object.values(WEAPONS)) {
+      const top = Math.max(...w.sights.map((s) => SIGHTS[s].zoom));
+      if (w.cls === "pistol") expect(w.sights).toEqual(["iron"]);
+      else expect(top, w.id).toBeLessThanOrEqual(w.cls === "sniper" ? 8 : w.cls === "dmr" ? 4 : 2);
+    }
   });
   it("magnifies by the number on the scope", () => {
     const half = (deg: number) => Math.tan((deg * Math.PI) / 360);
@@ -282,6 +297,17 @@ describe("doors and ladders", () => {
       const s = newMoveState(l.x + l.nx * 0.55, l.y0 + 0.3, l.z + l.nz * 0.55); s.y = w.groundAt(s.x, s.z, l.y0 + 1.2); s.grounded = true;
       let k = 0; for (; k < 60 * 7 && !(s.grounded && s.y > l.y1 - 1); k++) w.step(s, BTN.FWD, Math.atan2(l.nx, l.nz));
       expect(s.y, `${w.map.id} ${l.x.toFixed(0)},${l.z.toFixed(0)}`).toBeGreaterThan(l.y1 - 1); expect(s.grounded).toBe(true);
+    }
+  });
+  it("lets people climb down every ladder from the roof, forwards or backwards, without a fall", () => {
+    for (const w of all) for (const l of w.map.ladders) for (const back of [false, true]) for (const extra of [0, BTN.CROUCH]) {
+      const wall = Math.atan2(l.nx, l.nz), s = newMoveState(l.x + l.nx * 0.55, 0, l.z + l.nz * 0.55); s.y = w.groundAt(s.x, s.z, l.y0 + 1.2); s.grounded = true;
+      for (let k = 0; k < 420 && !(s.grounded && s.y > l.y1 - 1); k++) w.step(s, BTN.FWD, wall);
+      for (let k = 0; k < 20; k++) w.step(s, BTN.FWD, wall);
+      let hard = 0, on = false, k = 0;
+      // Crouching only once on the rungs: it slides down instead of letting go.
+      for (; k < 480 && !(on && s.grounded); k++) { w.step(s, (back ? BTN.BACK : BTN.FWD) | (on ? extra : 0), back ? wall : wall + Math.PI); on ||= s.climb; hard = Math.max(hard, s.impact); }
+      expect(on && s.grounded && s.y < l.y0 + 1.3 && hard < 1, `${w.map.id} ${l.x.toFixed(0)},${l.z.toFixed(0)} ${back} ${extra}`).toBe(true);
     }
   });
 });

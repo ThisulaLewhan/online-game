@@ -22,7 +22,7 @@ function CopyBtn({ text, children }: { text: string; children: string }) {
 
 /** Phones share through their own sheet, straight into a chat. */
 function ShareBtn({ url }: { url: string }) {
-  return <Btn className="flex-1" onClick={() => void navigator.share({ title: "DROPZONE", text: "Join my DROPZONE room", url }).catch(() => {})}>Share link</Btn>;
+  return <Btn className="flex-1" onClick={() => void navigator.share({ title: "DropZone", text: "Join my DropZone room", url }).catch(() => {})}>Share link</Btn>;
 }
 
 export default function Lobby() {

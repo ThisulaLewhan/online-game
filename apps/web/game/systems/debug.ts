@@ -5,11 +5,13 @@ import { net } from "@/lib/net";
 import { useGame } from "@/stores/game";
 import { useSettings } from "@/stores/settings";
 import type { Engine } from "../engine";
+import { Soldier } from "../characters/soldier";
 import { guns, itemGeo } from "../weapons/models";
 import { input } from "./input";
+import { THEMES } from "../world/themes";
 import { session } from "./session";
 
 /** Test hooks: loaded in development or with ?debug in the address bar. The server still validates everything. */
 export function expose(gl: WebGLRenderer, scene: Scene, camera: Camera, engine: Engine) {
-  (window as unknown as { __dz: unknown }).__dz = { gl, scene, camera, engine, net, session, input, item: (k: string) => (isWeapon(k) ? guns()[k].geo : itemGeo(k)), three: THREE, guns: GUNS, game: useGame, settings: useSettings };
+  (window as unknown as { __dz: unknown }).__dz = { gl, scene, camera, engine, net, session, input, item: (k: string) => (isWeapon(k) ? guns()[k].geo : itemGeo(k)), three: THREE, Soldier, themes: THEMES, guns: GUNS, game: useGame, settings: useSettings };
 }

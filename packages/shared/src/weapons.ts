@@ -81,24 +81,20 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
   rifle: {
     id: "rifle", name: "M416", kind: "Assault rifle", cls: "assault", damage: 24, pellets: 1, headMult: 1.8, interval: 86, auto: true,
     mag: 30, reloadMs: 2100, ammo: "ammo556", range: 420, hipSpread: 2.3 * deg, aimSpread: 0.28 * deg,
-    falloffStart: 90, falloffEnd: 240, falloffMin: 0.6, kick: 0.0104, sights: ["reddot", "holo", "x2", "x4", "x6"], sight: "reddot",
-  },
+    falloffStart: 90, falloffEnd: 240, falloffMin: 0.6, kick: 0.0104, sights: ["reddot", "holo", "x2"], sight: "reddot" },
   // slower than the M416, but steadier and it hits a little harder
   scar: {
     id: "scar", name: "SCAR-L", kind: "Assault rifle", cls: "assault", damage: 27.5, pellets: 1, headMult: 1.8, interval: 100, auto: true,
     mag: 30, reloadMs: 2350, ammo: "ammo556", range: 430, hipSpread: 2.6 * deg, aimSpread: 0.22 * deg,
-    falloffStart: 110, falloffEnd: 270, falloffMin: 0.65, kick: 0.0088, sights: ["reddot", "holo", "x2", "x4"], sight: "holo",
-  },
+    falloffStart: 110, falloffEnd: 270, falloffMin: 0.65, kick: 0.0088, sights: ["reddot", "holo", "x2"], sight: "holo" },
   ak: {
     id: "ak", name: "AKM", kind: "Assault rifle", cls: "assault", damage: 33, pellets: 1, headMult: 1.8, interval: 108, auto: true,
     mag: 30, reloadMs: 2600, ammo: "ammo762", range: 420, hipSpread: 3 * deg, aimSpread: 0.48 * deg,
-    falloffStart: 80, falloffEnd: 220, falloffMin: 0.6, kick: 0.0195, sights: ["iron", "reddot", "holo", "x2"], sight: "iron",
-  },
+    falloffStart: 80, falloffEnd: 220, falloffMin: 0.6, kick: 0.0195, sights: ["iron", "reddot", "holo", "x2"], sight: "iron" },
   smg: {
     id: "smg", name: "MP5", kind: "Submachine gun", cls: "smg", damage: 21, pellets: 1, headMult: 1.6, interval: 75, auto: true,
     mag: 30, reloadMs: 1950, ammo: "ammo9", range: 220, hipSpread: 1.8 * deg, aimSpread: 0.6 * deg,
-    falloffStart: 32, falloffEnd: 110, falloffMin: 0.5, kick: 0.0058, sights: ["iron", "reddot", "holo", "x2"], sight: "holo",
-  },
+    falloffStart: 32, falloffEnd: 110, falloffMin: 0.5, kick: 0.0058, sights: ["iron", "reddot", "holo"], sight: "holo" },
   pdw: {
     id: "pdw", name: "UZI", kind: "Submachine gun", cls: "smg", damage: 16.8, pellets: 1, headMult: 1.6, interval: 50, auto: true,
     mag: 25, reloadMs: 1700, ammo: "ammo9", range: 170, hipSpread: 2.3 * deg, aimSpread: 1.1 * deg,
@@ -117,23 +113,19 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
   pistol: {
     id: "pistol", name: "Glock 17", kind: "Pistol", cls: "pistol", damage: 24, pellets: 1, headMult: 1.8, interval: 135, auto: false,
     mag: 17, reloadMs: 1450, ammo: "ammo9", range: 160, hipSpread: 1.5 * deg, aimSpread: 0.5 * deg,
-    falloffStart: 25, falloffEnd: 80, falloffMin: 0.5, kick: 0.015, sights: ["iron", "reddot"], sight: "iron",
-  },
+    falloffStart: 25, falloffEnd: 80, falloffMin: 0.5, kick: 0.015, sights: ["iron"], sight: "iron" },
   magnum: {
     id: "magnum", name: "Desert Eagle", kind: "Heavy pistol", cls: "pistol", damage: 56, pellets: 1, headMult: 1.9, interval: 330, auto: false,
     mag: 7, reloadMs: 1950, ammo: "ammo50", range: 190, hipSpread: 2.1 * deg, aimSpread: 0.42 * deg,
-    falloffStart: 30, falloffEnd: 100, falloffMin: 0.55, kick: 0.044, sights: ["iron", "reddot"], sight: "iron",
-  },
+    falloffStart: 30, falloffEnd: 100, falloffMin: 0.55, kick: 0.044, sights: ["iron"], sight: "iron" },
   lmg: {
     id: "lmg", name: "M249", kind: "Light machine gun", cls: "lmg", damage: 23, pellets: 1, headMult: 1.6, interval: 75, auto: true,
     mag: 100, reloadMs: 5400, ammo: "ammo556", range: 420, hipSpread: 3.9 * deg, aimSpread: 0.6 * deg,
-    falloffStart: 90, falloffEnd: 240, falloffMin: 0.65, kick: 0.0095, sights: ["iron", "reddot", "holo", "x2", "x4"], sight: "iron",
-  },
+    falloffStart: 90, falloffEnd: 240, falloffMin: 0.65, kick: 0.0095, sights: ["iron", "reddot", "holo", "x2"], sight: "iron" },
   dmr: {
     id: "dmr", name: "SKS", kind: "Marksman rifle", cls: "dmr", damage: 50, pellets: 1, headMult: 1.9, interval: 260, auto: false,
     mag: 10, reloadMs: 2700, ammo: "ammo762", range: 500, hipSpread: 3.6 * deg, aimSpread: 0.13 * deg,
-    falloffStart: 160, falloffEnd: 400, falloffMin: 0.75, kick: 0.023, sights: ["iron", "x2", "x4", "x6"], sight: "x4",
-  },
+    falloffStart: 160, falloffEnd: 400, falloffMin: 0.75, kick: 0.023, sights: ["iron", "x2", "x4"], sight: "x4" },
   scout: {
     id: "scout", name: "Kar98k", kind: "Bolt-action rifle", cls: "sniper", damage: 84, pellets: 1, headMult: 2.2, interval: 1350, auto: false,
     mag: 5, reloadMs: 3100, ammo: "ammo762", range: 560, hipSpread: 4 * deg, aimSpread: 0.05 * deg,
@@ -147,11 +139,11 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
 };
 
 export const AMMO: Record<AmmoId, { name: string; pickup: number; max: number }> = {
-  ammo556: { name: "5.56 mm", pickup: 30, max: 180 },
-  ammo762: { name: "7.62 mm", pickup: 20, max: 120 },
-  ammo9: { name: "9 mm", pickup: 35, max: 210 },
-  ammo50: { name: ".50 AE", pickup: 14, max: 56 },
-  shells: { name: "12 gauge", pickup: 8, max: 40 },
+  ammo556: { name: "5.56 mm", pickup: 30, max: 300 },
+  ammo762: { name: "7.62 mm", pickup: 20, max: 200 },
+  ammo9: { name: "9 mm", pickup: 35, max: 300 },
+  ammo50: { name: ".50 AE", pickup: 14, max: 84 },
+  shells: { name: "12 gauge", pickup: 8, max: 80 },
 };
 
 export const GUNS = (Object.keys(WEAPONS) as WeaponId[]).filter((k): k is GunId => k !== "fists");

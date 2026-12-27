@@ -1,6 +1,6 @@
 import type { ChildProcess } from "node:child_process";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { ARMOR_VALUE, BOOMS, BTN, DOWN_HP, FLAG, MAX_HP, REVIVE_HP, VEHICLES } from "@dropzone/shared";
+import { AMMO, ARMOR_VALUE, BOOMS, BTN, DOWN_HP, FLAG, HOLD_RADIUS, MAX_HP, MAX_MEDKITS, REVIVE_HP, VEHICLES } from "@dropzone/shared";
 import { Bot, sleep, startServer, until } from "./harness";
 
 const URL_ = "http://localhost:2611";
@@ -53,11 +53,11 @@ it.concurrent("never hands out an item through a floor or a wall", async () => {
   const pair = map.lootSpots.flatMap((s) => map.lootSpots.filter((q) => q.y - s.y > 2.5 && q.y - s.y < 3.6 && Math.hypot(q.x - s.x, q.z - s.z) < 0.4).map((q) => [s, q]))[0];
   expect(pair).toBeDefined();
   const [low, high] = pair, before = new Set(a.state.loot.keys());
-  a.test({ at: [low.x, low.y, low.z], loot: ["medkit", 1, high.x, high.y, high.z] });
-  let id = ""; await until(() => { for (const [k, l] of a.state.loot) if (!before.has(k) && l.kind === "medkit" && Math.abs(l.y - high.y) < 0.4) id = k; return id; });
-  a.room.send("pickup", id); await until(() => a.picked.length); expect(a.picked[0].why).toBe("Out of reach"); expect(a.state.loot.has(id)).toBe(true);
+  a.test({ at: [low.x, low.y, low.z], loot: ["fuelcan", 1, high.x, high.y, high.z] });
+  let id = ""; await until(() => { for (const [k, l] of a.state.loot) if (!before.has(k) && l.kind === "fuelcan" && Math.abs(l.y - high.y) < 0.4) id = k; return id; });
+  a.room.send("pickup", id); await until(() => a.picked.some((p) => p.why)); expect(a.picked.find((p) => p.why).why).toBe("Out of reach"); expect(a.state.loot.has(id)).toBe(true);
   a.test({ at: [high.x, high.y, high.z] }); await sleep(120);
-  a.room.send("pickup", id); await until(() => a.picked.length > 1); expect(a.picked[1].kind).toBe("medkit");
+  a.room.send("pickup", id); await until(() => a.picked.some((p) => p.kind === "fuelcan"));
   await leave(all);
 }, 30000);
 
@@ -66,12 +66,13 @@ it.concurrent("shows worn armour to others, keeps its wear when dropped", async 
   const mine = () => b.state.players.get(id);
   a.test({ at, loot: ["vest2", 90, at[0] + 0.5, at[1], at[2]] }); await sleep(150);
   const find = (kind: string, n?: number) => [...a.state.loot.entries()].find(([, l]: any) => l.kind === kind && Math.hypot(l.x - a.me.x, l.z - a.me.z) < 2.4 && (n === undefined || l.n === n))?.[0];
-  await until(() => find("vest2", 90)); a.room.send("pickup", find("vest2", 90));
   await until(() => mine().vest === 2 && mine().armor === 90, 2000, "heavy vest seen by the other player");
   a.test({ loot: ["vest1", ARMOR_VALUE.vest1, at[0], at[1], at[2] + 0.6] }); await until(() => find("vest1"));
   a.room.send("pickup", find("vest1")); await until(() => a.picked.some((p) => p.why)); expect(mine().vest).toBe(2);
-  a.room.send("drop", "vest"); await until(() => mine().vest === 0 && mine().armor === 0, 2000, "vest gone"); await until(() => find("vest2", 90), 2000, "worn vest on the ground");
-  a.room.send("pickup", find("vest1")); await until(() => mine().vest === 1);
+  a.room.send("drop", "vest"); await until(() => find("vest2", 90), 2000, "worn vest on the ground");
+  // the lighter one is better than nothing, so it goes on by itself; what was thrown away stays there until asked for
+  await until(() => mine().vest === 1, 2000, "light vest"); await sleep(400); expect(find("vest2", 90)).toBeTruthy(); expect(mine().vest).toBe(1);
+  a.room.send("pickup", find("vest2", 90)); await until(() => mine().vest === 2, 2000, "heavy vest again");
   await leave(all);
 }, 30000);
 
@@ -140,7 +141,7 @@ it.concurrent("shields people from a blast behind a wall", async () => {
 }, 30000);
 
 it.concurrent("knocks, bleeds, revives and finally eliminates in team modes", async () => {
-  const all = await match(4, "squads", [0, 0, 1, 1]), [a, mate, foe, foe2] = all, at = yard(a), id = a.room.sessionId;
+  const all = await match(4, "classic", [0, 0, 1, 1]), [a, mate, foe, foe2] = all, at = yard(a), id = a.room.sessionId;
   a.test({ at }); mate.test({ at: yard(a, 1.4) }); foe2.test({ at: yard(a, -30, 0) });
   foe.test({ at: yard(a, 0, -12), inv: { slots: [{ w: "sniper", mag: 5 }, null], active: 0 } }); await sleep(250);
   const seen = () => foe2.state.players.get(id), shoot = async (h: number) => { await snipe(foe, at[0], at[1] + h, at[2]); await sleep(1650); };
@@ -168,21 +169,52 @@ it.concurrent("knocks, bleeds, revives and finally eliminates in team modes", as
 }, 90000);
 
 it.concurrent("keeps the old rules in modes without teams", async () => {
-  const all = await match(2, "classic"), [a, b] = all, at = yard(a);
+  const all = await match(2, "blitz"), [a, b] = all, at = yard(a);
   a.test({ at, state: { hp: 4 } }); b.test({ at: yard(a, 0, -8), inv: { slots: [{ w: "rifle", mag: 30 }, null], active: 0 } }); await sleep(200);
   await snipe(b, at[0], at[1] + 1.1, at[2]); await until(() => b.results.length, 4000);
   expect(b.kills[0].down).toBe(false); await until(() => !a.me.alive, 1000);
   await leave(all);
 }, 30000);
 
-it("spreads items differently every match, always where someone can stand", async () => {
+it.concurrent("picks up what is useful, leaves the rest, and stops at the limits", async () => {
+  const all = await match(2, "blitz"), [a] = all, at = yard(a), near = (kind: string) => [...a.state.loot.values()].filter((l: any) => l.kind === kind && Math.hypot(l.x - at[0], l.z - at[2]) < 2).length;
+  const inv = () => a.inv!, put = async (kind: string, n = 1) => { a.test({ loot: [kind, n, at[0] + 0.6, at[1], at[2]] }); await sleep(350); };
+  a.test({ at, inv: { slots: [{ w: "rifle", mag: 30 }, { w: "pistol", mag: 17 }], active: 0, ammo: { ammo556: 0, ammo762: 0, ammo9: 0, ammo50: 0, shells: 0 }, medkits: 0, frags: 0, smokes: 0, cans: 0 } }); await sleep(300);
+  await put("ammo556", 30); expect(inv().ammo.ammo556).toBe(30); await put("ammo9", 35); expect(inv().ammo.ammo9).toBe(35);
+  // nothing here fires shells, both hands are full, and fuel is for those who want it
+  for (const k of ["shells", "ak", "fuelcan"]) { await put(k, 8); expect(near(k), k).toBe(1); } expect(inv().ammo.shells).toBe(0); expect(inv().slots[0]!.w).toBe("rifle");
+  await put("helmet1", 40); expect(a.me.lid).toBe(1); await put("helmet2", 80); expect(a.me.lid).toBe(2); expect(near("helmet1")).toBe(1); await sleep(300); expect(a.me.lid).toBe(2);
+  a.test({ inv: { ammo: { ...inv().ammo, ammo556: AMMO.ammo556.max - 10 }, medkits: MAX_MEDKITS - 1 } }); await sleep(200);
+  await put("ammo556", 30); expect(inv().ammo.ammo556).toBe(AMMO.ammo556.max); expect(near("ammo556")).toBe(1);
+  await put("medkit"); await put("medkit"); expect(inv().medkits).toBe(MAX_MEDKITS); expect(near("medkit")).toBe(1);
+  // a gun goes into an empty hand, but not the one just put down
+  a.room.send("drop", "slot1"); await sleep(500); expect(inv().slots[1]?.w).toBe("ak"); expect(near("pistol")).toBe(1);
+  await leave(all);
+}, 30000);
+
+it.concurrent("pays a point a second for holding the zone alone, and moves it", async () => {
+  const all = await match(4, "hold", [0, 0, 1, 1]), [a, , c] = all, s = a.state, h = () => s.hold, on = (b: Bot) => b.test({ at: [h().x, a.world.map.height(h().x, h().z), h().z] }), away = (b: Bot) => b.test({ at: yard(b, -30, 0) });
+  expect(h().r).toBe(HOLD_RADIUS); expect(s.target).toBe(100);
+  for (const b of all) away(b); await sleep(300); expect(h().team).toBe(-1);
+  on(a); await until(() => h().team === 0, 2000, "orange holds"); const t0 = s.teamA; await sleep(3100); expect(s.teamA - t0).toBeGreaterThanOrEqual(2); expect(s.teamA - t0).toBeLessThanOrEqual(4); expect(s.teamB).toBe(0); expect(a.me.score).toBe(s.teamA);
+  on(c); await until(() => h().fight && h().team === -1, 2000, "contested"); const t1 = s.teamA; await sleep(1500); expect(s.teamA).toBe(t1); expect(s.teamB).toBe(0);
+  away(a); await until(() => h().team === 1 && s.teamB > 0, 4000, "blue scores");
+  const was = [h().x, h().z]; c.test({ moveHold: 1 }); await until(() => h().x !== was[0] || h().z !== was[1], 2000, "moved"); expect(Math.hypot(h().x - s.zone.x, h().z - s.zone.z)).toBeLessThan(s.zone.r);
+  // a kill is worth nothing here
+  c.test({ points: [3, 98], at: [h().x, a.world.map.height(h().x, h().z), h().z] }); await until(() => c.results.length, 6000, "won on points");
+  expect(c.results[0]).toMatchObject({ team: 1, why: "score", goal: 100, mode: "hold" });
+  await leave(all);
+}, 40000);
+
+it("spreads items differently every match, always in a building where someone can stand", async () => {
   const layouts: string[][] = [], ends: [number, number][] = [];
   for (let k = 0; k < 2; k++) {
     const [a] = await match(1, "classic", undefined, k ? "island" : "island"), w = a.world;
     const items = [...a.state.loot.values()] as any[]; expect(items.length).toBeGreaterThan(200); expect(a.state.vehicles.size).toBeGreaterThan(8);
     layouts.push(items.map((l) => `${l.x.toFixed(1)},${l.z.toFixed(1)}`)); ends.push([a.state.zone.nx, a.state.zone.nz]);
     const buried = items.filter((l) => !w.clear(l.x, l.z, 0.12, l.y + 0.15, l.y + 0.5)); expect(buried.length).toBeLessThan(items.length * 0.02);
-    for (const l of items) expect(Math.hypot(l.x, l.z)).toBeLessThan(w.map.radius);
+    // under a roof, every one of them
+    expect(items.filter((l) => w.raycast(l.x, l.y + 1.3, l.z, 0, 1, 0, 14, false) >= 14)).toHaveLength(0);
     await leave([a]);
   }
   const same = new Set(layouts[0]); expect(layouts[1].filter((p) => same.has(p)).length).toBeLessThan(layouts[1].length * 0.15);

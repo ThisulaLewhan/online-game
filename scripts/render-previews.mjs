@@ -1,8 +1,8 @@
-// Takes the map screenshots and item pictures from the running game and writes them to apps/web/public.
+// Takes the pictures of maps, game modes and items from the running game and writes them to apps/web/public.
 // Run it again after changing a map, a theme or a weapon model:
 //   1. start the game server and the web app
 //   2. npm install --no-save playwright-core
-//   3. node scripts/render-previews.mjs http://localhost:3000 [maps|items] [map id ...]
+//   3. node scripts/render-previews.mjs http://localhost:3000 [maps|modes|items] [map or mode id ...]
 import { mkdir } from "node:fs/promises";
 import { createRequire } from "node:module";
 import sharp from "sharp";
@@ -20,6 +20,25 @@ const VIEWS = {
   mountain: [[58, 44, 26], [2, 2, -26]],
 };
 
+/**
+ * One staged scene per game mode, on the clear spot where the lobby squad stands. `eye` and `look` are metres to the
+ * right, up and toward the camera from there. Each soldier: right, toward the camera, turn in degrees (0 faces the
+ * camera, 90 the right edge), weapon, outfit, armband, and what else sets them apart.
+ */
+const AIM = 2, SPRINT = 4, CHUTE = 128, PRONE = 256, CROUCH = 1;
+const MODES = {
+  hold: { map: "desert", eye: [0.4, 2.7, 8.4], look: [0, 0.9, -2], ring: [0, -1.5, 4.4, 0], cast: [[-0.9, 0.4, 20, "rifle", 0, 0, { f: AIM }], [0.5, -0.6, -35, "lmg", 2, 0, { f: AIM | CROUCH }], [2.1, 0.9, -60, "ak", 4, 0, { f: AIM }], [-2.4, -1.6, 50, "scar", 3, 0, { f: AIM }]] },
+  tdm: { map: "valley", eye: [0, 1.6, 5.7], look: [0, 0.95, 0], cast: [[-2.5, 1, 100, "ak", 0, 0, { f: AIM, fire: 1 }], [-3, -0.9, 95, "smg", 2, 0, { f: AIM | CROUCH }], [2.5, 0.9, -100, "rifle", 1, 1, { f: AIM }], [2.9, -1, -95, "scar", 5, 1, { f: AIM | CROUCH, fire: 1 }]] },
+  ffa: { map: "urban", eye: [0.2, 1.7, 5.4], look: [0, 0.95, 0], cast: [[-1.9, 1.1, 75, "shotgun", 3, 3, { f: AIM }], [1.9, 0.7, -80, "smg", 2, 2, { f: AIM, fire: 1 }], [0.2, -2.6, 5, "ak", 0, 0, { f: AIM }]] },
+  killrace: { map: "island", eye: [0.3, 1.1, 4.4], look: [0, 1, -1], cast: [[-0.3, 0.6, 8, "pdw", 5, 5, { f: SPRINT, v: 6.7 }], [1.8, -2.6, 0, "scar", 2, 2, { f: SPRINT, v: 6.7 }], [-2.3, -3.8, 4, "rifle", 1, 1, { f: SPRINT, v: 6.7 }]] },
+  gungame: { map: "urban", eye: [0, 1.5, 3.9], look: [0, 1.05, 0], cast: [[0, -0.5, 0, "magnum", 4, 4, { f: AIM }]], guns: [["sniper", -1.25, 1.75], ["scar", -1.2, 1.3], ["shotgun", -1.2, 0.85], ["ak", 1.2, 1.75], ["pdw", 1.2, 1.3], ["lmg", 1.2, 0.85]] },
+  sniper: { map: "mountain", eye: [-1.5, 0.75, 2.9], look: [0.2, 0.3, 0], cast: [[0, 0, 28, "sniper", 4, 4, { f: PRONE | AIM, s: 2 }]] },
+  chamber: { map: "urban", eye: [0.55, 1.6, 2.3], look: [-0.15, 1.35, 0], cast: [[0, 0, 12, "pistol", 1, 1, { f: AIM }]] },
+  survival: { map: "mountain", eye: [-0.9, 1.5, 4.2], look: [0.3, 0.7, -0.6], cast: [[-0.4, 0.3, 40, "ak", 2, 2, { f: AIM }], [1.9, -1.1, 110, "fists", 5, 5, { dead: 1 }]] },
+  classic: { map: "island", at: [22, 62], yaw: 0.35, eye: [0, 36, 12], look: [1, 33, 0], cast: [[-2.8, 0, 200, "fists", 0, 0, { f: CHUTE, y: 33.4 }], [4.4, -9, 190, "fists", 1, 1, { f: CHUTE, y: 32.4 }], [10, -26, 185, "fists", 2, 0, { f: CHUTE, y: 30.5 }]] },
+  blitz: { map: "desert", eye: [0.5, 1.3, 4.6], look: [0, 1.7, -2], cast: [[-0.8, 0.8, 12, "pistol", 3, 3, { f: SPRINT, v: 6.7 }], [2.8, -5, -10, "fists", 0, 0, { f: CHUTE, y: 1.4 }]] },
+};
+
 const browser = await chromium.launch({ channel: "chrome", args: ["--use-angle=d3d11", "--enable-gpu", "--ignore-gpu-blocklist", "--mute-audio"] });
 const page = await (await browser.newContext({ viewport: { width: 1600, height: 900 } })).newPage();
 page.on("pageerror", (e) => console.error(String(e)));
@@ -29,14 +48,19 @@ await page.evaluate(() => window.__dz.settings.setState({ quality: "high", adapt
 await page.waitForFunction(() => window.__dz.game.getState().worldReady, null, { timeout: 60000 });
 const save = async (data, path, size, opts) => { await sharp(Buffer.from(data.split(",")[1], "base64")).resize(size).webp(opts).toFile(file(path)); console.log(path); };
 
-if (what !== "items") {
+const room = () => page.evaluate(async () => { const d = window.__dz; if (!d.net.state?.players) await d.net.create({ map: "island", mode: "ffa", minPlayers: 1, duration: 5, target: 10, respawn: 3, area: 0, weapons: 127, shrink: false }); });
+const goTo = async (id) => {
+  await page.evaluate((map) => window.__dz.net.send("settings", { map }), id);
+  await page.waitForFunction((map) => window.__dz.game.getState().mapReady === map && !window.__dz.game.getState().mapLoading, id, { timeout: 60000 });
+};
+
+if (!what || what === "maps") {
   await mkdir(file("maps"), { recursive: true });
-  await page.evaluate(() => window.__dz.net.create({ map: "island", mode: "ffa", minPlayers: 1, duration: 5, target: 10, respawn: 3, area: 0, weapons: 255, shrink: false }));
+  await room();
   await page.waitForFunction(() => window.__dz.net.state?.players);
   for (const [id, [eye, look]] of Object.entries(VIEWS)) {
     if (only.length && !only.includes(id)) continue;
-    await page.evaluate((map) => window.__dz.net.send("settings", { map }), id);
-    await page.waitForFunction((map) => window.__dz.game.getState().mapReady === map && !window.__dz.game.getState().mapLoading, id, { timeout: 60000 });
+    await goTo(id);
     const data = await page.evaluate(async ([eye, look]) => {
       const d = window.__dz, e = d.engine, h = (p) => d.session.world.map.height(p[0], p[2]) + p[1];
       e.clearActors();
@@ -51,7 +75,48 @@ if (what !== "items") {
   }
 }
 
-if (what !== "maps") {
+if (!what || what === "modes") {
+  await mkdir(file("modes"), { recursive: true });
+  await room(); await page.waitForFunction(() => window.__dz.net.state?.players);
+  for (const [id, scene] of Object.entries(MODES).sort((a, b) => a[1].map.localeCompare(b[1].map))) {
+    if (only.length && !only.includes(id)) continue;
+    await goTo(scene.map);
+    const data = await page.evaluate(async (S) => {
+      const d = window.__dz, e = d.engine, T = d.three, w = d.session.world, st = d.themes[S.map].stage, yaw = S.yaw ?? st.yaw, [cx, cz] = S.at ?? [st.x, st.z];
+      const place = (right, up, near) => { const x = cx - Math.cos(yaw) * right - Math.sin(yaw) * near, z = cz + Math.sin(yaw) * right - Math.cos(yaw) * near; return [x, up, z]; };
+      const base = w.map.height(cx, cz), made = [];
+      const cast = S.cast.map(([right, near, turn, weapon, look, band, o]) => {
+        const [x, , z] = place(right, 0, near), a = new d.Soldier(look, band, true), y = o.y === undefined ? w.groundAt(x, z, base + 3) : base + o.y;
+        a.group.position.set(x, y, z); d.scene.add(a.group); made.push(a.group);
+        const face = yaw + (turn * Math.PI) / 180, v = o.v ?? 0, f = (o.f ?? 0) | (o.y === undefined ? 8 : 0);
+        return { a, o, pose: { vx: -Math.sin(face) * v, vy: o.y === undefined ? 0 : -6, vz: -Math.cos(face) * v, yaw: face, pitch: 0, flags: f, stance: o.s ?? (f & 1 ? 1 : 0), weapon, alive: !o.dead } };
+      });
+      for (const [kind, right, up] of S.guns ?? []) {
+        const m = new T.Mesh(d.item(kind), new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.2 })), [x, , z] = place(right, 0, 0.4);
+        m.geometry.computeBoundingBox(); const mid = m.geometry.boundingBox.getCenter(new T.Vector3());
+        m.rotation.y = yaw + (right < 0 ? -1 : 1) * Math.PI / 2; m.scale.setScalar(1.15); m.position.set(x, base + up, z).sub(mid.multiplyScalar(1.15).applyEuler(m.rotation)); m.castShadow = true;
+        d.scene.add(m); made.push(m);
+      }
+      const eye = place(S.eye[0], base + S.eye[1], S.eye[2]), look = place(S.look[0], base + S.look[1], S.look[2]);
+      eye[1] = Math.max(eye[1], w.map.height(eye[0], eye[2]) + 0.4);
+      const real = [e.lobby, e.setFov, e.hold.update]; let n = 0, data;
+      const ring = S.ring && place(S.ring[0], base, S.ring[1]);
+      e.hold.update = (h, c) => real[2](ring ? { x: ring[0], y: base, z: ring[2], r: S.ring[2], team: S.ring[3], fight: false, until: 0 } : null, c);
+      e.lobby = (dt) => { e.clearActors(); for (const c of cast) c.a.update(Math.min(dt, 0.03), c.pose); d.camera.position.set(...eye); real[1].call(e, 42); d.camera.lookAt(...look); };
+      await new Promise((done) => { const f = () => {
+        if (++n < 70) return requestAnimationFrame(f);
+        for (const c of cast) if (c.o.fire) e.fx.flash(c.a.muzzleWorld(new T.Vector3()), 0.5);
+        e.post.render(d.scene, d.camera); data = d.gl.domElement.toDataURL("image/png"); done();
+      }; f(); });
+      [e.lobby, , e.hold.update] = real;
+      for (const g of made) d.scene.remove(g);
+      return data;
+    }, scene);
+    await save(data, `modes/${id}.webp`, { width: 640, height: 400 }, { quality: 76 });
+  }
+}
+
+if (!what || what === "items") {
   await mkdir(file("items"), { recursive: true });
   for (const kind of await page.evaluate(() => [...window.__dz.guns, "ammo556", "ammo762", "ammo9", "ammo50", "shells", "frag", "smoke", "fuelcan", "medkit", "vest1", "vest2", "helmet1", "helmet2"])) {
     const data = await page.evaluate((kind) => {

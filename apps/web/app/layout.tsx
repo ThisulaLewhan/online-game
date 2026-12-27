@@ -7,10 +7,11 @@ const display = Barlow_Condensed({ subsets: ["latin"], weight: ["500", "600", "7
 const stencil = Big_Shoulders_Stencil({ subsets: ["latin"], weight: ["800"], variable: "--f-stencil" });
 
 export const metadata: Metadata = {
-  title: "DROPZONE",
+  title: "DropZone",
+  applicationName: "DropZone",
   description: "A private battle royale for up to six friends. Runs in the browser, nothing to install.",
   // Lets iPhone players add the game to the home screen, the only way iOS drops the browser bars.
-  appleWebApp: { capable: true, title: "DROPZONE", statusBarStyle: "black-translucent" },
+  appleWebApp: { capable: true, title: "DropZone", statusBarStyle: "black-translucent" },
   formatDetection: { telephone: false },
 };
 export const viewport: Viewport = { themeColor: "#14170f", width: "device-width", initialScale: 1, maximumScale: 1, viewportFit: "cover", interactiveWidget: "resizes-content" };

@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import GameShell from "@/components/GameShell";
 
 export const metadata: Metadata = {
-  title: "Join a DROPZONE room",
+  title: "Join a DropZone room",
   description: "You have been invited to a private battle royale match.",
 };
 

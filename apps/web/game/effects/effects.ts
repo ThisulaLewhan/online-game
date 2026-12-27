@@ -4,7 +4,6 @@ import type { NetSmoke, NetState } from "@/lib/net";
 import { isTouch } from "@/lib/device";
 import { noiseGLSL } from "../world/textures";
 import { time } from "../world/env";
-import { zoneRing } from "../world/terrain";
 
 const MAX_P = isTouch() ? 520 : 900, MAX_T = 48;
 const v = new THREE.Vector3(), up = new THREE.Vector3(0, 0, 1), q = new THREE.Quaternion(), m = new THREE.Matrix4(), s = new THREE.Vector3();
@@ -124,35 +123,26 @@ export class Effects {
   }
 }
 
-/** The wall of the safe zone. */
-export function makeZoneWall() {
-  const mat = new THREE.ShaderMaterial({
-    transparent: true, depthWrite: false, side: THREE.DoubleSide, uniforms: { uT: time, uR: { value: 1 } },
-    vertexShader: "varying vec3 vW; varying float vA; void main(){ vA = atan(position.z, position.x); vec4 w=modelMatrix*vec4(position,1.0); vW=w.xyz; gl_Position=projectionMatrix*viewMatrix*w; }",
-    fragmentShader: `${noiseGLSL} varying vec3 vW; varying float vA; uniform float uT, uR;
-      void main(){
-        float d = distance(cameraPosition, vW), h = clamp(vW.y/118.0, 0.0, 1.0);
-        vec2 p = vec2(vA*uR, vW.y);
-        float n = vnoise(p*0.05+vec2(uT*0.12,-uT*0.35))*0.6 + vnoise(p*0.2+vec2(-uT*0.25,-uT*0.7))*0.4;
-        // upright seams and slow bands: a fence of light, readable from the other side of the map
-        float seam = smoothstep(0.94,1.0, abs(fract(p.x/9.0)*2.0-1.0))*smoothstep(260.0,60.0,d);
-        float band = smoothstep(0.9,1.0, abs(fract(p.y*0.085 - uT*0.16)*2.0-1.0));
-        float a = (0.22 + n*0.24 + band*0.14 + seam*0.16)*pow(1.0-h,1.15) + smoothstep(2.6,0.0,abs(vW.y-0.2))*0.2;
-        a *= mix(0.35,1.0,smoothstep(0.4,7.0,d))*mix(1.0,0.78,smoothstep(120.0,600.0,d))*0.82;
-        gl_FragColor = vec4(mix(vec3(0.03,0.20,0.85), vec3(0.22,0.72,1.35), n*0.7+band*0.4), a);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }`,
-  });
-  const w = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 126, 160, 1, true).translate(0, 55, 0), mat);
-  w.frustumCulled = false; w.renderOrder = 7;
+/** The spot of Hold the zone: a low band of light around it and a marker above, in the colour of whoever holds it. */
+export function makeHoldMark() {
+  const color = { value: new THREE.Color("#e9e6da") };
+  const ring = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 3.4, 72, 1, true).translate(0, 0.2, 0), new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, side: THREE.DoubleSide, uniforms: { uC: color },
+    vertexShader: "varying float vH; void main(){ vH = position.y; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }",
+    fragmentShader: "varying float vH; uniform vec3 uC; void main(){ gl_FragColor = vec4(uC, 0.55*pow(1.0-clamp((vH+0.4)/2.3,0.0,1.0),1.4));\n#include <colorspace_fragment>\n}",
+  }));
+  const flag = new THREE.Mesh(new THREE.CircleGeometry(0.42, 4), new THREE.MeshBasicMaterial({ depthTest: false, transparent: true, fog: false }));
+  flag.material.color = color.value; flag.renderOrder = 19; ring.renderOrder = 6;
+  const group = new THREE.Group(); group.add(ring, flag); group.visible = false;
   return {
-    mesh: w,
-    update(z: NetState["zone"] | null) {
-      w.visible = !!z && z.r < 560;
-      const u = zoneRing.now.value, v = zoneRing.next.value;
-      if (z && w.visible) { u.set(z.x, z.z, z.r, 1); v.set(z.nx, z.nz, z.nr, z.nr > 0.5 && z.nr < z.r - 0.5 ? 1 : 0); } else { u.w = 0; v.w = 0; }
-      if (z) { w.position.set(z.x, 0, z.z); w.scale.set(Math.max(z.r, 0.05), 1, Math.max(z.r, 0.05)); mat.uniforms.uR.value = z.r; }
+    group,
+    update(h: NetState["hold"] | null, cam: THREE.Camera) {
+      group.visible = !!h && h.r > 0;
+      if (!h || !group.visible) return;
+      group.position.set(h.x, h.y, h.z); ring.scale.set(h.r, 1, h.r);
+      color.value.set(h.fight ? "#ffffff" : h.team === 0 ? "#d9813a" : h.team === 1 ? "#6f9fc2" : "#e9e6da");
+      flag.position.y = 4.2; flag.quaternion.copy(cam.quaternion);
+      flag.scale.setScalar(Math.max(1, cam.position.distanceTo(group.position) / 26));
     },
   };
 }

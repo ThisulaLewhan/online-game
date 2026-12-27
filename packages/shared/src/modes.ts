@@ -1,8 +1,9 @@
 import { MAX_PLAYERS } from "./constants";
 import { MAPS, type MapId } from "./maps";
+import { ZONE_SECONDS } from "./zone";
 import { ALL_CLASSES, CLASS_IDS, GUNS, WEAPONS, type GunId } from "./weapons";
 
-export type GameModeId = "ffa" | "killrace" | "gungame" | "tdm" | "sniper" | "chamber" | "survival" | "classic" | "blitz" | "squads";
+export type GameModeId = "ffa" | "killrace" | "gungame" | "tdm" | "sniper" | "chamber" | "survival" | "hold" | "classic" | "blitz";
 
 export interface GameMode {
   id: GameModeId;
@@ -39,13 +40,21 @@ export const MODES: Record<GameModeId, GameMode> = {
   sniper: { ...arena, id: "sniper", name: "Snipers only", summary: "Sniper rifles and nothing else. Most kills wins.", picksWeapons: false, target: 15 },
   chamber: { ...arena, id: "chamber", name: "One in the chamber", summary: "One bullet, and it always kills. Each kill earns another. Fists when you run dry.", picksWeapons: false, target: 10 },
   survival: { ...arena, id: "survival", name: "Survival arena", summary: "One life each and no closing zone. Last player alive wins.", respawns: false, hasTarget: false, endless: true, target: 0, respawn: 0 },
-  classic: { ...royale, id: "classic", name: "Classic royale", summary: "Land with nothing. About 10 minutes.", lootFill: 0.78 },
-  blitz: { ...royale, id: "blitz", name: "Blitz royale", summary: "Land with a pistol, zone moves twice as fast. About 5 minutes.", zoneTime: 0.5, lootFill: 0.95, startPistol: true },
-  squads: { ...royale, teams: true, id: "squads", name: "Team royale", summary: "Two teams, one zone. Knocked players can be revived. Last team standing wins.", lootFill: 0.85, startPistol: true },
+  hold: { ...arena, teams: true, id: "hold", name: "Hold the zone", summary: "Two teams fight over a marked spot that moves every minute. Every second your team holds it alone is a point.", duration: 15, target: 100, respawn: 5 },
+  classic: { ...royale, teams: true, id: "classic", name: "Classic royale", summary: "Two teams on the whole map with one closing zone. Pick up knocked teammates. Last team standing wins.", duration: 20, lootFill: 0.9 },
+  blitz: { ...royale, id: "blitz", name: "Blitz royale", summary: "Everyone alone, landing with a pistol. The zone closes in about 5 minutes.", zoneTime: 0.5, lootFill: 0.95, startPistol: true },
 };
 
 export const DURATIONS = [5, 10, 15, 20, 30, 0] as const;
 export const TARGETS = [5, 10, 15, 20, 30, 0] as const;
+/** Classic royale: minutes until the zone has closed completely, which ends every match. */
+export const ROYALE_MINUTES = [15, 20, 25] as const;
+/** Hold the zone: points to win. */
+export const HOLD_TARGETS = [50, 100, 150, 200] as const;
+export const durationsOf = (mode: GameModeId): readonly number[] => (mode === "classic" ? ROYALE_MINUTES : MODES[mode].royale ? [] : DURATIONS);
+export const targetsOf = (mode: GameModeId): readonly number[] => (mode === "hold" ? HOLD_TARGETS : mode === "killrace" ? TARGETS.filter((t) => t) : MODES[mode].hasTarget ? TARGETS : []);
+/** How much the zone's schedule is stretched or squeezed. */
+export const zonePace = (s: { mode: GameModeId; duration: number }) => (s.mode === "classic" && s.duration ? (s.duration * 60) / ZONE_SECONDS : MODES[s.mode].zoneTime);
 export const RESPAWNS = [1, 2, 3, 5, 10] as const;
 export const RANDOM_AREA = -1;
 
@@ -88,10 +97,10 @@ export function mergeSettings(cur: MatchSettings, raw: unknown): MatchSettings {
   if (int(o.area) && o.area >= RANDOM_AREA && o.area < areas) s.area = o.area;
   if (int(o.weapons) && (o.weapons & ALL_CLASSES) !== 0) s.weapons = o.weapons & ALL_CLASSES;
   if (typeof o.shrink === "boolean") s.shrink = o.shrink;
+  if (one(durationsOf(s.mode), o.duration)) s.duration = o.duration;
   if (m.royale) return s;
   if (m.respawns && one(RESPAWNS, o.respawn)) s.respawn = o.respawn;
-  if (one(DURATIONS, o.duration)) s.duration = o.duration;
-  if (m.hasTarget && one(TARGETS, o.target)) s.target = o.target;
+  if (one(targetsOf(s.mode), o.target)) s.target = o.target;
   // A race without a finish line, or a match with no way to end, is not allowed.
   if (s.mode === "killrace" && !s.target) s.target = cur.mode === "killrace" && cur.target ? cur.target : m.target;
   if (!m.endless && !s.duration && !s.target) { if (one(TARGETS, o.target)) s.duration = m.duration; else s.target = m.target; }

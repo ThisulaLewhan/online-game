@@ -18,7 +18,7 @@ function reason(r: ResultMsg) {
   const t = clock(r.duration / 1000);
   if (r.why === "left") return `Nobody was left to play against after ${t}.`;
   if (r.why === "time") return `Time ran out after ${t}.`;
-  if (r.why === "score") return r.mode === "gungame" ? `All ${r.goal} weapons cleared in ${t}.` : `${r.goal} kills reached in ${t}.`;
+  if (r.why === "score") return r.mode === "gungame" ? `All ${r.goal} weapons cleared in ${t}.` : `${r.goal} ${r.mode === "hold" ? "points" : "kills"} reached in ${t}.`;
   return `The match lasted ${t}.`;
 }
 

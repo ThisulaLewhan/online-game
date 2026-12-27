@@ -50,6 +50,8 @@ export class Combatant {
   loadSince = 0;
   /** main gun of the previous life, so the next one differs */
   lastGun: GunId | null = null;
+  /** things this player put down, which are not picked up again by themselves */
+  shun = new Set<string>();
   invDirty = true;
   private queue: InputTuple[] = [];
   private budget = 0;
@@ -71,6 +73,7 @@ export class Combatant {
     this.past = [];
     this.buttons = this.nextFire = this.reloadUntil = this.healUntil = this.safeUntil = this.budget = this.nextThrow = this.nextHelp = this.bleed = this.bumped = 0;
     this.busy = this.downBy = null;
+    this.shun.clear();
     if (!back) { this.damage = 0; this.state.kills = this.state.deaths = this.state.score = 0; }
     this.invDirty = true;
     const s = this.state;

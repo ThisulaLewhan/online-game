@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import {
-  BTN, DOOR, FLAG, GRID_N, HEAL_MS, MAP_HALF, MAP_SIZE, MODE, MODES, PICKUP_RANGE, REVIVE_MS, REVIVE_RANGE, RIDE_RANGE, THROWS, VEHICLES, WEAPONS, canReach, canUseDoor, seatAt, byRank, clamp, goalOf, gunLadder, heightOf, lerp, loadWorld, pelletDirs, shotOrigin, smoothstep, spreadFor, stanceOf, stepSight, wrapAngle, zoomFov, MAX_HP, SIGHTS,
+  BTN, DOOR, FLAG, GRID_N, HEAL_MS, MAP_HALF, MAP_SIZE, MODE, MODES, PICKUP_RANGE, REVIVE_MS, REVIVE_RANGE, RIDE_RANGE, TEAM_NAMES, THROWS, VEHICLES, WEAPONS, canReach, canUseDoor, seatAt, byRank, clamp, goalOf, gunLadder, heightOf, lerp, loadWorld, pelletDirs, shotOrigin, smoothstep, spreadFor, stanceOf, stepSight, wrapAngle, zoomFov, MAX_HP, SIGHTS,
   type DropWhat, type FireMsg, type MapId, type Phase, type SightId, type VehicleKind, type WeaponId,
 } from "@dropzone/shared";
 import { net, type NetPlayer, type NetState } from "@/lib/net";
@@ -9,7 +9,7 @@ import { isTouch } from "@/lib/device";
 import { qualitySpec, useSettings, type Quality } from "@/stores/settings";
 import { sfx } from "./audio";
 import { Soldier, type Pose, type Seat, type View } from "./characters/soldier";
-import { Effects, SmokeView, makeZoneWall } from "./effects/effects";
+import { Effects, SmokeView, makeHoldMark } from "./effects/effects";
 import { NadeView } from "./effects/grenades";
 import { glass as rim } from "./systems/glass";
 import { input, type Action } from "./systems/input";
@@ -43,7 +43,7 @@ export class Engine {
   private post: Post | null = null;
   private loot!: LootView;
   private fx = new Effects();
-  private wall = makeZoneWall();
+  private hold = makeHoldMark(); private heldBy = -1; private holdAt = 0;
   private smoke = new SmokeView(); private nades!: NadeView; private cars!: VehicleView;
   private actors = new Map<string, Soldier>();
   private touch = isTouch();
@@ -90,7 +90,7 @@ export class Engine {
     this.hemi = new THREE.HemisphereLight();
     this.sky = makeSky();
     this.loot = new LootView(); this.nades = new NadeView(); this.cars = new VehicleView(q.shadow > 0);
-    scene.add(this.sun, this.sun.target, this.hemi, this.sky, this.loot.group, this.fx.group, this.wall.mesh, this.smoke.mesh, this.nades.group, this.cars.group);
+    scene.add(this.sun, this.sun.target, this.hemi, this.sky, this.loot.group, this.fx.group, this.hold.group, this.smoke.mesh, this.nades.group, this.cars.group);
     await this.loadMap(this.wanted);
     if (this.dead) return;
     this.ready = true;
@@ -226,10 +226,10 @@ export class Engine {
     const c = session.cur;
     this.loot.sync(inMatch ? s.loot : undefined, inMatch && me.alive ? hand.set(c.x, c.y + heightOf(c.stance) * 0.6, c.z) : null, `${s?.map}${s?.startAt}`);
     this.loot.update(dt, hand);
-    this.wall.update(inMatch ? s.zone : null);
     this.nades.update(time.value);
     this.fx.update(dt);
     this.smokeIn = this.smoke.update(inMatch ? s.smokes : undefined, session.renderTime(), this.cam.position);
+    this.hold.update(inMatch ? s.hold : null, this.cam);
     if (!inMatch) this.cars.clear();
     this.built.doors.update(dt);
     // shared follow-ups
@@ -358,7 +358,7 @@ export class Engine {
     if (phase !== this.lastStage) { this.lastStage = phase; this.watch = ""; this.nextFire = 0; this.lastCount = 9; this.recoil = 0; this.stepY = session.cur.y; }
     if (phase === "countdown") { const c = Math.ceil((s.startAt - session.serverNow()) / 1000); if (c !== this.lastCount && c >= 0 && c <= 3) sfx.count(c === 0); this.lastCount = c; }
 
-    this.warnZone(s, play);
+    this.warnZone(s, play); this.warnHold(s, me, play);
 
     // local player
     const alive = me.alive, car = alive && session.ride ? session.cars.get(session.ride) ?? null : null, armed = this.armed;
@@ -528,6 +528,14 @@ export class Engine {
     if (z.shrinking || z.r < 0.5) { this.warned = -1; return; }
     const mark = left <= 0 ? this.warned : left <= 10 ? 10 : left <= 30 ? 30 : 99;
     if (mark !== this.warned) { if (mark < 99 && this.warned !== -1) { sfx.zone(); g.toast(`The zone closes in in ${mark} seconds`); } this.warned = mark; }
+  }
+
+  /** Says when the spot of Hold the zone moves or changes hands. */
+  private warnHold(s: NetState, me: NetPlayer, play: boolean) {
+    const h = s.hold, g = useGame.getState();
+    if (!play || !h?.r) { this.heldBy = -1; this.holdAt = 0; return; }
+    if (h.until !== this.holdAt) { if (this.holdAt) { sfx.zone(); g.toast("The zone has moved"); } this.holdAt = h.until; }
+    if (h.team !== this.heldBy) { this.heldBy = h.team; if (h.team >= 0) { sfx.zone(h.team !== me.team); g.toast(h.team === me.team ? "Your team holds the zone" : `${TEAM_NAMES[h.team]} team holds the zone`, h.team === me.team ? "good" : "bad"); } }
   }
 
   /** The sight this player last chose for a weapon. */
@@ -809,7 +817,8 @@ export class Engine {
       hp: (target ?? me).hp, armor: (target ?? me).armor, helmet: (target ?? me).helmet, alive: s.alive, kills: me.kills,
       zoneText: phase === "countdown" ? "Dropping in" : closed ? "Zone closed" : z.shrinking ? "Zone shrinking" : "Zone shrinks in",
       zoneTime: phase === "countdown" ? Math.max(0, (s.startAt - sv) / 1000) : left, shrinking: z.shrinking,
-      outside: phase === "playing" && me.alive && b.mode === MODE.GROUND && Math.hypot(x - z.x, zz - z.z) > z.r,
+      outside: phase === "playing" && me.alive && b.mode === MODE.GROUND && Math.hypot(x - z.x, zz - z.z) > z.r - (mode.royale ? 0 : 5),
+      hold: s.hold?.r > 0 ? { team: s.hold.team, fight: s.hold.fight, left: Math.max(0, (s.hold.until - sv) / 1000), far: Math.max(0, Math.round(Math.hypot(x - s.hold.x, zz - s.hold.z) - s.hold.r)), turn: Math.atan2(-(s.hold.x - x), -(s.hold.z - zz)) - input.yaw } : null,
       elapsed: phase === "countdown" ? 0 : phase === "ended" ? old.elapsed : Math.max(0, (sv - s.startAt) / 1000),
       altitude: me.alive && b.mode !== MODE.GROUND ? Math.round(b.y - session.world.map.height(b.x, b.z)) : null,
       heading: ((Math.round((-input.yaw * 180) / Math.PI) % 360) + 360) % 360,

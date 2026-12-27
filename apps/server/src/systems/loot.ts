@@ -1,5 +1,5 @@
 import {
-  AMMO, ARMOR_VALUE, MAX_CANS, MAX_FRAGS, MAX_MEDKITS, MAX_SMOKES, WEAPONS, isAmmo, isHelmet, isWeapon, sees,
+  AMMO, ARMOR_VALUE, AUTO_RANGE, MAX_CANS, MAX_FRAGS, MAX_MEDKITS, MAX_SMOKES, WEAPONS, isAmmo, isHelmet, isWeapon, canReach, sees,
   type ArmorId, type DropWhat, type GunId, type LootKind, type PickedMsg, type Rng, type Spot, type World, type ZoneCircle,
 } from "@dropzone/shared";
 import { LootState, type RoomState } from "../schemas/state";
@@ -30,43 +30,34 @@ const draw = (rng: Rng, table: [LootKind, number][]) => {
 /** Somewhere an item can lie and a hand can get to: level with the ground there, and nothing on top of it. */
 const lies = (w: World, x: number, z: number, y: number) => Math.abs(w.groundAt(x, z, y + 0.35, 0.2) - y) < 0.12 && w.clear(x, z, 0.3, y + 0.1, y + 1.25);
 
-/** A new place for an item, in the same room or yard as `s` but not the same spot every time. */
+const roofed = (w: World, x: number, y: number, z: number) => w.raycast(x, y + 1.3, z, 0, 1, 0, 14, false) < 14 && w.hitBox >= 0;
+
+/** A new place for an item, in the same room as `s` but not the same spot every time. */
 export function strew(w: World, rng: Rng, s: Spot): Spot {
   for (let i = 0; i < 8; i++) {
     const a = rng.next() * Math.PI * 2, d = 0.5 + rng.next() * 2.6, x = s.x + Math.cos(a) * d, z = s.z + Math.sin(a) * d;
     if (!lies(w, x, z, s.y)) continue;
     // Seen from where the item would have been, so it stays on this side of every wall.
-    if (sees(w, s.x, s.y + 0.6, s.z, x, s.y + 0.5, z, 0.02)) return { x, y: s.y, z };
+    if (sees(w, s.x, s.y + 0.6, s.z, x, s.y + 0.5, z, 0.02) && roofed(w, x, s.y, z)) return { x, y: s.y, z };
   }
   return s;
 }
-/** Places out in the open that are different in every match: around buildings, and along the way between them. */
-export function wildSpots(w: World, rng: Rng, n: number): Spot[] {
-  const out: Spot[] = [], { map } = w;
-  for (let i = 0; i < n * 14 && out.length < n; i++) {
-    const p = rng.chance(0.65) ? rng.pick(map.pois) : null, a = rng.next() * Math.PI * 2, d = Math.sqrt(rng.next()) * (p ? p.r + 6 : map.radius - 14), x = (p?.x ?? 0) + Math.cos(a) * d, z = (p?.z ?? 0) + Math.sin(a) * d, y = map.height(x, z);
-    if (y < 0.8 || Math.hypot(x, z) > map.radius - 10 || !lies(w, x, z, y)) continue;
-    // not on a cliff, and open enough to walk up to from some side
-    if ([[1.5, 0], [-1.5, 0], [0, 1.5], [0, -1.5]].some(([u, v]) => Math.abs(map.height(x + u, z + v) - y) > 1.1)) continue;
-    let ways = 0;
-    for (let k = 0; k < 8; k++) if (w.raycast(x, y + 0.8, z, Math.cos(k * 0.785), 0.1, Math.sin(k * 0.785), 4) >= 4) ways++;
-    if (ways >= 4) out.push({ x, y, z });
-  }
-  return out;
-}
-
+/** Finds laid out in a full royale match; guns bring ammunition on top. */
+const ROLLS = 270;
 export function scatterLoot(state: RoomState, world: World, rng: Rng, fill: number, guns: GunId[]) {
   const calibres = new Set(guns.map((g) => WEAPONS[g].ammo));
   const table = TABLE.filter(([k]) => (isWeapon(k) ? guns.includes(k) : !isAmmo(k) || calibres.has(k)));
   state.loot.clear();
-  const fixed = world.map.lootSpots.filter(() => rng.chance(fill * 0.82)).map((s) => strew(world, rng, s));
-  for (const s of [...fixed, ...wildSpots(world, rng, Math.round(45 * fill))]) {
+  // Every item is in a building. Maps with fewer rooms put more in each, so all of them hold about the same.
+  const spots = world.map.lootSpots, each = Math.min(2.2, Math.max(0.75, (ROLLS * fill) / spots.length));
+  const places = spots.flatMap((s) => Array.from({ length: Math.floor(each) + (rng.chance(each % 1) ? 1 : 0) }, () => strew(world, rng, s)));
+  for (const s of places) {
     const kind = draw(rng, table);
     if (isWeapon(kind)) {
       const w = WEAPONS[kind];
       dropLoot(state, world, kind, w.mag, s.x, s.y, s.z);
       // A gun always comes with a spare magazine or two.
-      const a = rng.next() * 6.28, x = s.x + Math.cos(a) * 0.55, z = s.z + Math.sin(a) * 0.55, ok = lies(world, x, z, s.y);
+      const a = rng.next() * 6.28, x = s.x + Math.cos(a) * 0.55, z = s.z + Math.sin(a) * 0.55, ok = lies(world, x, z, s.y) && sees(world, s.x, s.y + 0.6, s.z, x, s.y + 0.5, z, 0.02);
       dropLoot(state, world, w.ammo!, AMMO[w.ammo!].pickup, ok ? x : s.x, s.y, ok ? z : s.z);
     } else dropLoot(state, world, kind, isAmmo(kind) ? AMMO[kind].pickup : kind in ARMOR_VALUE ? ARMOR_VALUE[kind as ArmorId] : 1, s.x, s.y, s.z);
   }
@@ -84,10 +75,32 @@ export function stockArena(state: RoomState, world: World, rng: Rng, fill: numbe
 
 const LIMITS = { medkit: ["medkits", MAX_MEDKITS, "Med kits"], frag: ["frags", MAX_FRAGS, "Frag grenades"], smoke: ["smokes", MAX_SMOKES, "Smoke grenades"], fuelcan: ["cans", MAX_CANS, "Fuel cans"] } as const;
 
+/**
+ * Whether this is something nobody would leave behind: rounds for a gun they carry, better armour, medicine and
+ * grenades up to the limit, and a gun for an empty hand. Fuel cans and swapping guns stay the player's choice.
+ */
+export function wants(p: Combatant, l: { kind: string; n: number }) {
+  const kind = l.kind as LootKind, inv = p.inv;
+  if (isWeapon(kind)) return inv.slots.includes(null) && !inv.slots.some((s) => s?.w === kind) && !p.healUntil && !p.busy;
+  if (isAmmo(kind)) return inv.ammo[kind] < AMMO[kind].max && inv.slots.some((s) => s && WEAPONS[s.w].ammo === kind);
+  if (kind === "fuelcan") return false;
+  if (kind in LIMITS) { const [slot, max] = LIMITS[kind as keyof typeof LIMITS]; return inv[slot] < max; }
+  return p.state[isHelmet(kind) ? "helmet" : "armor"] < l.n;
+}
+/** Picks up what lies at someone's feet and is worth having. Things they put down themselves stay there. */
+export function gather(state: RoomState, world: World, p: Combatant) {
+  const m = p.move, out: PickedMsg[] = [];
+  for (const [id, l] of [...state.loot.entries()]) {
+    if (Math.abs(l.x - m.x) > AUTO_RANGE || Math.abs(l.z - m.z) > AUTO_RANGE || Math.hypot(l.x - m.x, l.z - m.z) > AUTO_RANGE || p.shun.has(id) || !wants(p, l) || !canReach(world, m, l)) continue;
+    out.push(takeLoot(state, world, p, id));
+  }
+  return out;
+}
+
 /** Takes off the vest or helmet and leaves it on the ground with whatever protection it has left. */
 export function dropWorn(state: RoomState, world: World, p: Combatant, worn: "armor" | "helmet", x = p.move.x, z = p.move.z) {
   const level = worn === "armor" ? "vest" : "lid", kind = (worn === "armor" ? "vest" : "helmet") + p.state[level] as ArmorId;
-  if (p.state[level] && p.state[worn] > 0) dropLoot(state, world, kind, p.state[worn], x, p.move.y, z);
+  if (p.state[level] && p.state[worn] > 0) p.shun.add(dropLoot(state, world, kind, p.state[worn], x, p.move.y, z));
   p.state[level] = 0; p.state[worn] = 0;
 }
 
@@ -99,10 +112,10 @@ export function dropItem(state: RoomState, world: World, p: Combatant, what: Dro
     if (!s || s.w === "fists") return false;
     if (i === inv.active) p.cancelActions();
     inv.slots[i] = null;
-    dropLoot(state, world, s.w, s.mag, x, m.y, z);
+    p.shun.add(dropLoot(state, world, s.w, s.mag, x, m.y, z));
   } else if (what === "vest" || what === "helmet") { if (!p.state[what === "vest" ? "vest" : "lid"]) return false; dropWorn(state, world, p, what === "vest" ? "armor" : "helmet", x, z); }
-  else if (isAmmo(what)) { const n = Math.min(inv.ammo[what], AMMO[what].pickup); if (!n) return false; inv.ammo[what] -= n; dropLoot(state, world, what, n, x, m.y, z); }
-  else if (Object.hasOwn(LIMITS, what)) { const slot = LIMITS[what][0]; if (!inv[slot]) return false; if (what === "medkit") p.cancelActions(); inv[slot]--; dropLoot(state, world, what, 1, x, m.y, z); }
+  else if (isAmmo(what)) { const n = Math.min(inv.ammo[what], AMMO[what].pickup); if (!n) return false; inv.ammo[what] -= n; p.shun.add(dropLoot(state, world, what, n, x, m.y, z)); }
+  else if (Object.hasOwn(LIMITS, what)) { const slot = LIMITS[what][0]; if (!inv[slot]) return false; if (what === "medkit") p.cancelActions(); inv[slot]--; p.shun.add(dropLoot(state, world, what, 1, x, m.y, z)); }
   else return false;
   p.invDirty = true;
   p.publish();
@@ -120,7 +133,7 @@ export function takeLoot(state: RoomState, world: World, p: Combatant, id: strin
     if (inv.slots[slot]) {
       const other: 0 | 1 = slot === 0 ? 1 : 0;
       if (!inv.slots[other]) slot = other;
-      else { const old = inv.slots[slot]!; if (old.w !== "fists") dropLoot(state, world, old.w, old.mag, p.move.x, p.move.y, p.move.z); }
+      else { const old = inv.slots[slot]!; if (old.w !== "fists") p.shun.add(dropLoot(state, world, old.w, old.mag, p.move.x, p.move.y, p.move.z)); }
     }
     const wasEmpty = !inv.slots[inv.active];
     inv.slots[slot] = { w: kind, mag: l.n };
