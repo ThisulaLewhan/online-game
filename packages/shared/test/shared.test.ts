@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   ARENA_IDS, SQUADS, mapsOf, rulesOf, BREATH_S, DROWN_DPS, GRID, SWIM_DEPTH, WATER_LEVEL, layoutOf, submerged, type MapSize, DOOR, THROWS, VEHICLES, VEHICLE_IDS, blastAt, canReach, driveSpeed, driveStep, exposure, nadeStep, newDrive, newHull, seatAt, setHull, smoked, throwFrom,
-  DIAL, SIGHTS, dialZoom, nextMark, turnDial, zoomFov, BTN, GUNS, MODE, MODES, World, allowedGuns, damageAt, defaultSettings, mergeSettings, ZONE_SECONDS, ZONE_STAGES, zonePace, buildMap, planFlight, flightAt, spreadFor, heatNow, heatUp, recoilOf, nextTeam, seatTeam, teamGap, makeRng, newMoveState, pelletDirs, planZones, rayPlayer, MAPS, MAP_IDS, MAX_HP, getWorld, heightOf, stanceOf, FLAG, CROUCH_HEIGHT, WEAPONS, zoneAt, PLAYER_RADIUS,
+  DIAL, SIGHTS, dialZoom, nextMark, turnDial, zoomFov, BTN, GUNS, MODE, MODES, World, allowedGuns, damageAt, defaultSettings, mergeSettings, ZONE_SECONDS, ZONE_STAGES, zonePace, buildMap, planFlight, flightAt, spreadFor, heatNow, heatUp, recoilOf, nextTeam, seatTeam, teamGap, makeRng, newMoveState, pelletDirs, planZones, rayPlayer, MAPS, MAP_IDS, MAX_HP, getWorld, heightOf, stanceOf, FLAG, CROUCH_HEIGHT, WEAPONS, zoneAt, PLAYER_RADIUS, inRock, rayRock,
 } from "../src";
 
 const map = buildMap("island", "S");
@@ -54,7 +54,8 @@ describe.each(EVERY)("%s %s", (id, size) => {
   it("puts no loot inside walls or under floors", () => {
     const bad = m.lootSpots.filter((s) => Math.abs(w.groundAt(s.x, s.z, s.y + 0.7) - s.y) > 0.7 || w.boxes.some((b) => {
       const dx = s.x - b.x, dz = s.z - b.z;
-      return Math.abs(dx * b.c - dz * b.s) < b.hx && Math.abs(dx * b.s + dz * b.c) < b.hz && s.y + 0.3 > b.y - b.hy && s.y + 0.3 < b.y + b.hy;
+      // An open door may swing over something on the floor.
+      return b.leaf === undefined && Math.abs(dx * b.c - dz * b.s) < b.hx && Math.abs(dx * b.s + dz * b.c) < b.hz && s.y + 0.3 > b.y - b.hy && s.y + 0.3 < b.y + b.hy;
     }));
     expect(bad.map((s) => { const p = m.pois.reduce((a, q) => (Math.hypot(q.x - s.x, q.z - s.z) < Math.hypot(a.x - s.x, a.z - s.z) ? q : a)); return [p.name, +(s.x - p.x).toFixed(1), +s.y.toFixed(1), +(s.z - p.z).toFixed(1)]; })).toEqual([]);
   });
@@ -469,6 +470,35 @@ describe("sights", () => {
   });
 });
 
+describe("rocks", () => {
+  it("keeps everybody out of the stone that is drawn, from every side and from above", () => {
+    for (const w of all) {
+      const rng = makeRng(5); let deep = 0, tried = 0;
+      for (let n = 0; n < 60 && w.map.rocks.length; n++) {
+        const k = w.map.rocks[rng.int(w.map.rocks.length)], a = rng.next() * 6.28, far = Math.max(k.sx, k.sz) * 1.3 + 0.8, s = newMoveState(k.x + Math.cos(a) * far, 0, k.z + Math.sin(a) * far);
+        if (n % 3 === 0) { s.x = k.x + Math.cos(a) * k.sx * 0.8; s.z = k.z + Math.sin(a) * k.sx * 0.8; s.y = k.y + k.sy * 1.4 + 1; } else { s.y = w.map.height(s.x, s.z); if (s.y < 0.2 || !w.clear(s.x, s.z, PLAYER_RADIUS, s.y + 0.46, s.y + 1.7)) continue; s.grounded = true; }
+        for (let i = 0; i < 150; i++) {
+          w.step(s, BTN.FWD | BTN.SPRINT | (n % 2 && i % 40 === 20 ? BTN.JUMP : 0), Math.atan2(s.x - k.x, s.z - k.z));
+          if (s.vault > 0) continue;
+          tried++;
+          // the middle of the body at three heights
+          if ([0.6, 1.1, 1.6].some((h) => inRock(k, s.x, s.y + h, s.z))) deep++;
+        }
+      }
+      expect(deep, `${w.map.key} of ${tried}`).toBeLessThanOrEqual(tried * 0.002);
+    }
+  });
+  it("stops bullets where the stone is and nowhere else", () => {
+    const w = all[0], rng = makeRng(9);
+    for (let n = 0; n < 40; n++) {
+      const k = w.map.rocks[rng.int(w.map.rocks.length)], c = w.cyls.find((q) => q.rock === k)!, a = rng.next() * 6.28, y = k.y + k.sy * rng.range(0.2, 1.1), o = c.r + 0.1, aim = rng.range(-1, 1) * c.r, dx = -Math.cos(a), dz = -Math.sin(a), ox = k.x - dx * o - dz * aim, oz = k.z - dz * o + dx * aim;
+      const t = rayRock(k, c.r, c.y0, c.y1, ox, y, oz, dx, 0, dz, o * 2);
+      let seen = Infinity; for (let q = 0; q < o * 2; q += 0.01) if (inRock(k, ox + dx * q, y, oz + dz * q)) { seen = q; break; }
+      if (seen === Infinity) expect(t).toBe(Infinity); else expect(Math.abs(t - seen)).toBeLessThan(0.15);
+    }
+  });
+});
+
 describe("doors and ladders", () => {
   it("opens doors for whoever walks into them, never for someone standing or passing by, and never shuts them again", () => {
     for (const w of all) {
@@ -490,6 +520,34 @@ describe("doors and ladders", () => {
       }
       expect(passed / tried, w.map.key).toBeGreaterThan(0.8);
     }
+  });
+  it("stops people at the leaf of an open door and lets them through the doorway beside it, both ways", () => {
+    for (const w of all) {
+      const mine = w.fork(); let through = 0, tried = 0, before = 0, held = 0, pushed = 0;
+      for (const [i, d] of w.map.doors.entries()) {
+        if (i % 2) continue;
+        const nx = Math.sin(d.yaw), nz = Math.cos(d.yaw);
+        for (const side of [1, -1]) {
+          const walk = () => { const s = newMoveState(d.x + nx * side * 1.1, d.y, d.z + nz * side * 1.1); s.y = mine.groundAt(s.x, s.z, d.y + 0.4); s.grounded = true; for (let k = 0; k < 60; k++) mine.step(s, BTN.FWD, Math.atan2(nx * side, nz * side)); return ((s.x - d.x) * nx + (s.z - d.z) * nz) * side < -0.4; };
+          mine.setDoor(i, DOOR.GONE); const free = walk();
+          mine.setDoor(i, DOOR.OPEN); tried++; if (free) before++; if (walk()) through++;
+        }
+        // straight at the middle of the leaf, from the side of the doorway
+        const l = mine.boxes.find((b) => b.leaf === i)!, ax = d.x - l.x, az = d.z - l.z, sign = Math.sign(ax * l.s + az * l.c) || 1, qx = l.s * sign, qz = l.c * sign;
+        const s = newMoveState(l.x + qx * 0.55, d.y, l.z + qz * 0.55); s.y = mine.groundAt(s.x, s.z, d.y + 0.4); s.grounded = true;
+        if (!mine.clear(s.x, s.z, PLAYER_RADIUS, s.y + 0.5, s.y + 1.7)) continue;
+        pushed++;
+        for (let k = 0; k < 30; k++) mine.step(s, BTN.FWD | BTN.SPRINT, Math.atan2(qx, qz));
+        if ((s.x - l.x) * qx + (s.z - l.z) * qz > 0.3 || Math.abs((s.x - l.x) * l.c - (s.z - l.z) * l.s) > l.hx) held++;
+      }
+      expect(through / before, `${w.map.key} ${through} of ${before} of ${tried}`).toBeGreaterThan(0.97);
+      if (pushed) expect(held, `${w.map.key} leaf`).toBe(pushed);
+    }
+  }, 30000);
+  it("shields from bullets with an open door, and an explosion can still reach it", () => {
+    const w = all[0].fork(), i = 0, l = w.boxes.find((b) => b.leaf === i)!, ray = () => w.raycast(l.x + l.s * 0.4, l.y, l.z + l.c * 0.4, -l.s, 0, -l.c, 0.8);
+    w.setDoor(i, DOOR.OPEN); expect(ray()).toBeLessThan(0.5); expect(w.hitDoor()).toBe(i);
+    w.setDoor(i, DOOR.GONE); expect(w.hitDoor() === i && ray() < 0.5).toBe(false);
   });
   it("lets people climb every ladder and step off at the top", () => {
     for (const w of all) for (const l of w.map.ladders) {

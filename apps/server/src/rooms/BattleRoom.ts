@@ -90,12 +90,13 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     return true;
   }
 
-  onJoin(client: Client, options: { nickname?: string }) {
+  onJoin(client: Client, options: { nickname?: string; woman?: unknown }) {
     // Checked again: several people can pass onAuth before the first of them lands here.
     this.onAuth();
     const p = new PlayerState();
     p.id = client.sessionId;
     p.name = this.uniqueName(cleanNickname(options?.nickname) || "Recruit");
+    p.woman = options?.woman === true;
     const used = new Set([...this.state.players.values()].map((q) => q.slot));
     p.slot = [0, 1, 2, 3, 4, 5].find((i) => !used.has(i)) ?? 0;
     p.team = this.openTeam();
@@ -188,6 +189,10 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     this.onMessage("loaded", (client, key: unknown) => {
       const p = this.state.players.get(client.sessionId);
       if (p && key === mapKey(this.state.map as MapId, this.state.size as MapSize)) p.loaded = true;
+    });
+    this.onMessage("woman", (client, v: unknown) => {
+      const p = this.state.players.get(client.sessionId);
+      if (p && this.phase === "lobby" && typeof v === "boolean") p.woman = v;
     });
     this.onMessage("team", (client, t: number) => {
       const p = this.state.players.get(client.sessionId);
@@ -421,7 +426,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
       const dist = Math.hypot(d.x - x, d.y + 1 - oy, d.z - z), dmg = blastAt(k, dist) * 1.6;
       if (dmg < 20) return;
       const l = dist || 1, t = world.raycast(x, oy, z, (d.x - x) / l, (d.y + 1 - oy) / l, (d.z - z) / l, l);
-      if (t >= l - 0.5 || (world.hitBox >= 0 && world.boxes[world.hitBox].door === i)) { this.doorHp.set(i, (this.doorHp.get(i) ?? DOOR_HP) - dmg); if (this.doorHp.get(i)! <= 0) doors.push(i); }
+      if (t >= l - 0.5 || world.hitDoor() === i) { this.doorHp.set(i, (this.doorHp.get(i) ?? DOOR_HP) - dmg); if (this.doorHp.get(i)! <= 0) doors.push(i); }
     });
     world.skip = null;
     // Doors only break once everything has been measured, so a door still shields whoever is behind it.

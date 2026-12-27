@@ -24,7 +24,7 @@ const TOKEN_KEY = "dropzone-session";
 
 /** The parts of the synced state the client reads. Mirrors apps/server/src/schemas/state.ts. */
 export interface NetPlayer {
-  id: string; name: string; slot: number; ready: boolean; loaded: boolean; connected: boolean; inMatch: boolean; alive: boolean;
+  id: string; name: string; slot: number; woman: boolean; ready: boolean; loaded: boolean; connected: boolean; inMatch: boolean; alive: boolean;
   x: number; y: number; z: number; yaw: number; pitch: number; hp: number; armor: number; helmet: number; weapon: string; flags: number; kills: number;
   deaths: number; score: number; team: number; backAt: number; safe: boolean;
   /** worn vest and helmet: 0 none, 1 light, 2 heavy */
@@ -114,7 +114,7 @@ class Net {
   }
 
   async create(settings: MatchSettings) {
-    await this.enter("Creating room", async () => (await this.client()).create(ROOM_NAME, { nickname: useSettings.getState().nickname, ...settings }));
+    await this.enter("Creating room", async () => (await this.client()).create(ROOM_NAME, { ...who(), ...settings }));
   }
 
   async join(raw: string) {
@@ -128,7 +128,7 @@ class Net {
       const info = (await res.json()) as RoomInfo;
       if (info.started) throw new Refusal("STARTED");
       if (info.players >= info.max) throw new Refusal("FULL");
-      return (await this.client()).joinById(code, { nickname: useSettings.getState().nickname });
+      return (await this.client()).joinById(code, who());
     });
   }
 
@@ -234,7 +234,7 @@ class Net {
   private syncLobby() {
     const s = this.state;
     if (!s?.players) return;
-    const players = [...s.players.values()].map(({ id, name, slot, ready, connected, loaded, team }) => ({ id, name, slot, ready, connected, loaded, team }));
+    const players = [...s.players.values()].map(({ id, name, slot, woman, ready, connected, loaded, team }) => ({ id, name, slot, woman, ready, connected, loaded, team }));
     const { map, size, mode, duration, target, squad } = s;
     const lobby: LobbyInfo = { code: s.code, phase: s.phase, map, size, mode, duration, target, squad, hostId: s.hostId, players };
     const k = JSON.stringify(lobby);
@@ -243,6 +243,8 @@ class Net {
     useGame.getState().set({ lobby });
   }
 }
+/** What a room is told about whoever enters it. */
+const who = () => { const { nickname, woman } = useSettings.getState(); return { nickname, woman }; };
 class Refusal extends Error { constructor(public why: keyof typeof ERRORS) { super(why); } }
 
 export const net = new Net();

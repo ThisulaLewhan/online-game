@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import type { Theme } from "../world/themes";
-import { B } from "./parts";
+import { B } from "./skin";
 
 /** Colours of a ghillie suit, taken from the ground it is meant for. */
 export interface Shag { key: string; cloth: THREE.Color[]; strands: THREE.Color[] }
@@ -28,7 +28,7 @@ export function coatOf(body: THREE.BufferGeometry, look: Shag): Coat {
   const hit = made.get(look.key); if (hit) return hit;
   const P = body.attributes.position, N = body.attributes.normal, I = body.attributes.skinIndex, W = body.attributes.skinWeight, C = body.attributes.color, L = body.attributes.aLook, n = P.count;
   // Hands, soles and the face stay free.
-  const bare = (i: number) => { const b = I.getX(i), y = P.getY(i); return b === B.hR || b === B.hL || ((b === B.fR || b === B.fL) && y < 0.07) || (b === B.head && P.getZ(i) < -0.02 && y < 1.71); };
+  const bare = (i: number) => { const b = I.getX(i), y = P.getY(i); return b === B.hR || b === B.hL || b >= B.kR || ((b === B.fR || b === B.fL) && y < 0.07) || (b === B.head && P.getZ(i) < -0.02 && y < 1.71); };
   let seed = 9157; const r = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
 
   const col = new Float32Array(n * 3), look2 = new Float32Array(n * 2), area = new Float32Array(Math.floor(n / 3)), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();

@@ -3,9 +3,11 @@
 import { useState, type ReactNode } from "react";
 import { MAX_PLAYERS, TEAM_NAMES, nextTeam, rulesOf } from "@dropzone/shared";
 import { useCanFullscreen, useTouch } from "@/lib/device";
+import { sfx } from "@/game/audio";
 import { lineup } from "@/lib/lineup";
 import { net } from "@/lib/net";
 import { useGame } from "@/stores/game";
+import { useSettings } from "@/stores/settings";
 import { SLOT_COLORS, useFullscreen } from "../ui";
 import { TEAM_COLORS } from "./MatchSetup";
 import MatchPicker, { MatchCard } from "./MatchPicker";
@@ -91,6 +93,12 @@ function Slot({ p, me, isHost, color, canKick, asked, onAsk }: { p: Member; me: 
   const box = `block h-14 w-full border-t-4 px-2 pt-1 text-left desk:h-16 desk:px-3 ${canKick ? "hover:bg-steel" : ""} ${me ? "bg-steel/95" : "bg-ink/85"}`;
   return (
     <li className="relative min-w-0 max-w-32 flex-1 max-[740px]:max-w-none tall:max-w-none desk:min-[741px]:max-w-44">
+      {me && (
+        <div role="group" aria-label="Your character" className="mb-1.5 flex">
+          {[false, true].map((w) => <button key={String(w)} type="button" aria-pressed={p.woman === w} onClick={() => { sfx.ui(); useSettings.getState().set({ woman: w }); net.send("woman", w); }}
+            className={`h-11 min-w-0 flex-1 font-display text-lg font-semibold ${p.woman === w ? "bg-bone text-ink" : "bg-ink/75 hover:bg-steel active:bg-steel"}`}>{w ? "Woman" : "Man"}</button>)}
+        </div>
+      )}
       {canKick ? <button type="button" aria-expanded={asked} aria-label={`${p.name}, ${text}. Options`} onClick={() => onAsk(!asked)} className={box} style={{ borderColor: color }}>{face}</button> : <div className={box} style={{ borderColor: color }}>{face}</div>}
       {asked && canKick && <button type="button" onClick={() => { onAsk(false); net.send("kick", p.id); }} className="absolute inset-x-0 bottom-full mb-1.5 h-11 truncate bg-blood px-1 font-display text-lg font-semibold hover:brightness-110 active:brightness-90" aria-label={`Remove ${p.name}`}>Remove</button>}
     </li>

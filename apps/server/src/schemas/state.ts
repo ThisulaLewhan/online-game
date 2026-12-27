@@ -6,6 +6,8 @@ export const PlayerState = schema({
   id: t.string(),
   name: t.string(),
   slot: t.uint8(),
+  /** plays as the woman of their outfit instead of the man */
+  woman: t.boolean().default(false),
   ready: t.boolean().default(false),
   /** their browser has finished building the chosen map */
   loaded: t.boolean().default(false),

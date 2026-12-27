@@ -4,7 +4,7 @@ import type { GameModeId, ThrowKind, UseKind, VehicleKind, InvMsg, KillMsg, MapI
 
 export type Screen = "menu" | "create" | "join" | "howto" | "settings" | "lobby" | "game";
 
-export interface LobbyPlayer { id: string; name: string; slot: number; ready: boolean; connected: boolean; loaded: boolean; team: number }
+export interface LobbyPlayer { id: string; name: string; slot: number; woman: boolean; ready: boolean; connected: boolean; loaded: boolean; team: number }
 export interface LobbyInfo extends MatchSettings { code: string; phase: Phase; hostId: string; players: LobbyPlayer[] }
 
 export interface Rank { id: string; name: string; slot: number; team: number; score: number; kills: number; deaths: number; alive: boolean; /** health of team mates and yourself, null for anyone else */ hp: number | null; down: boolean }

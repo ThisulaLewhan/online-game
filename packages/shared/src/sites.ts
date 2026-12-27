@@ -55,7 +55,7 @@ function cave(b: Builder, look: Look) {
   b.rock(-1.6, 5.8, 0.8); b.rock(4.9, 1.2, 0.7); b.rock(-4.6, -1.5, 0.5); B.crates(b.at(3.4, 6.2, 0.2));
   b.loot(-0.4, 0, 3.6); b.loot(1.4, 0, 6.4); b.loot(3.2, 0, 0); b.loot(-3, 0, 0.6); b.loot(4.2, 0, 3.6);
   // bulges along the inside, so no wall runs straight
-  for (const [x, z, s] of [[-6.3, -3, 1.05], [-3.6, -3.05, 1.2], [-0.6, -3.1, 1.1], [1.9, -3.2, 0.9], [-4.6, 3.1, 1.1], [-3.7, 4.6, 1.1], [-3.5, 7.4, 1.3], [-0.4, 8.5, 1.2], [2.4, 8.6, 1.4], [5.7, 7.9, 1.4], [6.7, 4.4, 1.2], [6.8, 1.9, 1.1], [6.7, -1.6, 1.15], [6.8, -5, 1.1], [2, -5.2, 0.9]]) b.boulder(x, 0.5, z, s, 1.9 / s, -0.5);
+  for (const [x, z, s] of [[-6.3, -3, 1.05], [-3.6, -3.05, 1.2], [-0.6, -3.1, 1.1], [1.9, -3.2, 0.9], [-4.6, 3.1, 1.1], [-3.7, 4.6, 1.1], [-3.5, 7.4, 1.3], [-0.4, 8.5, 1.2], [2.4, 8.6, 1.4], [5.7, 7.9, 1.4], [6.7, 4.4, 1.2], [6.8, 1.9, 1.1], [6.7, -1.6, 1.15], [6.8, -5, 1.1], [2, -5.2, 0.9]]) b.boulder(x, 0.5, z, s, 1.9 / s);
   // the hill over it
   for (const [x, z, s, t] of [
     [-6.9, -5, 2.5, 1.75], [-3.4, -5.6, 2.9, 1.6], [0, -5.9, 2.4, 1.9], [-0.8, -8.6, 2.4, 1.1], [-7, 5, 2.4, 1.8], [-6.6, 8.4, 2.9, 1.35], [-3.4, 11.2, 2.8, 1.5], [0.6, 11.3, 2.8, 1.6], [4.4, 11.2, 2.8, 1.5], [8.6, 10, 2.8, 1.3], [9.2, 6.6, 2.7, 1.7],
@@ -63,7 +63,7 @@ function cave(b: Builder, look: Look) {
   ]) b.rock(x, z, s, t);
   for (const [x, z, s, t] of [
     [-7.2, -1.4, 2.2, 0.62], [-7.1, 1.5, 2.1, 0.6], [-4.6, 0, 2.8, 0.66], [-1.6, -1.4, 2.8, 0.72], [1.4, 0.8, 3, 0.85], [-1.6, 3.6, 2.7, 0.75], [-1.2, 6.8, 2.7, 0.7], [2, 5, 3, 0.95], [4.6, 7, 2.6, 0.72], [5, 2.6, 2.9, 0.85], [4.9, -1.2, 2.8, 0.75], [4.4, -4.2, 2.5, 0.66], [3.4, -6.7, 1.9, 0.62], [5.6, -6.6, 2, 0.6],
-  ]) b.boulder(x, H + 0.55 + s * t * 0.72, z, s, t, H + 0.9);
+  ]) b.boulder(x, H + 0.55 + s * t * 0.72, z, s, t);
   b.bush(-10, 3.4); b.bush(2, -10.6); b.tall(-11, -6, 2.5);
 }
 
@@ -139,7 +139,7 @@ function underground(b: Builder, k: Look) {
   b.loot(-0.9, F, -2); b.loot(1.4, F, 2.6); b.loot(-1.9, F, 2.4);
   // on the lid: air vents, and stones that have rolled onto it
   for (const [x, z] of [[-1.6, 0.8], [2.2, -1.2]]) { b.box(x, top, z, 0.8, 0.9, 0.8, "metal", 0x6b7466); b.box(x, top + 0.9, z, 1.1, 0.15, 1.1, "metal", 0x4b5552); }
-  b.boulder(-ax + 1.6, 0.5, az - 1.4, 1.3, 0.7, -0.4); b.boulder(ax - 2, 0.5, -az + 1.6, 1.5, 0.7, -0.4); if (!k.dusty) { b.bush(-ax - 1.4, -2, 1.1); b.bush(ax + 1.4, 3, 1.1); b.bush(1, -az - 1.5); }
+  b.boulder(-ax + 1.6, 0.5, az - 1.4, 1.3, 0.7); b.boulder(ax - 2, 0.5, -az + 1.6, 1.5, 0.7); if (!k.dusty) { b.bush(-ax - 1.4, -2, 1.1); b.bush(ax + 1.4, 3, 1.1); b.bush(1, -az - 1.5); }
   b.park(0, -14.6, Math.PI / 2);
 }
 
@@ -189,7 +189,7 @@ const SITES: Record<SiteKind, { r: number; build(b: Builder, k: Look): void }> =
     b.fence(-18, -17, 7, -17); b.fence(-18, 17, 7, 17); b.fence(-18, -17, -18, -3); b.fence(-18, 3, -18, 17);
     cabin(b.at(12, -9, -0.2), k.dusty ? "plaster" : "planks", k.dusty ? 0xe8cfa6 : 0x9c5a45); B.shed(b.at(13, 6, Math.PI / 2 + 0.05), 9, 6);
     // scarecrow
-    const s = b.at(-6, 0, 0.5); s.box(0, -0.4, 0, 0.1, 2.3, 0.1, "planks", 0x8f7355, { solid: false }); s.box(0, 1.3, 0, 1.5, 0.09, 0.09, "planks", 0x8f7355, { solid: false }); s.box(0, 0.85, 0, 0.5, 0.65, 0.22, "plaster", 0x7a4c3c, { solid: false }); s.box(0, 1.6, 0, 0.26, 0.3, 0.26, "plaster", 0xd8c08a, { solid: false });
+    const s = b.at(-6, 0, 0.5); s.box(0, -0.4, 0, 0.1, 2.3, 0.1, "planks", 0x8f7355, { solid: false }); s.box(0, 1.3, 0, 1.5, 0.09, 0.09, "planks", 0x8f7355, { solid: false }); s.box(0, 0.85, 0, 0.5, 0.65, 0.22, "plaster", 0x7a4c3c, { solid: false }); s.box(0, 1.6, 0, 0.26, 0.3, 0.26, "plaster", 0xd8c08a, { solid: false }); s.cyl(0, 0, 0, 0.22, 1.9);
     hay(b, 8, 13); hay(b, 9.6, 14.2); hay(b, -11, 0); b.park(8.5, -1, 0);
   } },
   ruins: { r: 18, build(b, k) {
@@ -228,7 +228,7 @@ const SITES: Record<SiteKind, { r: number; build(b: Builder, k: Look): void }> =
   } },
   quarry: { r: 18, build(b, k) {
     for (const [x, z, s, t] of [[-13, -8, 3.4, 1.4], [-15, -1, 3.2, 1.2], [-12, 7, 3.6, 1.5], [-5, 13, 3.3, 1.3], [3, 14, 3, 1.1], [-7, -13, 2.8, 1], [-4, 2, 1.3, 0.8], [2, -4, 1, 0.8], [7, 11, 1.6, 0.9]]) b.rock(x, z, s, t);
-    cabin(b.at(10, -7, 0.3), "corrugated", 0x8fa0a6); B.truck(b, 1, 5, 0.5); B.container(b.at(12, 5, 1.4), 0xb08a3f); B.crates(b.at(-2, -8)); B.barrel(b, 6, -10); B.barrel(b, 6.7, -9.6); b.boulder(1, 1.1, -11, 2.4, 0.5, -0.5); B.barrier(b, 5, 0, 0.6);
+    cabin(b.at(10, -7, 0.3), "corrugated", 0x8fa0a6); B.truck(b, 1, 5, 0.5); B.container(b.at(12, 5, 1.4), 0xb08a3f); B.crates(b.at(-2, -8)); B.barrel(b, 6, -10); B.barrel(b, 6.7, -9.6); b.boulder(1, 1.1, -11, 2.4, 0.5); B.barrier(b, 5, 0, 0.6);
     if (!k.dusty) b.bush(-9, 1); b.park(5, -14, 1.4);
   } },
   convoy: { r: 16, build(b, k) {

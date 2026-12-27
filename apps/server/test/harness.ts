@@ -70,7 +70,12 @@ export class Bot {
   async join(code: string) { this.bind(await new Client(this.url).joinById(code, { nickname: this.name })); await until(() => this.me); this.loaded(); return this; }
   /** Tells the server this client has the chosen map ready, as the page does. */
   loaded() { this.room.send("loaded", mapKey(this.state.map, this.state.size)); }
-  get world() { return getWorld(this.state.map, this.state.size); }
+  /** The map with the doors as this room has them: the leaf of an open one stops shots. Rooms on the same map share it. */
+  get world() {
+    const w = getWorld(this.state.map, this.state.size);
+    w.map.doors.forEach((_, i) => w.setDoor(i, this.state.doors?.get(String(i)) ?? 0));
+    return w;
+  }
   get state() { return this.room.state; }
   get me() { return this.state?.players?.get(this.room.sessionId); }
   get others(): any[] { return [...this.state.players.values()].filter((p: any) => p.id !== this.room.sessionId); }

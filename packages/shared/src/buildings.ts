@@ -235,7 +235,8 @@ export function truck(b: Builder, x: number, z: number, yaw: number) {
   b.prop("truck", x, 0, z, yaw);
   const t = b.at(x, z, yaw);
   t.box(0.9, 0.5, 0, 4.4, 1.9, 2.2, "metal", 0xffffff, { vis: false });
-  t.box(-2.3, 0.4, 0, 1.9, 1.7, 2.1, "metal", 0xffffff, { vis: false });
+  t.box(-2.05, 0.4, 0, 1.6, 1.85, 2.15, "metal", 0xffffff, { vis: false });
+  t.box(-3.25, 0.4, 0, 0.98, 1.15, 2.1, "metal", 0xffffff, { vis: false });
 }
 export function perimeter(b: Builder, hx: number, hz: number, gates: Record<"n" | "s" | "e" | "w", number | null>) {
   const h = 2.3, t = 0.28, tint = 0xbfbbb0;
@@ -264,7 +265,7 @@ export function fort(b: Builder) {
   barrier(b, 6, 33, 0.1); barrier(b, -14, -3, 0.9); barrier(b, 17, 32, -0.2);
   crates(b.at(-12, -6)); crates(b.at(14, -28)); crates(b.at(20, 4, 1));
   for (const [x, z] of [[-13, 12], [-12.2, 12.6], [19, -8], [19.8, -8.4], [36, -4], [-39, 18]]) barrel(b, x, z);
-  for (const [x, z] of [[12, -44], [2, -44], [52, 6], [52, -6]]) { b.prop("hedgehog", x, 0, z, x); b.cyl(x, 0, z, 0.6, 1); }
+  for (const [x, z] of [[12, -44], [2, -44], [52, 6], [52, -6]]) { b.prop("hedgehog", x, 0, z, x); b.cyl(x, 0, z, 0.7, 1.05); }
   for (const [x, z] of [[-13, -8], [16, 12], [-16, 33]]) { b.prop("lamp", x, 0, z); b.cyl(x, 0, z, 0.12, 6); }
   tank(b, -14, 20, 1.9); tent(b.at(12, -20, 0.1)); tent(b.at(38, -14, 1.6)); logs(b, -44, 14, 1.57);
   b.loot(5, 0, -14); b.loot(-12, 0, 0); b.loot(12, 0, 29);
@@ -328,7 +329,7 @@ export function landing(b: Builder) {
   b.loot(-12, 0, 13); b.loot(4, 0, 13); b.loot(13, 0, 4);
 }
 
-export function hedgehog(b: Builder, x: number, z: number) { b.prop("hedgehog", x, 0, z, x); b.cyl(x, 0, z, 0.6, 1); }
+export function hedgehog(b: Builder, x: number, z: number) { b.prop("hedgehog", x, 0, z, x); b.cyl(x, 0, z, 0.7, 1.05); }
 export function lamp(b: Builder, x: number, z: number, yaw = 0) { b.prop("lamp", x, 0, z, yaw); b.cyl(x, 0, z, 0.12, 6); }
 export function car(b: Builder, x: number, z: number, yaw: number, tint: number) {
   b.prop("car", x, 0, z, yaw, tint);
@@ -351,6 +352,7 @@ export function chair(b: Builder, x: number, z: number, y: number, yaw: number) 
   const c = b.at(x, z, yaw), o = { solid: false };
   c.box(0, y + 0.42, 0, 0.42, 0.05, 0.42, "planks", 0xa07c54, o); c.box(0, y + 0.47, 0.19, 0.42, 0.46, 0.04, "planks", 0xa07c54, o);
   for (const sx of [-1, 1]) c.box(sx * 0.18, y, 0, 0.04, 0.42, 0.4, "planks", 0x7e6040, o);
+  c.hid(0, y, 0.02, 0.44, 0.92, 0.44);
 }
 export function rug(b: Builder, x: number, z: number, y: number, w: number, d: number, tint: number) { b.box(x, y - 0.01, z, w, 0.025, d, "plaster", tint, { solid: false }); }
 export function desk(b: Builder, x: number, z: number, y: number, yaw: number) {
@@ -371,7 +373,7 @@ export function counter(b: Builder, x: number, z: number, y: number, len: number
 /** Warehouse racking: open enough to shoot through, solid enough to hide behind. */
 export function rack(b: Builder, x: number, z: number, y: number) {
   const c = b.at(x, z);
-  for (const sx of [-2.4, 0, 2.4]) for (const sz of [-0.5, 0.5]) c.box(sx, y, sz, 0.1, 3.6, 0.1, "metal", 0x4b6478, { solid: false });
+  for (const sx of [-2.4, 0, 2.4]) for (const sz of [-0.5, 0.5]) c.box(sx, y, sz, 0.1, 3.6, 0.1, "metal", 0x4b6478);
   for (const h of [0.12, 1.45, 2.8]) c.box(0, y + h, 0, 5, 0.1, 1.1, "planks", 0xc8a777);
   const r = b.rng;
   for (const h of [0.22, 1.55, 2.9]) for (const sx of [-1.7, -0.55, 0.6, 1.75]) if (r.chance(0.62)) { const s = r.range(0.7, 1); c.box(sx, y + h, 0, s, r.range(0.55, 0.95), 0.9, r.chance(0.5) ? "planks" : "corrugated", r.pick([0xd8b98a, 0x9c8a66, 0x5f7a5a, 0xa85f3e])); }
@@ -382,6 +384,8 @@ export function tent(b: Builder) {
   b.gable(6.4, 2.05, 1.1, 4.6, "plaster", tint, "plaster", tint);
   b.box(0, 0, 1.95, 5.8, 2.05, 0.05, "plaster", tint, o); b.hid(0, 0, 1.95, 5.8, 2.05, 0.12);
   b.box(-1.9, 1.35, -1.95, 2, 0.7, 0.04, "plaster", tint, o); b.box(1.9, 1.35, -1.95, 2, 0.7, 0.04, "plaster", tint, o);
+  // canvas stops people but not bullets
+  for (const s of [-1.9, 1.9]) b.box(s, 1.35, -1.95, 2, 0.7, 0.06, "plaster", tint, { vis: false, soft: true });
   b.prop("bed", -1.8, 0, 1.2, 0); b.hid(-1.8, 0, 1.2, 2, 0.55, 1.05); desk(b, 1.7, 1.4, 0, Math.PI);
   b.loot(0, 0, 0);
 }

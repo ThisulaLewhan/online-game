@@ -24,6 +24,11 @@ it("creates a coded room, fills to six, and explains refusals", async () => {
   expect(await (await fetch(`${URL_}/rooms/${code}`)).json()).toEqual({ code, players: 6, max: 6, started: false });
   expect((await fetch(`${URL_}/rooms/ZZZZZ`)).status).toBe(404);
 
+  // everybody chooses their own character and the others see it; nonsense is ignored
+  const seen = (id: string) => host.state.players.get(id).woman;
+  guests[0].room.send("woman", true); await until(() => seen(guests[0].room.sessionId) === true); expect(seen(host.room.sessionId)).toBe(false);
+  guests[0].room.send("woman", "no"); await sleep(100); expect(seen(guests[0].room.sessionId)).toBe(true);
+
   // only the host can start, change settings or kick
   guests[0].room.send("start"); guests[0].room.send("settings", { duration: 25 }); guests[0].room.send("kick", host.room.sessionId);
   await sleep(200);

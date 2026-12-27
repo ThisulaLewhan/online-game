@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { DOOR, type GameMap } from "@dropzone/shared";
+import { DOOR, DOOR_SWING, type GameMap } from "@dropzone/shared";
 import { Geo } from "./geo";
 
 /** One door leaf, a metre square with its hinge at x = 0. Every door is an instance of it, scaled to its frame. */
@@ -27,7 +27,7 @@ export function makeDoors(map: GameMap) {
     const d = map.doors[i], c = Math.cos(d.yaw), k = Math.sin(d.yaw), at = spot[i];
     p.set(d.x - (d.w / 2) * c, d.y, d.z + (d.w / 2) * k);
     s.set(d.w, d.h, 1).multiplyScalar(goal[i] === DOOR.GONE ? 0 : 1);
-    M[i].compose(p, q.setFromAxisAngle(Y, d.yaw + d.swing * open[i] * 1.5), s);
+    M[i].compose(p, q.setFromAxisAngle(Y, d.yaw + d.swing * open[i] * DOOR_SWING), s);
     if (at.i >= 0) { sets[at.set].setMatrixAt(at.i, M[i]); sets[at.set].instanceMatrix.needsUpdate = true; }
   };
   for (let i = 0; i < n; i++) place(i);

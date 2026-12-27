@@ -17,7 +17,7 @@ export const LOBBY_RECONNECT_S = 20;
 export const MATCH_RECONNECT_S = 45;
 
 /** Bumped whenever client and server must be deployed together. */
-export const PROTOCOL = 8;
+export const PROTOCOL = 9;
 
 export const MAX_HP = 150;
 /** Health and damage as players read them: full health is shown as 100, and anyone alive has at least 1. */

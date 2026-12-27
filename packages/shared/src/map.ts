@@ -1,5 +1,6 @@
 import type { MapId, MapSize } from "./maps";
 import { clamp, lerp, type Rng } from "./rng";
+import { rockRoom } from "./rocks";
 
 export type MatId = "plaster" | "concrete" | "planks" | "corrugated" | "roof" | "brick" | "metal" | "stone";
 
@@ -19,11 +20,15 @@ export interface Box {
   flat?: boolean;
   /** the closed leaf of this door; drawn by whoever knows if it is open */
   door?: number;
+  /** the leaf of this door while it stands open */
+  leaf?: number;
   /** light wood that a vehicle drives through; boxes with the same number go together */
   weak?: number;
 }
 /** A wooden door. `x y z` is the middle of its threshold, the hinge is at local -w/2, and it opens by `swing` quarter turns. */
 export interface Door { x: number; y: number; z: number; yaw: number; w: number; h: number; swing: 1 | -1; tint: number }
+/** How far an open door has turned, in radians. */
+export const DOOR_SWING = 1.5;
 export const DOOR = { SHUT: 0, OPEN: 1, GONE: 2 } as const;
 /** `nx nz` points from the wall to whoever climbs. `y1` is the edge they get off at. */
 export interface Ladder { x: number; z: number; y0: number; y1: number; nx: number; nz: number }
@@ -31,7 +36,8 @@ export interface Ladder { x: number; z: number; y0: number; y1: number; nx: numb
 export interface Spawn { x: number; y: number; z: number; team: number }
 /** Room for a vehicle. */
 export interface Park { x: number; y: number; z: number; yaw: number }
-export interface Cyl { x: number; z: number; r: number; y0: number; y1: number }
+/** An upright cylinder. With `rock`, it is only the room that rock takes up, and the rock itself has its real shape. */
+export interface Cyl { x: number; z: number; r: number; y0: number; y1: number; rock?: Rock }
 export interface Gable { x: number; y: number; z: number; w: number; h: number; d: number; yaw: number; mat: MatId; tint: number; wall: MatId; wallTint: number }
 /** Where the walls under a pitched roof stand, from its middle: the roof reaches a little further on every side. */
 export const gableWalls = (g: { w: number; d: number }) => ({ ix: g.w / 2 - 0.42, iz: g.d / 2 - 0.5 });
@@ -202,7 +208,7 @@ export class Builder {
   gable(w: number, y: number, h: number, d: number, mat: MatId, tint: number, wall: MatId, wallTint: number) {
     this.map.gables.push({ x: this.ox, y: this.oy + y, z: this.oz, w, h, d, yaw: this.yaw, mat, tint, wall, wallTint });
     // Collision is a stack of slabs narrowing toward the ridge (ridge runs along local x).
-    const n = 5;
+    const n = Math.max(5, Math.ceil(h / 0.25));
     for (let i = 0; i < n; i++) this.box(0, y + (h * i) / n, 0, w, h / n, d * (1 - (i + 0.5) / n), mat, tint, { vis: false });
   }
   slabStairs(x: number, z: number, dir: 1 | -1, y0: number, rise: number, width: number, mat: MatId, tint: number) {
@@ -235,13 +241,13 @@ export class Builder {
     const [wx, wz] = this.w(x, z), y = this.map.height(wx, wz), r = this.rng;
     const k: Rock = { x: wx, y: y - s * 0.18, z: wz, yaw: r.range(0, 6.28), sx: s * r.range(0.9, 1.2), sy: s * tall * r.range(0.85, 1.15), sz: s * r.range(0.85, 1.1), v: r.int(3) };
     this.map.rocks.push(k);
-    this.map.cyls.push({ x: wx, z: wz, r: Math.min(k.sx, k.sz) * 0.86, y0: y - 1, y1: k.y + k.sy * 0.86 });
+    this.map.cyls.push({ x: wx, z: wz, ...rockRoom(k), rock: k });
   }
-  /** A rock resting on something: its middle is at `y`, and it is solid from `y0` up. */
-  boulder(x: number, y: number, z: number, s: number, tall: number, y0: number) {
+  /** A rock resting on something: its middle is at `y`. */
+  boulder(x: number, y: number, z: number, s: number, tall: number) {
     const [wx, wz] = this.w(x, z), r = this.rng, k: Rock = { x: wx, y: this.oy + y, z: wz, yaw: r.range(0, 6.28), sx: s * r.range(0.95, 1.15), sy: s * tall, sz: s * r.range(0.9, 1.1), v: r.int(3) };
     this.map.rocks.push(k);
-    this.map.cyls.push({ x: wx, z: wz, r: Math.min(k.sx, k.sz) * 0.86, y0: this.oy + y0, y1: k.y + k.sy * 0.86 });
+    this.map.cyls.push({ x: wx, z: wz, ...rockRoom(k), rock: k });
   }
   /** A row of standing crop. */
   row(x0: number, z0: number, x1: number, z1: number, step: number) {

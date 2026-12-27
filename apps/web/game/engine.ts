@@ -10,7 +10,7 @@ import { isTouch } from "@/lib/device";
 import { lineup } from "@/lib/lineup";
 import { qualitySpec, useSettings, type Quality } from "@/stores/settings";
 import { sfx } from "./audio";
-import { Soldier, type Pose, type Seat, type View } from "./characters/soldier";
+import { OWN, Soldier, type Pose, type Seat, type View } from "./characters/soldier";
 import { Effects, SmokeView, makeHoldMark, makeZoneWall } from "./effects/effects";
 import { NadeView } from "./effects/grenades";
 import { dial, eye, glass as rim } from "./systems/glass";
@@ -362,6 +362,8 @@ export class Engine {
       const px = x + rx * o - fx * back, pz = z + rz * o - fz * back;
       a.group.position.set(px, session.world.groundAt(px, pz, 50), pz);
       a.group.visible = p.connected;
+      // Bare-headed, so the person somebody chose can be seen.
+      a.wear(OWN, 0);
       a.update(dt, { ...STILL, yaw: yaw - o * 0.07, weapon: kit[p.slot], flags: FLAG.GROUND });
     });
     const y = session.world.map.height(x, z), sway = Math.sin(time.value * 0.23) * 0.12;
@@ -425,9 +427,9 @@ export class Engine {
   private syncActors(ids: string[], s: NetState) {
     // Everyone keeps their own outfit; team matches give both sides one colour of armband and helmet stripe.
     const band = (p: NetPlayer) => (rulesOf(s).teams ? p.team : p.slot);
-    for (const [id, a] of this.actors) { const p = s.players.get(id); if (!ids.includes(id) || !p || a.look !== p.slot || a.band !== band(p)) { a.dispose(); this.actors.delete(id); } }
+    for (const [id, a] of this.actors) { const p = s.players.get(id); if (!ids.includes(id) || !p || a.look !== p.slot || a.woman !== p.woman || a.band !== band(p)) { a.dispose(); this.actors.delete(id); } }
     for (const id of ids) if (!this.actors.has(id)) {
-      const p = s.players.get(id)!, a = new Soldier(p.slot, band(p), this.q.shadow > 0, this.touch && !this.q.shadow);
+      const p = s.players.get(id)!, a = new Soldier(p.slot, band(p), this.q.shadow > 0, this.touch && !this.q.shadow, p.woman);
       a.onStep = () => this.footstep(id, a);
       this.actors.set(id, a); this.scene.add(a.group);
     }

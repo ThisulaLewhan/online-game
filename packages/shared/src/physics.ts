@@ -1,9 +1,10 @@
 import {
   BREATH_S, CROUCH_HEIGHT, DOOR_RANGE, MAX_HP, PICKUP_RANGE, PLAYER_RADIUS, PRONE_HEIGHT, STAND_HEIGHT, STEP_DT, STEP_HEIGHT, SWIM_DEPTH, SWIM_FLOAT, WATER_LEVEL,
 } from "./constants";
-import type { Box, Cyl, GameMap } from "./map";
+import { DOOR, DOOR_SWING, type Box, type Cyl, type Door, type GameMap } from "./map";
 import { BTN } from "./protocol";
 import { clamp } from "./rng";
+import { rayRock, rockPush, rockTop, type Push } from "./rocks";
 
 export const MODE = { GROUND: 0, FREEFALL: 1, CHUTE: 2, PLANE: 3 } as const;
 export const GRAVITY = 18;
@@ -59,6 +60,13 @@ export const runSpeed = (worn: number) => 6.7 * (1 - 0.1 * clamp((worn - 0.75) /
 export const submerged = (s: { y: number; swim: boolean }) => s.swim && s.y + STAND_HEIGHT - 0.2 < WATER_LEVEL;
 export const heightOf = (stance: number) => (stance <= 1 ? STAND_HEIGHT + (CROUCH_HEIGHT - STAND_HEIGHT) * stance : CROUCH_HEIGHT + (PRONE_HEIGHT - CROUCH_HEIGHT) * (stance - 1));
 
+/** The leaf of a door standing open: turned about its hinge, out of the doorway. */
+function openLeaf(d: Door, i: number): Box {
+  const a = d.yaw + d.swing * DOOR_SWING, c = Math.cos(a), s = Math.sin(a), hx = d.x - (d.w / 2) * Math.cos(d.yaw), hz = d.z + (d.w / 2) * Math.sin(d.yaw);
+  return { x: hx + (d.w / 2) * c, y: d.y + d.h / 2, z: hz - (d.w / 2) * s, hx: d.w / 2, hy: d.h / 2, hz: 0.045, yaw: a, c, s, mat: "planks", tint: d.tint, vis: false, solid: true, leaf: i };
+}
+const push: Push = { d: 0, x: 0, z: 0 };
+
 const CELL = 8, SIDE = 204, OFF = (CELL * SIDE) / 2;
 
 /**
@@ -76,8 +84,8 @@ export class World {
   readonly cyls: Cyl[];
   /** boxes that are not there right now: open and broken doors */
   private off: Uint8Array;
-  /** the box of each door */
-  private doorBox: Int32Array;
+  /** the box of each door while it is shut, and the first box of an open one: they follow in the order of the doors */
+  private doorBox: Int32Array; private leaf0: number;
   readonly doors: Uint8Array;
   /** the boxes of each light wooden thing, and which of those a vehicle has broken */
   private weakBoxes = new Map<number, number[]>();
@@ -94,9 +102,10 @@ export class World {
   hitBox = -1; hitMover = -1; private hitCyl = -1;
 
   constructor(readonly map: GameMap) {
-    this.boxes = map.boxes.filter((b) => b.solid);
+    this.boxes = map.boxes.filter((b) => b.solid); this.leaf0 = this.boxes.length;
+    map.doors.forEach((d, i) => this.boxes.push(openLeaf(d, i)));
     this.cyls = map.cyls;
-    this.off = new Uint8Array(this.boxes.length);
+    this.off = new Uint8Array(this.boxes.length).fill(1, this.leaf0);
     this.doors = new Uint8Array(map.doors.length);
     this.doorBox = new Int32Array(map.doors.length).fill(-1);
     this.boxes.forEach((b, i) => { if (b.door !== undefined) this.doorBox[b.door] = i; if (b.weak) this.weakBoxes.set(b.weak, [...(this.weakBoxes.get(b.weak) ?? []), i]); });
@@ -125,10 +134,12 @@ export class World {
   fork(): World {
     const w: World = Object.create(World.prototype);
     return Object.assign(w, this, {
-      stampB: new Int32Array(this.boxes.length), stampC: new Int32Array(this.cyls.length), stamp: 0, off: new Uint8Array(this.boxes.length), doors: new Uint8Array(this.map.doors.length), broken: new Set<number>(), news: [], movers: [], skip: null,
+      stampB: new Int32Array(this.boxes.length), stampC: new Int32Array(this.cyls.length), stamp: 0, off: new Uint8Array(this.boxes.length).fill(1, this.leaf0), doors: new Uint8Array(this.map.doors.length), broken: new Set<number>(), news: [], movers: [], skip: null,
     });
   }
-  setDoor(i: number, state: number) { if (this.doors[i] === state || !(i in this.doors)) return; this.doors[i] = state; this.off[this.doorBox[i]] = state ? 1 : 0; }
+  setDoor(i: number, state: number) { if (this.doors[i] === state || !(i in this.doors)) return; this.doors[i] = state; this.off[this.doorBox[i]] = state === DOOR.SHUT ? 0 : 1; this.off[this.leaf0 + i] = state === DOOR.OPEN ? 0 : 1; }
+  /** The door the last ray ended on, shut or open, or -1. */
+  hitDoor() { const b = this.hitBox >= 0 ? this.boxes[this.hitBox] : null; return b?.door ?? b?.leaf ?? -1; }
   /** Breaks a light wooden thing, or puts it back up. */
   setWeak(id: number, gone: boolean) {
     const list = this.weakBoxes.get(id);
@@ -175,7 +186,7 @@ export class World {
     const k = this.cell(x, z);
     const list = this.boxCells[k];
     for (let j = 0, n = list.length + this.movers.length; j < n; j++) {
-      const b = this.item(list, j); if (!b) continue;
+      const b = this.item(list, j); if (!b || b.leaf !== undefined) continue;
       const top = b.y + b.hy;
       if (top <= g || top > maxY) continue;
       const dx = x - b.x, dz = z - b.z;
@@ -183,9 +194,9 @@ export class World {
     }
     for (const i of this.cylCells[k]) {
       const c = this.cyls[i];
-      if (c.y1 <= g || c.y1 > maxY) continue;
+      if (c.y1 <= g || (c.y1 > maxY && !c.rock)) continue;
       const dx = x - c.x, dz = z - c.z, r = c.r + foot * 0.5;
-      if (dx * dx + dz * dz < r * r) g = c.y1;
+      if (dx * dx + dz * dz < r * r) { const top = c.rock ? rockTop(c.rock, x, z) : c.y1; if (top > g && top <= maxY) g = top; }
     }
     return g;
   }
@@ -205,7 +216,7 @@ export class World {
   /** True when nothing solid, trees and rocks included, stands in a cylinder. */
   clear(x: number, z: number, r: number, lo: number, hi: number) {
     if (this.blocked(x, z, r, lo, hi)) return false;
-    for (const i of this.cylCells[this.cell(x, z)]) { const c = this.cyls[i]; if (c.y1 > lo && c.y0 < hi && Math.hypot(x - c.x, z - c.z) < r + c.r) return false; }
+    for (const i of this.cylCells[this.cell(x, z)]) { const c = this.cyls[i]; if (c.y1 > lo && c.y0 < hi && Math.hypot(x - c.x, z - c.z) < r + c.r && (!c.rock || rockPush(c.rock, x, z, r, lo, hi, push))) return false; }
     return true;
   }
 
@@ -315,6 +326,7 @@ export class World {
         if (c.y1 <= lo || c.y0 >= hi) continue;
         const dx = s.x - c.x, dz = s.z - c.z, r = c.r + R, d2 = dx * dx + dz * dz;
         if (d2 >= r * r) continue;
+        if (c.rock) { if (rockPush(c.rock, s.x, s.z, R, lo, hi, push)) { this.slide(s, push.x, push.z, push.d); moved = true; } continue; }
         const d = Math.sqrt(d2) || 1e-4;
         this.slide(s, dx / d, dz / d, r - d);
         moved = true;
@@ -344,7 +356,8 @@ export class World {
         this.stampC[i] = st;
         const c = this.cyls[i]; if (c.y1 <= lo || c.y0 >= hi) continue;
         const dx = x - c.x, dz = z - c.z, d = Math.hypot(dx, dz) || 1e-4;
-        if (d < c.r + r) f(dx / d, dz / d, c.r + r - d);
+        if (d >= c.r + r) continue;
+        if (!c.rock) f(dx / d, dz / d, c.r + r - d); else if (rockPush(c.rock, x, z, r, lo, hi, push)) f(push.x, push.z, push.d);
       }
     }
     for (const b of seen) if (!b.weak || !this.broken.has(b.weak)) box(b);
@@ -562,7 +575,7 @@ export class World {
       for (const i of this.cylCells[k]) {
         if (this.stampC[i] === st) continue;
         this.stampC[i] = st;
-        const c = this.cyls[i], h = rayCyl(c.x, c.z, c.r, c.y0, c.y1, ox, oy, oz, dx, dy, dz);
+        const c = this.cyls[i], h = c.rock ? rayRock(c.rock, c.r, c.y0, c.y1, ox, oy, oz, dx, dy, dz, best) : rayCyl(c.x, c.z, c.r, c.y0, c.y1, ox, oy, oz, dx, dy, dz);
         if (h < best) { best = h; this.hitCyl = i; this.hitBox = this.hitMover = -1; }
       }
       if (tx < tz) { t = tx; tx += CELL * ix; cx += sx; } else { t = tz; tz += CELL * iz; cz += sz; }
@@ -580,7 +593,9 @@ export class World {
       const nx = ex < ez ? Math.sign(lx) || 1 : 0, nz = ex < ez ? 0 : Math.sign(lz) || 1;
       return [nx * b.c + nz * b.s, 0, -nx * b.s + nz * b.c];
     }
-    if (this.hitCyl >= 0) { const c = this.cyls[this.hitCyl]; if (y > c.y1 - 0.02) return [0, 1, 0]; const l = Math.hypot(x - c.x, z - c.z) || 1; return [(x - c.x) / l, 0, (z - c.z) / l]; }
+    if (this.hitCyl >= 0) { const c = this.cyls[this.hitCyl];
+      if (c.rock) { const k = c.rock, e = 0.12, h = (px: number, pz: number) => Math.max(rockTop(k, px, pz), k.y), gx = (h(x + e, z) - h(x - e, z)) / (2 * e), gz = (h(x, z + e) - h(x, z - e)) / (2 * e), l = Math.hypot(gx, 1, gz); return [-gx / l, 1 / l, -gz / l]; }
+      if (y > c.y1 - 0.02) return [0, 1, 0]; const l = Math.hypot(x - c.x, z - c.z) || 1; return [(x - c.x) / l, 0, (z - c.z) / l]; }
     const e = 0.5, gx = (this.map.height(x + e, z) - this.map.height(x - e, z)) / (2 * e), gz = (this.map.height(x, z + e) - this.map.height(x, z - e)) / (2 * e), l = Math.hypot(gx, 1, gz);
     return [-gx / l, 1 / l, -gz / l];
   }
@@ -704,5 +719,5 @@ export function canUseDoor(w: World, p: { x: number; y: number; z: number; stanc
   const dx = d.x - p.x, dz = d.z - p.z;
   if (Math.hypot(dx, dz) > DOOR_RANGE + slack) return false;
   const y = p.y + heightOf(p.stance) - 0.25, dy = d.y + 1.1 - y, l = Math.hypot(dx, dy, dz) || 1;
-  return w.raycast(p.x, y, p.z, dx / l, dy / l, dz / l, l) >= l - 0.35 || (w.hitBox >= 0 && w.boxes[w.hitBox].door === i);
+  return w.raycast(p.x, y, p.z, dx / l, dy / l, dz / l, l) >= l - 0.35 || w.hitDoor() === i;
 }

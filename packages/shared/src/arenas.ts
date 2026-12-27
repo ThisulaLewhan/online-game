@@ -57,7 +57,7 @@ function stall(b: Builder, x: number, z: number, yaw: number, tint: number) {
   const c = b.at(x, z, yaw);
   for (const sx of [-1.5, 1.5]) for (const sz of [-0.9, 0.9]) c.box(sx, -0.3, sz, 0.1, 2.6, 0.1, "planks", 0x8f7355);
   c.box(0, 0, -0.5, 2.9, 0.95, 0.8, "planks", 0xb09a7c);
-  for (let i = 0; i < 5; i++) c.box(-1.36 + i * 0.68, 2.25, 0, 0.68, 0.1, 2.3, "plaster", i % 2 ? 0xe9e2d0 : tint, { solid: false });
+  for (let i = 0; i < 5; i++) c.box(-1.36 + i * 0.68, 2.25, 0, 0.68, 0.1, 2.3, "plaster", i % 2 ? 0xe9e2d0 : tint, { soft: true });
 }
 
 const PLANS: Record<ArenaId, Arena> = {
@@ -121,7 +121,7 @@ const PLANS: Record<ArenaId, Arena> = {
       for (const x of [-20, -12, -4]) { books(b, x, -16.3, y, 5, 0, 2.6); books(b, x, 16.3, y, 5, 0, 2.6); }
       books(b, -8, -14, y, 3, Math.PI / 2, 2.6); books(b, -15.6, 13.6, y, 3, Math.PI / 2, 2.6); books(b, -1.5, 14.2, y, 2.6, Math.PI / 2, 1.5);
       // stairs from the hall up to both ends
-      for (const s of [-1, 1]) { b.slabStairs(-17.1, s * 9.6, -1, y, G - y, 1.7, "planks", 0x8d6d4a); b.box(-19.3, G, s * 8.6, 4.2, 1, 0.1, "planks", 0x684b32, { solid: false }); }
+      for (const s of [-1, 1]) { b.slabStairs(-17.1, s * 9.6, -1, y, G - y, 1.7, "planks", 0x8d6d4a); b.box(-19.3, G, s * 8.6, 4.2, 1, 0.1, "planks", 0x684b32, { soft: true }); }
       // upstairs: reading desks and low cases as cover
       for (const x of [-17, -6]) { books(b, x, -14.6, G, 2.4, Math.PI / 2, 1.5); books(b, x + 5, 14.6, G, 2.4, Math.PI / 2, 1.5); }
       books(b, -23.8, 0, G, 3.4, 0, 1.5); for (const x of [-13, -2]) B.desk(b, x, 15.9, G, HALF_TURN); B.desk(b, -11, -15.9, G, 0);

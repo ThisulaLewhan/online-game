@@ -234,7 +234,7 @@ export function* makeStructures(map: GameMap, tex: Textures, detailRange: number
   return { group, update, setWeak };
 }
 
-function prop(g: Geo, p: Prop) {
+export function prop(g: Geo, p: Prop) {
   const r = (i: number) => { const v = Math.sin(p.x * 12.9 + p.z * 78.2 + i * 37.7) * 43758.5; return v - Math.floor(v); };
   switch (p.kind) {
     case "sandbags": {

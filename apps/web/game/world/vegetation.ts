@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { makeRng, noise2, type GameMap } from "@dropzone/shared";
+import { makeRng, noise2, rockShape, type GameMap } from "@dropzone/shared";
 import type { QualitySpec } from "@/stores/settings";
 import { time } from "./env";
 import { isTouch } from "@/lib/device";
@@ -279,15 +279,12 @@ export function makeVegetation(map: GameMap, tex: Textures, q: QualitySpec, them
   return { group, update };
 }
 
-function rockGeo(v: number) {
+export function rockGeo(v: number) {
   const g = new THREE.IcosahedronGeometry(1, isTouch() ? 2 : 4), p = g.attributes.position, w = new V();
   const uv = new Float32Array(p.count * 2);
   for (let i = 0; i < p.count; i++) {
     w.fromBufferAttribute(p, i).normalize();
-    const n = noise2(w.x * 1.5 + v * 9, w.y * 1.5 + w.z * 1.7, 31 + v) * 0.24 + noise2(w.x * 4 + w.z * 3, w.y * 4 - w.z * 2, 61 + v) * 0.09;
-    // a few flat cuts make it read as split stone instead of a ball
-    let s = 1 + n;
-    for (let c = 0; c < 5; c++) { const a = c * 2.4 + v, cx = Math.cos(a) * 0.85, cy = 0.25 + (c % 3) * 0.3, cz = Math.sin(a) * 0.85, l = Math.hypot(cx, cy, cz), dd = (w.x * cx + w.y * cy + w.z * cz) / l; if (dd > 0) s = Math.min(s, 0.84 / dd); }
+    const s = rockShape(v, w.x, w.y, w.z);
     p.setXYZ(i, w.x * s, w.y * s, w.z * s);
   }
   // smooth normals across shared corners

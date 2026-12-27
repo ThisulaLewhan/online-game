@@ -112,7 +112,7 @@ const desert: Recipe = {
       for (const [x, z, y, w, d] of spots) B.mudhouse(b.at(x, z, y), w, d);
       B.tenement(b.at(-8, -8, 0.1), 2, "plaster", 0xe6cda2); B.shop(b.at(13, -8, 0.05), 0x9c5a3a);
       // market stalls round the well
-      B.well(b, 2, 9); B.circle(5, 9, (x, z, a, i) => { const s = b.at(x + 2, z + 11, -a); for (const p of [-1.2, 1.2]) for (const q of [-0.8, 0.8]) s.box(p, 0, q, 0.08, 2.2, 0.08, "planks", 0x8f7355, { solid: false }); s.box(0, 2.2, 0, 2.9, 0.05, 2.1, "plaster", [0xa8483a, 0x4b7480, 0xc09a4a, 0x6b7f52, 0xb06a3a][i], { solid: false }); B.counter(s, 0, -0.5, 0, 2.3); });
+      B.well(b, 2, 9); B.circle(5, 9, (x, z, a, i) => { const s = b.at(x + 2, z + 11, -a); for (const p of [-1.2, 1.2]) for (const q of [-0.8, 0.8]) s.box(p, 0, q, 0.08, 2.2, 0.08, "planks", 0x8f7355, { soft: true }); s.box(0, 2.2, 0, 2.9, 0.05, 2.1, "plaster", [0xa8483a, 0x4b7480, 0xc09a4a, 0x6b7f52, 0xb06a3a][i], { soft: true }); B.counter(s, 0, -0.5, 0, 2.3); });
       b.lowWall(-19, 4, 8, 1.5, "plaster", 0xdfc094); b.lowWall(18, 16, 7, 0.5, "plaster", 0xdfc094); b.lowWall(22, -28, 5, 0.1, "plaster", 0xdfc094); B.car(b, -18, -17, 0.9, 0xb3a489); B.truck(b, 22, -1, 1.4);
       palms(b, [[-16, 12], [5, -18], [20, 10], [-4, 20], [-38, 10], [38, -5], [0, 40]]);
     },
@@ -236,7 +236,7 @@ const urban: Recipe = {
       for (const s of [-1, 1]) { b.wall("x", (s * d) / 2, -w / 2, w / 2, y, h, 0.35, "brick", 0xe0d4c8, [[-11, 3, 0.95, 3.2], [-5.5, 3, 0, 3.4], [0, 3, 0.95, 3.2], [5.5, 3, 0, 3.4], [11, 3, 0.95, 3.2]]); b.wall("z", (s * w) / 2, -d / 2 + 0.2, d / 2 - 0.2, y, h, 0.35, "brick", 0xe0d4c8, [[-5, 2.6, 0.95, 3.2], [0, 3, 0, 3.4], [5, 2.6, 0.95, 3.2]]); }
       for (const x of [-10, -3.4, 3.4, 10]) for (const z of [-4.5, 4.5]) b.box(x, y, z, 0.4, h, 0.4, "metal", 0x6b7f78);
       b.at(0, 0).gable(w + 0.8, y + h, 3, d + 1, "corrugated", 0x8d9a92, "brick", 0xe0d4c8);
-      for (const x of [-11, -6.4, 6.4, 11]) for (const z of [-3, 3]) { B.counter(b, x, z, y, 2.6); b.box(x, y + 2.2, z, 3, 0.05, 2, "plaster", (x + z) % 2 ? 0xa8483a : 0x4b7480, { solid: false }); b.box(x - 1.4, y, z, 0.06, 2.2, 0.06, "metal", 0x8a8f88, { solid: false }); b.box(x + 1.4, y, z, 0.06, 2.2, 0.06, "metal", 0x8a8f88, { solid: false }); }
+      for (const x of [-11, -6.4, 6.4, 11]) for (const z of [-3, 3]) { B.counter(b, x, z, y, 2.6); b.box(x, y + 2.2, z, 3, 0.05, 2, "plaster", (x + z) % 2 ? 0xa8483a : 0x4b7480, { soft: true }); b.box(x - 1.4, y, z, 0.06, 2.2, 0.06, "metal", 0x8a8f88, { soft: true }); b.box(x + 1.4, y, z, 0.06, 2.2, 0.06, "metal", 0x8a8f88, { soft: true }); }
       B.crates(b.at(-0.5, 5)); B.crates(b.at(0.5, -6)); B.rack(b, -10, 8, y); B.rack(b, 10, -8, y);
       for (const [x, z] of [[-9, 0], [9, 0], [0, 0], [-13, -7], [13, 7], [3, 8]]) b.loot(x, y, z);
       B.car(b, -8, 14, 0.1, 0x8a8474); B.sandbags(b, 8, 14.6, 0);
