@@ -44,32 +44,32 @@ const deg = Math.PI / 180;
 
 export const WEAPONS: Record<WeaponId, WeaponDef> = {
   fists: {
-    id: "fists", name: "Fists", kind: "Unarmed", cls: "melee", damage: 20, pellets: 1, headMult: 1.4, interval: 600, auto: true,
+    id: "fists", name: "Fists", kind: "Unarmed", cls: "melee", damage: 32, pellets: 1, headMult: 1.4, interval: 600, auto: true,
     mag: 0, reloadMs: 0, ammo: null, range: 2.1, hipSpread: 0, aimSpread: 0,
     falloffStart: 99, falloffEnd: 100, falloffMin: 1, kick: 0, aimFov: 60,
   },
   rifle: {
-    id: "rifle", name: "KR-7", kind: "Assault rifle", cls: "assault", damage: 31, pellets: 1, headMult: 2.1, interval: 95, auto: true,
+    id: "rifle", name: "KR-7", kind: "Assault rifle", cls: "assault", damage: 26, pellets: 1, headMult: 1.8, interval: 95, auto: true,
     mag: 30, reloadMs: 2300, ammo: "ammo556", range: 420, hipSpread: 2.4 * deg, aimSpread: 0.3 * deg,
     falloffStart: 90, falloffEnd: 240, falloffMin: 0.6, kick: 0.0105, aimFov: 38,
   },
   ak: {
-    id: "ak", name: "VK-47", kind: "Heavy assault rifle", cls: "assault", damage: 38, pellets: 1, headMult: 2, interval: 125, auto: true,
+    id: "ak", name: "VK-47", kind: "Heavy assault rifle", cls: "assault", damage: 32, pellets: 1, headMult: 1.8, interval: 125, auto: true,
     mag: 30, reloadMs: 2500, ammo: "ammo762", range: 420, hipSpread: 2.9 * deg, aimSpread: 0.45 * deg,
     falloffStart: 80, falloffEnd: 220, falloffMin: 0.6, kick: 0.017, aimFov: 42,
   },
   smg: {
-    id: "smg", name: "Wasp 9", kind: "Submachine gun", cls: "smg", damage: 23, pellets: 1, headMult: 1.8, interval: 70, auto: true,
+    id: "smg", name: "Wasp 9", kind: "Submachine gun", cls: "smg", damage: 20, pellets: 1, headMult: 1.6, interval: 70, auto: true,
     mag: 35, reloadMs: 1900, ammo: "ammo9", range: 220, hipSpread: 1.9 * deg, aimSpread: 0.75 * deg,
     falloffStart: 30, falloffEnd: 100, falloffMin: 0.5, kick: 0.0062, aimFov: 46,
   },
   pdw: {
-    id: "pdw", name: "Hornet", kind: "Personal defence weapon", cls: "smg", damage: 18, pellets: 1, headMult: 1.7, interval: 52, auto: true,
+    id: "pdw", name: "Hornet", kind: "Personal defence weapon", cls: "smg", damage: 15.5, pellets: 1, headMult: 1.6, interval: 52, auto: true,
     mag: 45, reloadMs: 2100, ammo: "ammo9", range: 180, hipSpread: 2.2 * deg, aimSpread: 1 * deg,
     falloffStart: 18, falloffEnd: 70, falloffMin: 0.45, kick: 0.0052, aimFov: 48,
   },
   shotgun: {
-    id: "shotgun", name: "Breacher 12", kind: "Shotgun", cls: "shotgun", damage: 13, pellets: 9, headMult: 1.4, interval: 820, auto: false,
+    id: "shotgun", name: "Breacher 12", kind: "Shotgun", cls: "shotgun", damage: 13.5, pellets: 9, headMult: 1.4, interval: 820, auto: false,
     mag: 6, reloadMs: 2700, ammo: "shells", range: 70, hipSpread: 3.6 * deg, aimSpread: 2.6 * deg,
     falloffStart: 10, falloffEnd: 38, falloffMin: 0.2, kick: 0.045, aimFov: 48,
   },
@@ -79,32 +79,32 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     falloffStart: 8, falloffEnd: 30, falloffMin: 0.2, kick: 0.028, aimFov: 50,
   },
   pistol: {
-    id: "pistol", name: "M19", kind: "Pistol", cls: "pistol", damage: 26, pellets: 1, headMult: 1.9, interval: 150, auto: false,
+    id: "pistol", name: "M19", kind: "Pistol", cls: "pistol", damage: 25, pellets: 1, headMult: 1.8, interval: 150, auto: false,
     mag: 15, reloadMs: 1500, ammo: "ammo9", range: 160, hipSpread: 1.5 * deg, aimSpread: 0.5 * deg,
     falloffStart: 25, falloffEnd: 80, falloffMin: 0.5, kick: 0.016, aimFov: 48,
   },
   magnum: {
-    id: "magnum", name: "Judge", kind: "Heavy pistol", cls: "pistol", damage: 52, pellets: 1, headMult: 2, interval: 400, auto: false,
+    id: "magnum", name: "Judge", kind: "Heavy pistol", cls: "pistol", damage: 52, pellets: 1, headMult: 1.9, interval: 400, auto: false,
     mag: 6, reloadMs: 2300, ammo: "ammo9", range: 190, hipSpread: 2 * deg, aimSpread: 0.4 * deg,
     falloffStart: 30, falloffEnd: 100, falloffMin: 0.55, kick: 0.04, aimFov: 44,
   },
   lmg: {
-    id: "lmg", name: "Bulwark", kind: "Light machine gun", cls: "lmg", damage: 27, pellets: 1, headMult: 1.7, interval: 78, auto: true,
+    id: "lmg", name: "Bulwark", kind: "Light machine gun", cls: "lmg", damage: 23, pellets: 1, headMult: 1.6, interval: 78, auto: true,
     mag: 90, reloadMs: 4800, ammo: "ammo556", range: 420, hipSpread: 3.9 * deg, aimSpread: 0.6 * deg,
     falloffStart: 90, falloffEnd: 240, falloffMin: 0.65, kick: 0.0095, aimFov: 42,
   },
   dmr: {
-    id: "dmr", name: "Marksman 14", kind: "Marksman rifle", cls: "dmr", damage: 53, pellets: 1, headMult: 2, interval: 290, auto: false,
+    id: "dmr", name: "Marksman 14", kind: "Marksman rifle", cls: "dmr", damage: 50, pellets: 1, headMult: 1.9, interval: 290, auto: false,
     mag: 12, reloadMs: 2700, ammo: "ammo762", range: 500, hipSpread: 3.6 * deg, aimSpread: 0.12 * deg,
     falloffStart: 160, falloffEnd: 400, falloffMin: 0.75, kick: 0.022, aimFov: 24, scope: true,
   },
   scout: {
-    id: "scout", name: "Fieldfare", kind: "Light sniper rifle", cls: "sniper", damage: 74, pellets: 1, headMult: 2.2, interval: 950, auto: false,
+    id: "scout", name: "Fieldfare", kind: "Light sniper rifle", cls: "sniper", damage: 78, pellets: 1, headMult: 2.1, interval: 950, auto: false,
     mag: 8, reloadMs: 2800, ammo: "ammo762", range: 560, hipSpread: 4 * deg, aimSpread: 0.05 * deg,
     falloffStart: 250, falloffEnd: 520, falloffMin: 0.8, kick: 0.034, aimFov: 18, scope: true,
   },
   sniper: {
-    id: "sniper", name: "Longreach", kind: "Bolt-action sniper", cls: "sniper", damage: 95, pellets: 1, headMult: 2.5, interval: 1500, auto: false,
+    id: "sniper", name: "Longreach", kind: "Bolt-action sniper", cls: "sniper", damage: 115, pellets: 1, headMult: 2.4, interval: 1500, auto: false,
     mag: 5, reloadMs: 3500, ammo: "ammo762", range: 620, hipSpread: 5.5 * deg, aimSpread: 0.02 * deg,
     falloffStart: 400, falloffEnd: 620, falloffMin: 0.9, kick: 0.055, aimFov: 12, scope: true,
   },
@@ -118,8 +118,11 @@ export const AMMO: Record<AmmoId, { name: string; pickup: number; max: number }>
 };
 
 export const GUNS = (Object.keys(WEAPONS) as WeaponId[]).filter((k): k is GunId => k !== "fists");
-export type LootKind = GunId | AmmoId | "medkit" | "vest1" | "vest2";
-export const ARMOR_VALUE = { vest1: 50, vest2: 100 } as const;
+export type ArmorId = "vest1" | "vest2" | "helmet1" | "helmet2";
+export type LootKind = GunId | AmmoId | "medkit" | ArmorId;
+/** How much damage each piece soaks up before it is gone. */
+export const ARMOR_VALUE: Record<ArmorId, number> = { vest1: 60, vest2: 120, helmet1: 40, helmet2: 80 };
+export const isHelmet = (k: string) => k === "helmet1" || k === "helmet2";
 
 export const isWeapon = (k: string): k is GunId => k !== "fists" && k in WEAPONS;
 export const isAmmo = (k: string): k is AmmoId => k in AMMO;
@@ -129,7 +132,8 @@ export function lootLabel(kind: string): string {
   if (isAmmo(kind)) return AMMO[kind].name;
   if (kind === "medkit") return "Med kit";
   if (kind === "vest1") return "Light vest";
-  return "Heavy vest";
+  if (kind === "vest2") return "Heavy vest";
+  return kind === "helmet1" ? "Light helmet" : "Heavy helmet";
 }
 
 export function damageAt(w: WeaponDef, dist: number) {
@@ -137,10 +141,10 @@ export function damageAt(w: WeaponDef, dist: number) {
   return w.damage * (1 + (w.falloffMin - 1) * t);
 }
 
-export function spreadFor(w: WeaponDef, aiming: boolean, speed: number, crouched: boolean, airborne: boolean) {
+export function spreadFor(w: WeaponDef, aiming: boolean, speed: number, stance: number, airborne: boolean) {
   let s = aiming ? w.aimSpread : w.hipSpread;
   s *= 1 + Math.min(speed, 7) * (aiming ? 0.16 : 0.09);
-  if (crouched) s *= 0.75;
+  s *= stance > 1.5 ? 0.55 : stance > 0.5 ? 0.75 : 1;
   if (airborne) s *= 2.4;
   return s;
 }

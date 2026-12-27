@@ -24,7 +24,7 @@ it.concurrent("six clients fight to one winner and all get the same result", asy
   await until(() => all.every((b) => b.inv));
   expect(all[0].inv!.slots[0]).toEqual({ w: "pistol", mag: 15 });
   const loop = setInterval(() => all.forEach((b) => b.think([60, 45])), 33);
-  try { await until(() => all.every((b) => b.results.length), 85000, "a winner"); } finally { clearInterval(loop); }
+  try { await until(() => all.every((b) => b.results.length), 110000, "a winner"); } finally { clearInterval(loop); }
   const r = all[0].results[0];
   for (const b of all) expect(b.results[0]).toEqual(r);
   expect(r.rows).toHaveLength(6);
@@ -42,7 +42,7 @@ it.concurrent("six clients fight to one winner and all get the same result", asy
   all[0].room.send("start");
   await until(() => all[5].state.phase === "countdown");
   await Promise.all(all.map((b) => b.room.leave()));
-}, 120000);
+}, 150000);
 
 it.concurrent("the zone shrinks, hurts, and ends a solo match", async () => {
   const [a] = await lobby(FAST, 1, "classic");
@@ -65,14 +65,14 @@ it.concurrent("loot goes to exactly one player and ammunition is counted by the 
   await sleep(150);
   expect(a.state.loot.has(items[0][0])).toBe(true);
   // glide to the nearest item lying in the open, as a player would, and grab it on the same frame
-  const { world } = await import("./harness");
+  const world = a.world;
   await until(() => a.ack && b.ack);
   const open = (t: { x: number; y: number; z: number }) => Math.abs(t.y - world.map.height(t.x, t.z)) < 0.5 && world.raycast(t.x, t.y + 0.5, t.z, 0, 1, 0, 60, false) >= 60
     && Array.from({ length: 24 }, (_, i) => (i / 24) * Math.PI * 2).every((q) => world.raycast(t.x, t.y + 0.6, t.z, Math.sin(q), 0, Math.cos(q), 5, false) >= 5);
   const far = (t: { x: number; z: number }) => Math.max(...[a, b].map((p) => Math.hypot(t.x - p.ack!.x, t.z - p.ack!.z)));
   // rehearse the glide and the walk in the shared physics, so a roof or a tree on the way rules an item out
   const arrives = (p: Bot, t: { x: number; y: number; z: number }) => {
-    const k = p.ack!, m = { x: k.x, y: k.y, z: k.z, vx: k.vx, vy: k.vy, vz: k.vz, grounded: k.g, mode: k.m, crouch: k.c, impact: 0 };
+    const k = p.ack!, m = { x: k.x, y: k.y, z: k.z, vx: k.vx, vy: k.vy, vz: k.vz, grounded: k.g, mode: k.m, stance: k.c, vault: k.v, cool: k.k, impact: 0 };
     for (let i = 0; i < 60 * 40; i++) {
       const d = Math.hypot(t.x - m.x, t.z - m.z);
       if (m.mode === 0 && m.grounded && d < 1.5) return Math.abs(m.y - t.y) < 1;

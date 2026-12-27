@@ -4,6 +4,7 @@ import type { QualitySpec } from "@/stores/settings";
 import { time } from "./env";
 import { isTouch } from "@/lib/device";
 import { foliageTexture, type Textures } from "./textures";
+import type { Theme } from "./themes";
 
 interface Cards { p: number[]; n: number[]; u: number[]; c: number[] }
 const V = THREE.Vector3;
@@ -62,6 +63,63 @@ function broadleaf(detail: number) {
   return { leaves: toGeo(o), trunk: trunk(0.27, 0.12, 5.6, detail ? 9 : 5, detail ? 6 : 2, 0.35) };
 }
 
+function palm(detail: number) {
+  const r = makeRng(41), o: Cards = { p: [], n: [], u: [], c: [] }, H = 6.6, n = detail ? 15 : 9, top = new V(Math.sin(5) * 0.6, H - 0.4, Math.cos(4) * 0.36);
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2 * 2.6 + r.range(-0.1, 0.1), lift = 0.75 - (i / n) * 1.15, len = r.range(2.3, 2.9), side = new V(-Math.sin(a), 0, Math.cos(a));
+    // two straight pieces make a frond that arches over
+    const up = new V(Math.cos(a), lift, Math.sin(a)).normalize(), down = new V(Math.cos(a), lift - 0.95, Math.sin(a)).normalize();
+    const mid = top.clone().addScaledVector(up, len * 0.5);
+    const strip = (p: THREE.Vector3, d: THREE.Vector3, v0: number, v1: number) => {
+      const e = p.clone().addScaledVector(d, len * 0.5), w = 0.62;
+      const q = [p.clone().addScaledVector(side, -w), p.clone().addScaledVector(side, w), e.clone().addScaledVector(side, w), e.clone().addScaledVector(side, -w)], uv = [[0, v0], [1, v0], [1, v1], [0, v1]];
+      for (const k of [0, 1, 2, 0, 2, 3]) { o.p.push(q[k].x, q[k].y, q[k].z); o.n.push(side.x * 0.1, 1, side.z * 0.1); o.u.push(uv[k][0], uv[k][1]); o.c.push(0.95, 0.95, 0.95); }
+    };
+    strip(top, up, 1, 0.5); strip(mid, down, 0.5, 0);
+  }
+  return { leaves: toGeo(o), trunk: trunk(0.24, 0.13, H, detail ? 9 : 5, detail ? 8 : 3, 0.6) };
+}
+
+/** Crossed cards about waist high. Someone lying in it is covered, someone crouching shows from the chest up. */
+function tallGeo() {
+  const o: Cards = { p: [], n: [], u: [], c: [] };
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * Math.PI + 0.3, sx = Math.cos(a) * 0.72, sz = Math.sin(a) * 0.72, ox = -Math.sin(a) * 0.12, oz = Math.cos(a) * 0.12, H = 0.98;
+    const q = [[-sx + ox, -0.06, -sz + oz], [sx + ox, -0.06, sz + oz], [sx + ox, H, sz + oz], [-sx + ox, H, -sz + oz]], uv = [[0, 1], [1, 1], [1, 0], [0, 0]];
+    for (const k of [0, 1, 2, 0, 2, 3]) { o.p.push(...q[k]); o.n.push(0, 1, 0); o.u.push(...uv[k]); o.c.push(uv[k][1] ? 0 : 1, 0, 0); }
+  }
+  return toGeo(o);
+}
+
+/**
+ * Tall grass is cover, so it is drawn on every quality setting and at any distance: turning graphics down must
+ * not make anyone easier to find. It only thins out right in front of the camera, so whoever lies in it can see.
+ */
+function makeTall(map: GameMap, theme: Theme, a2c: boolean) {
+  const group = new THREE.Group(), cells = new Map<string, GameMap["tall"]>();
+  if (!map.tall.length) return group;
+  for (const t of map.tall) { const k = `${Math.floor(t.x / 50)},${Math.floor(t.z / 50)}`, l = cells.get(k); if (l) l.push(t); else cells.set(k, [t]); }
+  const mat = new THREE.MeshLambertMaterial({ map: foliageTexture("blade"), alphaTest: 0.4, side: THREE.DoubleSide, alphaToCoverage: a2c, vertexColors: true });
+  mat.onBeforeCompile = (s) => {
+    Object.assign(s.uniforms, { uT: time, uRoot: { value: new THREE.Color(theme.tall.root) }, uTip: { value: new THREE.Color(theme.tall.tip) } });
+    s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nuniform float uT; varying float vUp; varying float vVar;").replace("#include <begin_vertex>", `
+      vec3 transformed = position; vUp = color.r; vec2 at = instanceMatrix[3].xz; vVar = fract(sin(dot(floor(at*3.0), vec2(12.98,78.23)))*43758.5);
+      float gust = sin(uT*1.5 + at.x*0.3 + at.y*0.2) + 0.5*sin(uT*3.7 + at.x*1.1);
+      transformed.xz += vec2(0.07,0.04)*gust*vUp;`);
+    s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\nuniform vec3 uRoot, uTip; varying float vUp; varying float vVar;")
+      .replace("#include <color_fragment>", "diffuseColor.rgb *= mix(uRoot*0.75, uTip, vUp)*(0.95+0.5*vVar)*1.5;")
+      .replace("#include <alphatest_fragment>", KEEP + "\nif (length(vViewPosition) < 0.7 + 1.5*fract(sin(dot(gl_FragCoord.xy, vec2(12.9898,78.233)))*43758.5453)) discard;")
+      .replace("#include <normal_fragment_begin>", "vec3 normal = normalize((viewMatrix*vec4(0.0,1.0,0.0,0.0)).xyz); vec3 nonPerturbedNormal = normal;");
+  };
+  const geo = tallGeo(), m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new V(0, 1, 0);
+  for (const list of cells.values()) {
+    const mesh = new THREE.InstancedMesh(geo, mat, list.length);
+    list.forEach((t, i) => mesh.setMatrixAt(i, m.compose(new V(t.x, t.y, t.z), q.setFromAxisAngle(up, t.yaw), new V(t.scale, t.scale, t.scale))));
+    mesh.computeBoundingSphere(); mesh.receiveShadow = true; group.add(mesh);
+  }
+  return group;
+}
+
 function trunk(r0: number, r1: number, h: number, seg: number, rings: number, wobble: number) {
   const g = new THREE.CylinderGeometry(r1, r0, h, seg, rings);
   g.translate(0, h / 2 - 0.35, 0);
@@ -85,6 +143,10 @@ function bushGeo() {
   return toGeo(o);
 }
 
+/** Smaller mip levels average leaves away until distant trees are bare. This gives the lost coverage back. */
+const KEEP = `{ vec2 a = dFdx(vMapUv*256.0), b = dFdy(vMapUv*256.0); diffuseColor.a *= 1.0+max(0.0, 0.5*log2(max(dot(a,a), dot(b,b))))*0.3; }
+#include <alphatest_fragment>`;
+
 function sway(mat: THREE.MeshStandardMaterial, amt: number) {
   mat.onBeforeCompile = (s) => {
     s.uniforms.uT = time;
@@ -98,41 +160,50 @@ function sway(mat: THREE.MeshStandardMaterial, amt: number) {
       float bend = ${amt.toFixed(3)}*max(position.y,0.0);
       transformed.x += (sin(uT*0.9+ph)*0.6 + sin(uT*2.3+ph*2.0+position.z)*0.35)*bend;
       transformed.z += (cos(uT*0.8+ph)*0.5 + sin(uT*2.9+position.x*1.5)*0.3)*bend;`);
+    s.fragmentShader = s.fragmentShader.replace("#include <alphatest_fragment>", KEEP);
     // Leaves light the same from both sides.
     s.fragmentShader = s.fragmentShader.replace("#include <normal_fragment_begin>", "vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;");
+    // Snow lies on the upper side of branches above the snow line. The tint of those trees carries how much.
+    s.fragmentShader = s.fragmentShader.replace("#include <color_fragment>", `#include <color_fragment>
+      #ifdef USE_COLOR
+        float sn = smoothstep(1.05, 1.9, vColor.b)*smoothstep(-0.15, 0.5, (vec4(normalize(vNormal),0.0)*viewMatrix).y);
+        diffuseColor.rgb = mix(diffuseColor.rgb/max(1.0, vColor.b), vec3(0.72,0.79,0.88), sn*0.85);
+      #endif`);
     // On a phone one branch against the camera hides half the screen, so leaves dissolve as they get close.
     if (isTouch()) s.fragmentShader = s.fragmentShader.replace("#include <alphatest_fragment>", "#include <alphatest_fragment>\nif (length(vViewPosition) < 2.0 + 1.6*fract(sin(dot(gl_FragCoord.xy, vec2(12.9898,78.233)))*43758.5453)) discard;");
   };
   mat.customProgramCacheKey = () => `sway-${amt}`;
 }
 
-export function makeVegetation(map: GameMap, tex: Textures, q: QualitySpec) {
+export function makeVegetation(map: GameMap, tex: Textures, q: QualitySpec, theme: Theme) {
   const group = new THREE.Group();
   const leafMat = (t: THREE.Texture, color: string, amt: number) => {
     const m = new THREE.MeshStandardMaterial({ map: t, color, vertexColors: true, alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.9, alphaToCoverage: q.antialias });
     sway(m, amt);
     return m;
   };
-  const pineTex = foliageTexture("pine"), leafTex = foliageTexture("leaf");
+  group.add(makeTall(map, theme, q.antialias));
+  const has = (k: number) => map.trees.some((t) => t.kind === k), leafTex = foliageTexture("leaf");
   const bark = new THREE.MeshStandardMaterial({ map: tex.d.bark, normalMap: tex.n.bark ?? null, roughness: 0.95, color: "#d9c8b4" });
-  const mats = [leafMat(pineTex, "#d3e0c6", 0.006), leafMat(leafTex, "#dfe6bd", 0.012)];
   const N = map.trees.length;
-  const kinds = [pine, broadleaf].map((f, k) => [f(1), f(0)].map((g, lod) => {
-    const leaves = new THREE.InstancedMesh(g.leaves, mats[k], N), wood = new THREE.InstancedMesh(g.trunk, bark, N);
+  const shapes = [pine, broadleaf, palm], skins = [() => leafMat(foliageTexture("pine"), theme.needles, 0.006), () => leafMat(leafTex, theme.leaves, 0.012), () => leafMat(foliageTexture("palm"), theme.leaves, 0.01)];
+  // Only the kinds of tree this map grows are built.
+  const kinds = shapes.map((f, k) => !has(k) ? null : ((skin) => [f(1), f(0)].map((g, lod) => {
+    const leaves = new THREE.InstancedMesh(g.leaves, skin, N), wood = new THREE.InstancedMesh(g.trunk, bark, N);
     for (const m of [leaves, wood]) { m.count = 0; m.frustumCulled = false; m.castShadow = lod === 0; m.receiveShadow = lod === 0; group.add(m); }
     leaves.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(N * 3), 3);
     return { leaves, wood };
-  }));
+  }))(skins[k]()));
   const M = map.trees.map((t) => new THREE.Matrix4().compose(new V(t.x, t.y, t.z), new THREE.Quaternion().setFromAxisAngle(new V(0, 1, 0), t.yaw), new V(t.scale, t.scale * (0.92 + ((t.x * 7.3) % 1) * 0.12), t.scale)));
-  const tint = map.trees.map((t) => { const a = noise2(t.x * 0.09, t.z * 0.09, 4) * 0.12, b = noise2(t.x * 1.7, t.z * 1.7, 5) * 0.1; return new THREE.Color(1 + a + b, 1 + b, 0.95 + b - a); });
+  const tint = map.trees.map((t) => { const a = noise2(t.x * 0.09, t.z * 0.09, 4) * 0.12, b = noise2(t.x * 1.7, t.z * 1.7, 5) * 0.1; const w = THREE.MathUtils.smoothstep(t.y, theme.snow - 8, theme.snow + 6); return new THREE.Color(1 + a + b + w * 1.6, 1 + b + w * 1.25, 0.95 + b - a + w * 2.2); });
 
-  const bush = new THREE.InstancedMesh(bushGeo(), leafMat(leafTex, "#c6d3a0", 0.03), map.bushes.length);
+  const bush = new THREE.InstancedMesh(bushGeo(), leafMat(leafTex, theme.leaves, 0.03), map.bushes.length);
   map.bushes.forEach((b, i) => bush.setMatrixAt(i, new THREE.Matrix4().compose(new V(b.x, b.y, b.z), new THREE.Quaternion().setFromAxisAngle(new V(0, 1, 0), b.yaw), new V(b.scale, b.scale * 0.85, b.scale))));
   bush.frustumCulled = false; bush.receiveShadow = true; group.add(bush);
 
   // rocks
-  const rockMat = new THREE.MeshStandardMaterial({ map: tex.d.boulder, normalMap: tex.n.boulder ?? null, roughness: 0.94, color: "#c3c8c6" });
-  for (let v = 0; v < 3; v++) {
+  const rockMat = new THREE.MeshStandardMaterial({ map: tex.d.boulder, normalMap: tex.n.boulder ?? null, roughness: 0.94, color: theme.stone });
+  for (let v = 0; v < 3 && map.rocks.length; v++) {
     const list = map.rocks.filter((r) => r.v === v), m = new THREE.InstancedMesh(rockGeo(v), rockMat, list.length);
     list.forEach((r, i) => m.setMatrixAt(i, new THREE.Matrix4().compose(new V(r.x, r.y, r.z), new THREE.Quaternion().setFromAxisAngle(new V(0, 1, 0), r.yaw), new V(r.sx, r.sy, r.sz))));
     m.castShadow = m.receiveShadow = true; m.frustumCulled = false; group.add(m);
@@ -145,14 +216,14 @@ export function makeVegetation(map: GameMap, tex: Textures, q: QualitySpec) {
     cam.getWorldDirection(dir);
     if (!force && cam.position.distanceToSquared(last) < 6 && dir.dot(fwd) > 0.985) return;
     last.copy(cam.position); fwd.copy(dir);
-    const near2 = q.treeNear * q.treeNear, count = [[0, 0], [0, 0]];
+    const near2 = q.treeNear * q.treeNear, count = [[0, 0], [0, 0], [0, 0]];
     for (let i = 0; i < N; i++) {
       const t = map.trees[i], dx = t.x - last.x, dz = t.z - last.z, d2 = dx * dx + dz * dz;
       if (d2 > 1600 && dx * dir.x + dz * dir.z < -Math.abs(dir.y) * 200 - 10) continue;
-      const lod = d2 < near2 ? 0 : 1, s = kinds[t.kind][lod], j = count[t.kind][lod]++;
+      const lod = d2 < near2 ? 0 : 1, s = kinds[t.kind]![lod], j = count[t.kind][lod]++;
       s.leaves.setMatrixAt(j, M[i]); s.wood.setMatrixAt(j, M[i]); s.leaves.setColorAt(j, tint[i]);
     }
-    kinds.forEach((k, a) => k.forEach((s, b) => {
+    kinds.forEach((k, a) => k?.forEach((s, b) => {
       s.leaves.count = s.wood.count = count[a][b];
       s.leaves.instanceMatrix.needsUpdate = s.wood.instanceMatrix.needsUpdate = true;
       if (s.leaves.instanceColor) s.leaves.instanceColor.needsUpdate = true;

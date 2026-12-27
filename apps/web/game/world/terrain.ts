@@ -3,15 +3,18 @@ import { CELL, GRID_N, MAP_HALF, MAP_SIZE, type GameMap } from "@dropzone/shared
 import type { QualitySpec } from "@/stores/settings";
 import { time as grassTime } from "./env";
 import { TERRAIN_LAYERS, noiseGLSL, type Textures } from "./textures";
+import { HAZE, type Theme } from "./themes";
 
 const CHUNKS = 8;
 
-export function makeTerrain(map: GameMap, tex: Textures, mask: THREE.Texture, q: QualitySpec) {
+export function makeTerrain(map: GameMap, tex: Textures, mask: THREE.Texture, q: QualitySpec, theme: Theme) {
   const N = GRID_N, H = map.heights, group = new THREE.Group();
   const at = (x: number, z: number) => H[Math.min(N - 1, Math.max(0, z)) * N + Math.min(N - 1, Math.max(0, x))];
   const mat = new THREE.MeshStandardMaterial({ roughness: 0.96, metalness: 0 });
   mat.onBeforeCompile = (s) => {
     s.uniforms.tD = { value: tex.terrainD }; if (q.terrainNormals) s.uniforms.tN = { value: tex.terrainN }; s.uniforms.tMask = { value: mask };
+    const t = theme.tints, v3 = (c: number[]) => ({ value: new THREE.Vector3(...c) });
+    Object.assign(s.uniforms, { uGround: v3(t.ground), uUnder: v3(t.under), uDirt: v3(t.dirt), uRoad: v3(t.road), uRock: v3(t.rock), uLayers: { value: new THREE.Vector2(theme.ground, theme.under) }, uMoss: { value: theme.moss }, uLevels: { value: new THREE.Vector4(theme.beach, theme.snow, theme.paved, theme.dry) } });
     s.vertexShader = s.vertexShader
       .replace("#include <common>", "#include <common>\nattribute vec2 aForest; varying vec3 vWp; varying vec3 vWn; varying vec2 vFor;")
       .replace("#include <begin_vertex>", "#include <begin_vertex>\nvWp = position; vWn = normal; vFor = aForest;");
@@ -19,6 +22,7 @@ export function makeTerrain(map: GameMap, tex: Textures, mask: THREE.Texture, q:
       .replace("#include <common>", `#include <common>
         precision highp sampler2DArray;
         uniform sampler2DArray tD; ${q.terrainNormals ? "uniform sampler2DArray tN;" : ""} uniform sampler2D tMask;
+        uniform vec3 uGround, uUnder, uDirt, uRoad, uRock; uniform vec2 uLayers; uniform vec4 uLevels; uniform float uMoss;
         varying vec3 vWp; varying vec3 vWn; varying vec2 vFor;
         ${noiseGLSL}
         vec3 gCol; vec3 gNrm; float gShade; float gRough;
@@ -35,7 +39,7 @@ export function makeTerrain(map: GameMap, tex: Textures, mask: THREE.Texture, q:
         float slope = 1.0 - normalize(vWn).y;
         float jag = (n2-0.5)*0.35 + (n3-0.5)*0.25;
         float road = smoothstep(0.38,0.62, mk.r + jag*0.7);
-        float sand = smoothstep(2.9,1.7, vWp.y + (n2-0.5)*1.6);
+        float sand = smoothstep(uLevels.x,uLevels.x-1.2, vWp.y + (n2-0.5)*1.6);
         float rock = smoothstep(0.13,0.23, slope + jag*0.10)*(1.0-road);
         float dirt = max(road, smoothstep(0.55,0.95, vFor.y + jag*1.1)*0.75);
         float forest = smoothstep(0.35,0.75, vFor.x + jag);
@@ -47,23 +51,31 @@ export function makeTerrain(map: GameMap, tex: Textures, mask: THREE.Texture, q:
         vec3 col = vec3(0.0), nn = vec3(0.0);
         // a second, much larger scale takes over with distance so the tiling never lines up into a grid
         float far = smoothstep(14.0, 75.0, distance(cameraPosition, vWp));
-        vec3 gt = vec3(0.76,1.26,0.62)*mix(1.05,1.7,n1);
-        layer(rem*(1.0-far*0.8), 0.0, 0.31, gt, col, nn, dx, dy);
-        layer(rem*far*0.8, 0.0, 0.043, gt*1.05, col, nn, dx, dy);
-        layer(wF, 1.0, 0.27, vec3(0.62,0.70,0.45), col, nn, dx, dy);
-        layer(wD, 2.0, 0.22, vec3(0.72,0.86,0.95), col, nn, dx, dy);
-        layer(wR, 3.0, 0.13, vec3(0.92,0.86,0.95), col, nn, dx, dy);
+        vec3 gt = uGround*mix(1.05,uLayers.x > 3.5 ? 1.3 : 1.7,n1);
+        layer(rem*(1.0-far*0.8), uLayers.x, 0.31, gt, col, nn, dx, dy);
+        layer(rem*far*0.8, uLayers.x, 0.043, gt*1.05, col, nn, dx, dy);
+        layer(wF, uLayers.y, 0.27, uUnder, col, nn, dx, dy);
+        vec3 dc = vec3(0.0);
+        layer(wD, 2.0, 0.22, mix(uDirt,uRoad,road), dc, nn, dx, dy);
+        dc = mix(dc, vec3(dot(dc, vec3(0.4,0.4,0.2)))*vec3(1.05,1.04,1.0)*mix(1.5,1.1,road), uLevels.z);
+        col += dc;
+        vec3 rc = vec3(0.0);
+        layer(wR*(1.0-far*0.75), 3.0, 0.13, uRock, rc, nn, dx, dy);
+        layer(wR*far*0.75, 3.0, 0.027, uRock, rc, nn, dx, dy);
+        col += mix(vec3(dot(rc, vec3(0.45,0.4,0.15)))*uRock*1.05, rc, uMoss);
         layer(wS, 4.0, 0.24, vec3(1.45,1.32,1.08), col, nn, dx, dy);
         // dry patches break up the grass at a distance
-        col = mix(col, col*vec3(1.42,1.16,0.80), rem*smoothstep(0.5,0.85,vnoise(vWp.xz*0.021+9.0))*0.75);
+        col = mix(col, col*vec3(1.42,1.16,0.80), rem*smoothstep(0.5,0.85,vnoise(vWp.xz*0.021+9.0))*uLevels.w);
         // wheel ruts
         col *= 1.0 - road*0.16*smoothstep(0.75,0.98,mk.r)*n3;
         col *= mix(0.82,1.14,n2*0.6+n1*0.4);
+        float snow = smoothstep(uLevels.y-7.0, uLevels.y+5.0, vWp.y + jag*9.0)*smoothstep(0.26,0.12,slope+jag*0.05)*(1.0-road*0.7)*(1.0-0.45*smoothstep(0.5,0.9,vFor.y));
+        col = mix(col, vec3(0.80,0.85,0.92)*mix(0.9,1.06,n3), snow); nn = mix(nn, vec3(0.0,0.0,1.0), snow*0.8);
         float wet = smoothstep(0.9,0.1,vWp.y);
         col *= 1.0-0.5*wet;
         gShade = 1.0 - min(mk.g,1.0)*0.62;
         diffuseColor.rgb = col*mix(1.0,gShade,0.75);
-        gNrm = nn; gRough = mix(0.97,0.35,wet);`)
+        gNrm = nn; gRough = mix(mix(0.97,0.7,snow),0.35,wet);`)
       .replace("#include <roughnessmap_fragment>", "float roughnessFactor = gRough;")
       .replace("#include <normal_fragment_maps>", `
         vec3 wn = normalize(normalize(vWn) + vec3(gNrm.x, 0.0, -gNrm.y)*0.9);
@@ -100,8 +112,30 @@ export function makeTerrain(map: GameMap, tex: Textures, mask: THREE.Texture, q:
   return group;
 }
 
+/** Hills past the edge of the grid, stitched to its border so the horizon is never a straight line. */
+export function makeBeyond(map: GameMap, theme: Theme) {
+  if (!theme.beyond) return null;
+  const N = GRID_N, edge: [number, number][] = [];
+  for (let i = 0; i < N - 1; i++) edge.push([i, 0]);
+  for (let i = 0; i < N - 1; i++) edge.push([N - 1, i]);
+  for (let i = N - 1; i > 0; i--) edge.push([i, N - 1]);
+  for (let i = N - 1; i > 0; i--) edge.push([0, i]);
+  const rings = [1, 1.12, 1.35, 1.75, 2.4, 3.4], pos: number[] = [], idx: number[] = [], E = edge.length;
+  for (const [r, k] of rings.entries()) for (const [ix, iz] of edge) {
+    const x = ix * CELL - MAP_HALF, z = iz * CELL - MAP_HALF, a = Math.atan2(z, x), t = r / (rings.length - 1);
+    const ridge = 0.5 + 0.28 * Math.sin(a * 5 + r) + 0.2 * Math.sin(a * 11 + r * 2.1) + 0.1 * Math.sin(a * 23 + r * 1.3);
+    pos.push(x * k, map.heights[iz * N + ix] * (1 - t) + theme.beyond.rise * ridge * Math.sin(Math.min(1, t * 1.5) * Math.PI * 0.5), z * k);
+  }
+  for (let r = 0; r < rings.length - 1; r++) for (let i = 0; i < E; i++) { const a = r * E + i, b = r * E + ((i + 1) % E), c = a + E, d = b + E; idx.push(a, b, c, b, d, c); }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
+  const m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: new THREE.Color(theme.beyond.color).lerp(HAZE, 0.25), side: THREE.DoubleSide }));
+  m.matrixAutoUpdate = false;
+  return m;
+}
+
 /** Real blades around the camera. Instances wrap as the camera moves, so the field is endless but cheap. */
-export function makeGrass(heightTex: THREE.Texture, mask: THREE.Texture, count: number, range: number) {
+export function makeGrass(heightTex: THREE.Texture, mask: THREE.Texture, count: number, range: number, theme: Theme) {
   const g = new THREE.InstancedBufferGeometry();
   const pos: number[] = [], tip: number[] = [];
   let seed = 11;
@@ -125,11 +159,11 @@ export function makeGrass(heightTex: THREE.Texture, mask: THREE.Texture, count: 
   const cam = { value: new THREE.Vector3() };
   const mat = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide });
   mat.onBeforeCompile = (s) => {
-    Object.assign(s.uniforms, { uCam: cam, uH: { value: heightTex }, uM: { value: mask }, uT: { value: null } });
+    Object.assign(s.uniforms, { uCam: cam, uH: { value: heightTex }, uM: { value: mask }, uT: { value: null }, uRootC: { value: new THREE.Vector3(...theme.blades.root) }, uTipC: { value: new THREE.Vector3(...theme.blades.tip) }, uDryC: { value: new THREE.Vector3(...theme.blades.dry) }, uLv: { value: new THREE.Vector2(theme.beach, theme.snow) } });
     s.uniforms.uT = grassTime;
     s.vertexShader = s.vertexShader
       .replace("#include <common>", `#include <common>
-        attribute float aTip; attribute vec4 aOff; uniform vec3 uCam; uniform sampler2D uH, uM; uniform float uT; varying vec3 vG;
+        attribute float aTip; attribute vec4 aOff; uniform vec3 uCam; uniform sampler2D uH, uM; uniform float uT; uniform vec3 uRootC, uTipC, uDryC; uniform vec2 uLv; varying vec3 vG;
         ${noiseGLSL}`)
       .replace("#include <begin_vertex>", `
         float S = ${(range * 2).toFixed(1)};
@@ -142,14 +176,14 @@ export function makeGrass(heightTex: THREE.Texture, mask: THREE.Texture, count: 
         float sl = length(vec2(texture2D(uH, huv+vec2(e,0.0)).r-y, texture2D(uH, huv+vec2(0.0,e)).r-y))/${CELL.toFixed(2)};
         float patchy = vnoise(w*0.23), lush = vnoise(w*0.05);
         float d = distance(w, uCam.xz);
-        float k = aOff.w*smoothstep(S*0.5, S*0.36, d)*step(mk.b,0.3)*smoothstep(0.62,0.4,sl)*smoothstep(2.4,3.2,y)*smoothstep(0.08,0.36,patchy)*mix(0.75,1.35,lush);
+        float k = aOff.w*smoothstep(S*0.5, S*0.36, d)*step(mk.b,0.3)*smoothstep(0.62,0.4,sl)*smoothstep(uLv.x-0.5,uLv.x+0.3,y)*smoothstep(uLv.y+1.0,uLv.y-6.0,y)*smoothstep(0.08,0.36,patchy)*mix(0.75,1.35,lush);
         float cs = cos(aOff.z), sn = sin(aOff.z);
         vec3 p = position; p.xz = mat2(cs,sn,-sn,cs)*p.xz;
         float gust = sin(uT*1.7 + w.x*0.35 + w.y*0.22) + 0.5*sin(uT*3.9 + w.x*1.3);
         p.xz += vec2(0.055,0.03)*gust*aTip*aTip;
-        vec3 transformed = vec3(w.x, y-0.02, w.y) + p*k*vec3(1.25,1.0,1.25);
+        vec3 transformed = vec3(w.x, y-0.02, w.y) + p*k*vec3(1.1,0.74,1.1);
         float dry = smoothstep(0.5,0.85,vnoise(w*0.021+9.0));
-        vG = mix(vec3(0.062,0.092,0.024), mix(vec3(0.170,0.250,0.062), vec3(0.32,0.285,0.115), clamp(dry*0.8+aOff.w*0.22-0.15,0.0,1.0)), aTip)*(1.0-0.45*mk.g);`);
+        vG = mix(uRootC, mix(uTipC, uDryC, clamp(dry*0.8+aOff.w*0.22-0.15,0.0,1.0)), aTip)*(1.0-0.45*mk.g);`);
     s.fragmentShader = s.fragmentShader
       .replace("#include <common>", "#include <common>\nvarying vec3 vG;")
       .replace("#include <color_fragment>", "diffuseColor.rgb = vG;")

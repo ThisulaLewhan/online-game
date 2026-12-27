@@ -1,18 +1,16 @@
 import { Room, ServerError, type Client } from "@colyseus/core";
 import {
-  AMMO, ARENA_DPS, ARMOR_ABSORB, BTN, CHAMBER_MELEE, COUNTDOWN_MS, DROPPED_MS, FLAG, HEAL_AMOUNT, HEAL_MS, LEAVE_KICKED, LOBBY_RECONNECT_S, LONGEST_MATCH_MS, MATCH_RECONNECT_S, MAX_HP,
-  MAX_PLAYERS, MAX_REWIND_MS, MODE, MODES, PATCH_MS, PICKUP_RANGE, RESTOCK_MS, SERVER_ERR, SPAWN_SAFE_MS, TEAM_NAMES, TICK_HZ, WEAPONS, World, allowedGuns, buildMap, byRank, cleanNickname, damageAt,
-  dropPoint, fallDamage, goalOf, gunLadder, isAmmo, isWeapon, makeRng, mergeSettings, pelletDirs, planZones, rayPlayer, shotOrigin, spreadFor, zoneAt,
-  type AckMsg, type FireMsg, type GameModeId, type GunId, type KillMsg, type MatchSettings, type Phase, type ResultMsg, type ResultRow, type ShotMsg, type SpawnMsg, type ZoneCircle,
+  AMMO, ARENA_DPS, BTN, CHAMBER_MELEE, COUNTDOWN_MS, DROPPED_MS, HEAL_AMOUNT, HEAL_MS, LEAVE_KICKED, LOAD_GRACE_MS, LOBBY_RECONNECT_S, LONGEST_MATCH_MS, MATCH_RECONNECT_S, MAX_HP,
+  MAX_PLAYERS, MAX_REWIND_MS, MODE, MODES, PATCH_MS, PICKUP_RANGE, RESTOCK_MS, SERVER_ERR, SPAWN_SAFE_MS, TEAM_NAMES, TICK_HZ, WEAPONS, allowedGuns, byRank, cleanNickname, damageAt,
+  dropPoint, fallDamage, goalOf, getWorld, gunLadder, isAmmo, isWeapon, makeRng, mergeSettings, pelletDirs, planZones, shotOrigin, spreadFor, zoneAt,
+  type AckMsg, type FireMsg, type GameModeId, type GunId, type KillMsg, type MapId, type MatchSettings, type Phase, type ResultMsg, type ResultRow, type ShotMsg, type SpawnMsg, type World, type ZoneCircle,
 } from "@dropzone/shared";
 import { PlayerState, RoomState, ZoneState } from "../schemas/state";
 import { arenaCircle, arenaZone, spawnPoint } from "../systems/arena";
 import { dropLoot, scatterLoot, spillInventory, stockArena, takeLoot } from "../systems/loot";
-import { Combatant } from "../systems/player";
+import { Combatant, soak } from "../systems/player";
 import { claimCode, releaseCode } from "../utils/codes";
 
-/** The island is identical for every room, so it is built once per process. */
-const world = new World(buildMap());
 /** Only for automated tests: compresses zone timing. */
 const TIME_SCALE = Number(process.env.DROPZONE_TIME_SCALE) || 1;
 const ENDED_MS = 3500;
@@ -55,6 +53,8 @@ export class BattleRoom extends Room<{ state: RoomState }> {
 
   private get now() { return performance.now() - this.opened; }
   private get phase() { return this.state.phase as Phase; }
+  /** Shared between rooms: a map is identical for everyone and never changes. */
+  private get world(): World { return getWorld(this.state.map as MapId); }
   private get mode() { return MODES[this.state.mode as GameModeId]; }
   private isHost(c: Client) { return c.sessionId === this.state.hostId; }
 
@@ -75,6 +75,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     p.team = this.smallerTeam();
     this.state.players.set(client.sessionId, p);
     this.combatants.set(client.sessionId, new Combatant(client, p));
+    this.combatants.get(client.sessionId)!.loadSince = this.now;
     if (!this.state.hostId) this.state.hostId = client.sessionId;
   }
 
@@ -126,11 +127,12 @@ export class BattleRoom extends Room<{ state: RoomState }> {
   }
 
   private get settings(): MatchSettings {
-    const { mode, minPlayers, duration, target, respawn, area, weapons, shrink } = this.state;
-    return { mode: mode as GameModeId, minPlayers, duration, target, respawn, area, weapons, shrink };
+    const { map, mode, minPlayers, duration, target, respawn, area, weapons, shrink } = this.state;
+    return { map: map as MapId, mode: mode as GameModeId, minPlayers, duration, target, respawn, area, weapons, shrink };
   }
   private applySettings(raw: unknown) {
-    const next = mergeSettings(this.settings, raw, world.map.pois.length);
+    const next = mergeSettings(this.settings, raw);
+    if (next.map !== this.state.map) for (const c of this.combatants.values()) { c.state.loaded = false; c.loadSince = this.now; }
     for (const k of Object.keys(next) as (keyof MatchSettings)[]) if (this.state[k] !== next[k]) (this.state as any)[k] = next[k];
   }
   private smallerTeam() {
@@ -148,6 +150,10 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     this.onMessage("ready", (client, v: boolean) => {
       const p = this.state.players.get(client.sessionId);
       if (p && this.phase === "lobby") p.ready = v === true;
+    });
+    this.onMessage("loaded", (client, map: unknown) => {
+      const p = this.state.players.get(client.sessionId);
+      if (p && map === this.state.map) p.loaded = true;
     });
     this.onMessage("team", (client, t: number) => {
       const p = this.state.players.get(client.sessionId);
@@ -189,9 +195,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     this.onMessage("pickup", playing((c, id) => {
       const l = typeof id === "string" ? this.state.loot.get(id) : undefined;
       if (l && Math.hypot(l.x - c.move.x, l.z - c.move.z, (l.y - c.move.y) * 0.8) > PICKUP_RANGE + 0.7) return;
-      const kind = l?.kind;
-      const why = takeLoot(this.state, world, c, String(id));
-      c.client.send("picked", why ? { why } : { kind });
+      c.client.send("picked", takeLoot(this.state, this.world, c, String(id)));
     }));
   }
 
@@ -201,6 +205,9 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     if (here.length < this.state.minPlayers) return `Needs ${this.state.minPlayers} players, ${here.length} here`;
     const waiting = here.filter((p) => !p.ready && p.id !== this.state.hostId);
     if (waiting.length) return `Waiting for ${waiting.map((p) => p.name).join(", ")}`;
+    // A phone that never finishes must not hold everyone else up, so this only waits so long.
+    const slow = here.filter((p) => !p.loaded && this.now - (this.combatants.get(p.id)?.loadSince ?? 0) < LOAD_GRACE_MS);
+    if (slow.length) return `${slow.map((p) => p.name).join(", ")} ${slow.length > 1 ? "are" : "is"} still loading the map`;
     if (this.mode.teams && here.length > 1) for (const t of [0, 1]) if (!here.some((p) => p.team === t)) return `${TEAM_NAMES[t]} team needs a player`;
     return null;
   }
@@ -210,7 +217,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     const rng = (this.rng = makeRng((Math.random() * 2 ** 32) >>> 0));
     s.phase = "countdown";
     s.startAt = this.now + COUNTDOWN_MS;
-    this.zones = planZones(rng);
+    this.zones = planZones(rng, this.world.map.radius);
     this.zoneClock = 0;
     this.roster.clear();
     this.guns = allowedGuns(s as any);
@@ -219,8 +226,8 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     this.litter = [];
     s.teamA = s.teamB = 0;
     s.endAt = s.duration ? s.startAt + s.duration * 60000 * TIME_SCALE : 0;
-    if (mode.royale) scatterLoot(s, world, rng, mode.lootFill, this.guns);
-    else { this.arena = arenaCircle(world, s.area, rng); s.loot.clear(); this.restock(); }
+    if (mode.royale) scatterLoot(s, this.world, rng, mode.lootFill, this.guns);
+    else { this.arena = arenaCircle(this.world, s.area, rng); s.loot.clear(); this.restock(); }
     const list = [...this.combatants.values()].filter((c) => c.state.connected);
     const spin = rng.next() * Math.PI * 2;
     // Everyone starts out dead so that spawn points only avoid players who are already placed.
@@ -249,7 +256,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
   /** Puts a player into the arena, at the start or after an elimination, with what the mode gives them. */
   private enterArena(c: Combatant, back: boolean) {
     const zone = back ? { x: this.state.zone.x, z: this.state.zone.z, r: this.state.zone.r } : this.arena;
-    const [x, y, z] = spawnPoint(world, zone, this.foesOf(c), this.rng), yaw = Math.atan2(x - this.arena.x, z - this.arena.z);
+    const [x, y, z] = spawnPoint(this.world, zone, this.foesOf(c), this.rng), yaw = Math.atan2(x - this.arena.x, z - this.arena.z);
     c.spawn(x, y, z, yaw, MODE.GROUND, back);
     c.safeUntil = Math.max(this.now, this.state.startAt) + SPAWN_SAFE_MS;
     c.state.safe = true;
@@ -285,7 +292,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     this.restockAt = this.now + RESTOCK_MS;
     if (mode === "chamber") return;
     const fixed = mode === "gungame" || mode === "sniper";
-    stockArena(s, world, this.rng, fixed ? 0.25 : this.mode.lootFill * 0.6, fixed ? [] : this.guns, this.arena, !fixed);
+    stockArena(s, this.world, this.rng, fixed ? 0.25 : this.mode.lootFill * 0.6, fixed ? [] : this.guns, this.arena, !fixed);
   }
 
   /** Timers of the arena modes: respawns, protection, loot. */
@@ -298,15 +305,17 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     if (this.mode.respawns && now >= this.restockAt) this.restock();
   }
 
+  private ticked = 0;
   private tick() {
-    const now = this.now, s = this.state;
+    const now = this.now, s = this.state, ms = now - this.ticked;
+    this.ticked = now;
     if (s.phase === "countdown" && now >= s.startAt) { s.phase = "playing"; this.started = now; }
     if (s.phase === "playing") {
       for (const c of [...this.combatants.values()]) {
         if (!c.state.alive) continue;
-        const fall = fallDamage(c.simulate(world));
+        const fall = fallDamage(c.simulate(this.world, ms));
         c.remember(now);
-        if (fall > 0) this.hurt(c, fall, null, "fall", false, c.move.x, c.move.z);
+        if (fall > 0) this.hurt(c, fall, null, "fall", c.move.x, c.move.z);
         if (c.reloadUntil && now >= c.reloadUntil) c.finishReload();
         if (c.healUntil && now >= c.healUntil) {
           c.healUntil = 0;
@@ -331,7 +340,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
       if (!c.state.alive || !c.state.connected) continue;
       const m = c.move;
       if (this.phase === "playing") {
-        const ack: AckMsg = { q: c.lastSeq, x: m.x, y: m.y, z: m.z, vx: m.vx, vy: m.vy, vz: m.vz, g: m.grounded, m: m.mode, c: m.crouch };
+        const ack: AckMsg = { q: c.lastSeq, x: m.x, y: m.y, z: m.z, vx: m.vx, vy: m.vy, vz: m.vz, g: m.grounded, m: m.mode, c: m.stance, v: m.vault, k: m.cool };
         c.client.send("ack", ack);
       }
       if (c.invDirty) {
@@ -360,7 +369,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     const out = [...this.combatants.values()]
       .filter((c) => c.state.alive && c.move.mode === 0 && Math.hypot(c.move.x - z.x, c.move.z - z.z) > z.r)
       .sort((a, b) => a.state.hp - b.state.hp);
-    for (const c of out) if (this.phase === "playing") this.hurt(c, z.dps, null, "zone", false, z.x, z.z);
+    for (const c of out) if (this.phase === "playing") this.hurt(c, z.dps, null, "zone", z.x, z.z);
   }
 
   private fire(c: Combatant, m: FireMsg) {
@@ -380,27 +389,27 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     if (c.state.safe) { c.state.safe = false; c.safeUntil = 0; }
     if (w.ammo && slot) { slot.mag--; c.invDirty = true; }
 
-    const t = Math.max(now - MAX_REWIND_MS, Math.min(now, m.t));
+    const world = this.world, t = Math.max(now - MAX_REWIND_MS, Math.min(now, m.t));
     const o = shotOrigin(c.move, m.yaw);
-    const aiming = !!(c.buttons & BTN.AIM), crouched = !!(c.state.flags & FLAG.CROUCH);
-    const spread = spreadFor(w, aiming, Math.hypot(c.move.vx, c.move.vz), crouched, !c.move.grounded);
+    const aiming = !!(c.buttons & BTN.AIM);
+    const spread = spreadFor(w, aiming, Math.hypot(c.move.vx, c.move.vz), c.move.stance, !c.move.grounded);
     const targets = this.foesOf(c).map((q) => ({ q, pose: q.poseAt(t) }));
     const ends: number[] = [], kinds: number[] = [];
-    const sum = new Map<Combatant, { dmg: number; head: boolean; at: [number, number, number] }>();
+    const sum = new Map<Combatant, { body: number; head: number; at: [number, number, number] }>();
     for (const [dx, dy, dz] of pelletDirs(w, m.s, [d[0] / len, d[1] / len, d[2] / len], spread)) {
       let best = world.raycast(o[0], o[1], o[2], dx, dy, dz, w.range);
       let kind = best < w.range ? 1 : 0, hit: Combatant | null = null, head = false;
       for (const { q, pose } of targets) {
-        const h = rayPlayer(pose, o[0], o[1], o[2], dx, dy, dz);
+        const h = world.hitPlayer(pose, o[0], o[1], o[2], dx, dy, dz);
         if (h && h.t < best) { best = h.t; hit = q; head = h.head; kind = 2; }
       }
       const at: [number, number, number] = [o[0] + dx * best, o[1] + dy * best, o[2] + dz * best];
       ends.push(...at.map((v) => Math.round(v * 100) / 100));
       kinds.push(kind);
       if (hit) {
-        const e = sum.get(hit) ?? { dmg: 0, head: false, at };
-        e.dmg += this.state.mode === "chamber" ? (w.ammo ? MAX_HP * 3 : CHAMBER_MELEE) : damageAt(w, best) * (head ? w.headMult : 1);
-        e.head ||= head;
+        const e = sum.get(hit) ?? { body: 0, head: 0, at };
+        const dmg = this.state.mode === "chamber" ? (w.ammo ? MAX_HP * 3 : CHAMBER_MELEE) : damageAt(w, best) * (head ? w.headMult : 1);
+        if (head) e.head += dmg; else e.body += dmg;
         sum.set(hit, e);
       }
     }
@@ -408,26 +417,22 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     this.broadcast("shot", shot, { except: c.client });
     for (const [q, e] of sum) {
       if (!q.state.alive || this.phase !== "playing") continue;
-      const dealt = this.hurt(q, e.dmg, c, w.id, e.head, c.move.x, c.move.z);
-      if (dealt) c.client.send("hit", { dmg: dealt, head: e.head, killed: !q.state.alive, x: e.at[0], y: e.at[1], z: e.at[2] });
+      const dealt = this.hurt(q, e.body, c, w.id, c.move.x, c.move.z, e.head);
+      if (dealt) c.client.send("hit", { dmg: dealt, head: e.head > 0, killed: !q.state.alive, x: e.at[0], y: e.at[1], z: e.at[2] });
     }
     // Out of bullets with none in reserve: put up the fists.
     if (this.state.mode === "chamber" && c.inv.active === 0 && c.inv.slots[0]?.mag === 0) { c.inv.active = 1; c.nextFire = now + 250; c.invDirty = true; }
   }
 
-  private hurt(c: Combatant, amount: number, by: Combatant | null, src: KillMsg["weapon"], head: boolean, fx: number, fz: number) {
+  private hurt(c: Combatant, amount: number, by: Combatant | null, src: KillMsg["weapon"], fx: number, fz: number, head = 0) {
     const s = c.state;
     if (by && s.safe) return 0;
-    if (by && s.armor > 0) {
-      const soak = Math.min(s.armor, amount * ARMOR_ABSORB);
-      amount -= soak;
-      s.armor = Math.max(0, Math.round(s.armor - soak));
-    }
+    if (by) amount = soak(s, amount, head); else amount += head;
     const dealt = Math.min(s.hp, Math.max(1, Math.round(amount)));
     s.hp -= dealt;
     if (by) { by.damage += dealt; if (c.healUntil) { c.healUntil = 0; c.invDirty = true; } }
     c.client.send("damage", { dmg: dealt, x: fx, z: fz, src: src === "zone" || src === "fall" ? src : "gun" });
-    if (s.hp <= 0) this.eliminate(c, by, src, head);
+    if (s.hp <= 0) this.eliminate(c, by, src, head > 0);
     return dealt;
   }
 
@@ -446,10 +451,10 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     if (place) this.settle(c, place);
     // Returning players stay in the count.
     if (!back) s.alive--;
-    if (mode.royale || s.mode === "survival") spillInventory(s, world, c);
+    if (mode.royale || s.mode === "survival") spillInventory(s, this.world, c);
     else if (s.mode === "ffa" || s.mode === "killrace" || s.mode === "tdm") {
       const g = c.inv.slots[c.inv.active] ?? c.inv.slots[0];
-      if (g && isWeapon(g.w)) this.litter.push([dropLoot(s, world, g.w, Math.max(g.mag, 1), c.move.x, c.move.y, c.move.z), this.now + DROPPED_MS]);
+      if (g && isWeapon(g.w)) this.litter.push([dropLoot(s, this.world, g.w, Math.max(g.mag, 1), c.move.x, c.move.y, c.move.z), this.now + DROPPED_MS]);
     }
     this.broadcast("kill", {
       killer: by?.state.name ?? "", killerId: by?.state.id ?? "", victim: c.state.name, victimId: c.state.id, weapon, head, place, back,
@@ -538,6 +543,6 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     s.alive = 0;
     s.endAt = 0;
     s.loot.clear();
-    for (const p of s.players.values()) { p.inMatch = false; p.alive = false; p.ready = false; p.hp = MAX_HP; p.armor = 0; p.weapon = "fists"; p.flags = 0; p.backAt = 0; p.safe = false; }
+    for (const p of s.players.values()) { p.inMatch = false; p.alive = false; p.ready = false; p.hp = MAX_HP; p.armor = p.helmet = 0; p.weapon = "fists"; p.flags = 0; p.backAt = 0; p.safe = false; }
   }
 }

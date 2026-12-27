@@ -51,8 +51,10 @@ button:disabled { cursor: not-allowed; }
 .slide-in { animation: slide-in 220ms cubic-bezier(0.2, 0.8, 0.3, 1); }
 @keyframes hit-pop { from { opacity: 1; transform: translate(-50%, -50%) scale(1.35) rotate(45deg); } 60% { opacity: 1; } to { opacity: 0; transform: translate(-50%, -50%) scale(1) rotate(45deg); } }
 .hit-pop { animation: hit-pop 260ms ease-out forwards; }
+@keyframes taken-in { from { opacity: 0; transform: translateY(18px); } }
+.taken-in { animation: taken-in 220ms cubic-bezier(0.2, 0.8, 0.3, 1); }
 @keyframes fade-out { 0%, 70% { opacity: 1; } to { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .slide-in { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .slide-in, .taken-in { animation: none; } }
 
 /* Phones and tablets. `short` is a phone held sideways. */
 :root { --sl: env(safe-area-inset-left, 0px); --sr: env(safe-area-inset-right, 0px); --st: env(safe-area-inset-top, 0px); --sb: env(safe-area-inset-bottom, 0px); --lift: calc(var(--sb) * 0.6); }
@@ -73,5 +75,7 @@ button:disabled { cursor: not-allowed; }
 .touch-pad-big:active { background: rgb(217 129 58 / 0.95); }
 .touch-pad-on { background: #e9e6da; color: #14170f; }
 .touch-take { position: absolute; height: 46px; padding: 0 16px; background: #d9813a; color: #1a130b; font-size: 18px; font-weight: 600; white-space: nowrap; text-shadow: none; }
+.touch-card { position: absolute; display: flex; align-items: center; gap: 10px; padding: 5px 14px 5px 8px; background: rgb(20 23 15 / 0.82); border-left: 4px solid #d9813a; color: #e9e6da; }
+.touch-card:active { background: #d9813a; color: #1a130b; }
 .touch-take.static { position: static; }
 @media (orientation: portrait) { .touch-base { left: calc(var(--sl) + 70px); } }

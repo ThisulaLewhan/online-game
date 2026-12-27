@@ -1,0 +1,135 @@
+import type { ChildProcess } from "node:child_process";
+import { afterAll, beforeAll, expect, it } from "vitest";
+import { BTN, FLAG, MAPS, MAP_IDS, MAX_HP, WEAPONS, heightOf, stanceOf, getWorld, type GameModeId, type MapId, type MatchSettings } from "@dropzone/shared";
+import { Combatant, soak } from "../src/systems/player";
+import { Bot, sleep, startServer, until } from "./harness";
+
+const URL_ = "http://localhost:2606";
+let server: ChildProcess;
+beforeAll(async () => { server = await startServer(2606); }, 20000);
+afterAll(() => { server.kill(); });
+
+async function start(n: number, o: Partial<MatchSettings>) {
+  const host = await new Bot(URL_, "P0").create({ minPlayers: 2, respawn: 1, ...o });
+  const all = [host, ...(await Promise.all(Array.from({ length: n - 1 }, (_, i) => new Bot(URL_, `P${i + 1}`).join(host.state.code))))];
+  all.slice(1).forEach((b) => b.room.send("ready", true));
+  await until(() => host.others.length === n - 1 && [...host.state.players.values()].every((p: any) => p.loaded) && host.others.every((p) => p.ready));
+  host.room.send("start");
+  await until(() => all.every((b) => b.state.phase === "playing" && b.inv && b.ack), 9000, "playing");
+  return all;
+}
+const leave = (all: Bot[]) => Promise.all(all.map((b) => b.room.leave()));
+
+it.concurrent("a new map has to be loaded by everyone before the host can start", async () => {
+  const host = await new Bot(URL_, "Host").create({ mode: "ffa", minPlayers: 2 }), guest = await new Bot(URL_, "Guest").join(host.state.code);
+  guest.room.send("ready", true);
+  await until(() => host.others[0]?.ready && host.others[0].loaded);
+  guest.room.send("settings", { map: "urban" });
+  host.room.send("settings", { map: "urban", area: 3 });
+  await until(() => guest.state.map === "urban" && !guest.me.loaded);
+  expect(guest.state.area).toBe(3);
+  host.loaded();
+  guest.room.send("loaded", "island");
+  host.room.send("start");
+  await until(() => host.notices.length);
+  expect(host.notices[0]).toBe("Guest is still loading the map");
+  guest.loaded();
+  await until(() => guest.me.loaded);
+  host.room.send("start");
+  await until(() => guest.state.phase === "countdown");
+  await leave([host, guest]);
+}, 20000);
+
+const PLAN: [MapId, GameModeId, number][] = [
+  ["valley", "killrace", 6], ["desert", "killrace", 3], ["urban", "ffa", 5], ["mountain", "killrace", 5],
+  ["valley", "tdm", 5], ["desert", "gungame", 0], ["urban", "tdm", 0], ["mountain", "survival", 0], ["urban", "sniper", 3], ["desert", "chamber", 3],
+];
+it.concurrent.each(PLAN)("%s plays %s to the end", async (map, mode, area) => {
+  const all = await start(mode === "tdm" ? 4 : 3, { map, mode, area, target: mode === "gungame" ? undefined : 5, weapons: mode === "sniper" ? 127 : 3 });
+  const p = all[0].world.map.pois[area], z = all[0].state.zone;
+  expect([z.x, z.z]).toEqual([p.x, p.z]);
+  const loop = setInterval(() => all.forEach((b) => b.think([z.x, z.z])), 33);
+  try { await until(() => all.every((b) => b.results.length), 170000, () => `an end on ${map}, scores ${all.map((b) => b.me?.score)}`); } finally { clearInterval(loop); }
+  expect(all[0].results[0].mode).toBe(mode);
+  expect(all[0].kills.some((k) => k.killerId)).toBe(true);
+  await leave(all);
+}, 190000);
+
+it.concurrent.each(MAP_IDS)("battle royale lands everyone and lays out loot on %s", async (map) => {
+  const all = await start(3, { map, mode: "blitz" });
+  expect(all[0].state.loot.size).toBeGreaterThan(100);
+  expect(all[0].state.zone.r).toBe(MAPS[map].radius);
+  const loop = setInterval(() => all.forEach((b, i) => b.input(b.ack?.m === 0 ? 0 : BTN.FWD, i * 2)), 33);
+  try { await until(() => all.every((b) => b.ack!.m === 0 && b.ack!.g), 30000, "landing"); } finally { clearInterval(loop); }
+  for (const b of all) { expect(b.ack!.y).toBeGreaterThanOrEqual(b.world.map.height(b.ack!.x, b.ack!.z) - 0.01); expect(b.me.hp).toBeGreaterThan(MAX_HP - 30); /* a landing is free, but someone may slide off a roof edge after it */ }
+  await leave(all);
+}, 50000);
+
+it.concurrent("everyone sees crouching, lying down and jumping, and the body really gets lower", async () => {
+  const [a, b] = await start(2, { mode: "ffa", area: 0 });
+  const seen = () => b.state.players.get(a.room.sessionId);
+  const hold = async (buttons: number, ms: number) => { const end = Date.now() + ms; while (Date.now() < end) { a.input(buttons, 0); b.input(0, 0); await sleep(33); } };
+  await hold(0, 300);
+  expect(stanceOf(seen().flags)).toBe(0);
+  await hold(BTN.CROUCH, 700);
+  expect(stanceOf(seen().flags)).toBe(1); expect(a.ack!.c).toBe(1);
+  await hold(BTN.PRONE, 1200);
+  expect(stanceOf(seen().flags)).toBe(2); expect(a.ack!.c).toBe(2); expect(heightOf(a.ack!.c)).toBeLessThan(0.75);
+  // lying down it is possible to shoot, but not to jump
+  const y = a.ack!.y;
+  a.shootAt(a.ack!.x + 9, a.ack!.y + 4, a.ack!.z);
+  await until(() => b.shots.length, 1500, "a shot from the ground");
+  expect(b.shots[0].o[1] - y).toBeLessThan(0.75);
+  await hold(BTN.PRONE | BTN.JUMP, 400);
+  expect(a.ack!.y).toBeLessThan(y + 0.2);
+  await hold(0, 1200);
+  expect(stanceOf(seen().flags)).toBe(0);
+  let top = 0;
+  for (let i = 0; i < 25; i++) { a.input(i < 6 ? BTN.JUMP : 0, 0); b.input(0, 0); top = Math.max(top, seen().y - y); if (i > 4 && i < 10) expect(seen().flags & FLAG.GROUND).toBe(0); await sleep(33); }
+  expect(top).toBeGreaterThan(0.7);
+  await leave([a, b]);
+}, 30000);
+
+it.concurrent("shots do the damage the weapon table says, and heads hurt more", async () => {
+  // One walks up to the other, who stands still, and shoots with full aim.
+  const [a, b] = await start(2, { mode: "ffa", area: 5, weapons: 1 });
+  const seen = () => a.state.players.get(b.room.sessionId);
+  let there = false;
+  const loop = setInterval(() => { b.input(0, 0); const f = seen(), k = a.ack!; if (!f.alive) return; const yaw = Math.atan2(-(f.x - k.x), -(f.z - k.z)); if (there) a.input(BTN.AIM, yaw); else a.walk(yaw); }, 33);
+  try {
+    const clear = () => { const f = seen(), k = a.ack!, dx = f.x - k.x, dy = f.y + 1 - k.y - 1.4, dz = f.z - k.z, l = Math.hypot(dx, dy, dz); return l < 14 && a.world.raycast(k.x, k.y + 1.4, k.z, dx / l, dy / l, dz / l, l) >= l - 0.3; };
+    await until(clear, 45000, "a clear line"); there = true; await sleep(2600);
+    const w = WEAPONS[a.inv!.slots[a.inv!.active]!.w];
+    const shoot = async (h: number) => { const n = a.hits.length; for (let i = 0; i < 12 && a.hits.length === n; i++) { a.shootAt(seen().x, seen().y + h, seen().z); await sleep(w.interval + 60); } return a.hits[n]; };
+    const body = await shoot(1.0), hp = b.me.hp;
+    expect(body).toMatchObject({ head: false, dmg: Math.round(w.damage) });
+    expect(hp).toBeLessThan(MAX_HP);
+    const head = await shoot(1.62);
+    expect(head).toMatchObject({ head: true, dmg: Math.round(w.damage * w.headMult) });
+  } finally { clearInterval(loop); }
+  await leave([a, b]);
+}, 70000);
+
+it("vests help the body, helmets help the head, and both wear out", () => {
+  const p = { armor: 60, helmet: 40 };
+  expect(soak(p, 50, 0)).toBeCloseTo(30); expect(p).toEqual({ armor: 40, helmet: 40 });
+  expect(soak(p, 0, 60)).toBeCloseTo(33); expect(p).toEqual({ armor: 40, helmet: 13 });
+  expect(soak(p, 300, 300)).toBeCloseTo(547); expect(p).toEqual({ armor: 0, helmet: 0 });
+  expect(soak(p, 20, 20)).toBe(40);
+});
+
+it("keeps up with a 60 Hz player although server ticks come late, and works off a backlog", () => {
+  const world = getWorld("island"), spot = world.map.pois[0];
+  const c = new Combatant(null as any, {} as any);
+  c.spawn(spot.x, world.map.height(spot.x, spot.z) + 1, spot.z, 0, 0);
+  let sent = 0;
+  const run = (seconds: number, tick: number) => { for (let t = 0; t < seconds * 1000; t += tick) { const due = sent + (tick * 60) / 1000; const list = []; for (let n = Math.floor(sent) + 1; n <= Math.floor(due); n++) list.push([n, 0, 0, 0]); sent = due; c.enqueue(list); c.simulate(world, tick); } };
+  run(120, 34.2);
+  expect(Math.floor(sent) - c.lastSeq).toBeLessThan(5);
+  // the server stops for half a second while the player keeps sending
+  for (let i = 0; i < 3; i++) { const list = []; for (let k = 0; k < 10; k++) list.push([Math.floor(++sent), 0, 0, 0]); c.enqueue(list); }
+  c.simulate(world, 33);
+  expect(Math.floor(sent) - c.lastSeq).toBeGreaterThan(12);
+  run(12, 34.2);
+  expect(Math.floor(sent) - c.lastSeq).toBeLessThan(10);
+});

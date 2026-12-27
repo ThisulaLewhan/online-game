@@ -1,6 +1,6 @@
 import {
-  INTERP_DELAY_MS, MODE, MODES, STEP_DT, World, buildMap, isWeapon, lerp, lootLabel, newMoveState, wrapAngle,
-  type AckMsg, type DamageMsg, type HitMsg, type InvMsg, type InputTuple, type KillMsg, type MoveState, type ResultMsg, type ShotMsg, type SpawnMsg, type WeaponId,
+  FLAG, INTERP_DELAY_MS, MODE, MODES, STEP_DT, getWorld, lerp, newMoveState, wrapAngle,
+  type AckMsg, type DamageMsg, type HitMsg, type InvMsg, type InputTuple, type KillMsg, type MapId, type PickedMsg, type MoveState, type ResultMsg, type ShotMsg, type SpawnMsg, type WeaponId,
 } from "@dropzone/shared";
 import { net, type NetEvents, type NetState } from "@/lib/net";
 import { nextKey, useGame } from "@/stores/game";
@@ -12,8 +12,11 @@ const BUFFER_MS = 1200;
 
 /** Everything about the running match that changes too often for React. */
 class Session implements NetEvents {
-  private _world: World | null = null;
-  get world() { return (this._world ??= new World(buildMap())); }
+  /** The map on screen. The engine changes it once the next one is ready. */
+  mapId: MapId = "island";
+  get world() { return getWorld(this.mapId); }
+  /** false while the room has moved on to a map this browser is still building */
+  private get here() { return !net.state?.map || net.state.map === this.mapId; }
 
   // --- local player ---
   prev: MoveState = newMoveState(0, 0, 0);
@@ -65,7 +68,8 @@ class Session implements NetEvents {
     const me = s.players.get(net.id), g = useGame.getState();
     if (s.phase === "countdown" || (was === "" && s.phase === "playing")) {
       if (me) {
-        this.cur = newMoveState(me.x, me.y, me.z, me.y > this.world.groundAt(me.x, me.z, me.y) + 60 ? MODE.FREEFALL : MODE.GROUND);
+        this.cur = newMoveState(me.x, me.y, me.z, me.flags & FLAG.FREEFALL || (s.phase === "countdown" && MODES[s.mode].royale) ? MODE.FREEFALL : MODE.GROUND);
+        input.stand();
         this.prev = { ...this.cur };
         input.yaw = me.yaw; input.pitch = s.phase === "countdown" && MODES[s.mode].royale ? -0.45 : 0;
       }
@@ -85,7 +89,7 @@ class Session implements NetEvents {
     if (t >= last.t) {
       // Late packet: coast briefly, then hold.
       const k = Math.min(t - last.t, 120) / 1000;
-      return { ...last, x: last.x + last.vx * k, y: last.y + (last.flags & 8 ? 0 : last.vy * k), z: last.z + last.vz * k };
+      return { ...last, x: last.x + last.vx * k, y: last.y + (last.flags & FLAG.GROUND ? 0 : last.vy * k), z: last.z + last.vz * k };
     }
     for (let i = b.length - 1; i > 0; i--) {
       const a = b[i - 1], c = b[i];
@@ -124,7 +128,8 @@ class Session implements NetEvents {
 
   ack(a: AckMsg) {
     this.pending = this.pending.filter((p) => p[0] > a.q);
-    const s: MoveState = { x: a.x, y: a.y, z: a.z, vx: a.vx, vy: a.vy, vz: a.vz, grounded: a.g, mode: a.m, crouch: a.c, impact: 0 };
+    const s: MoveState = { x: a.x, y: a.y, z: a.z, vx: a.vx, vy: a.vy, vz: a.vz, grounded: a.g, mode: a.m, stance: a.c, vault: a.v, cool: a.k, impact: 0 };
+    if (!this.here) { this.cur = s; this.prev = { ...s }; this.pending = []; return; }
     let before = { ...s };
     for (const [, b, yaw] of this.pending) { before = { ...s }; this.world.step(s, b, yaw); }
     const dx = this.cur.x - s.x, dy = this.cur.y - s.y, dz = this.cur.z - s.z, d = Math.hypot(dx, dy, dz);
@@ -166,6 +171,7 @@ class Session implements NetEvents {
     setTimeout(() => useGame.getState().set({ feed: useGame.getState().feed.filter((f) => f.key !== e.key) }), 7000);
     if (m.killerId === net.id) g.toast(`You eliminated ${m.victim}`, "good");
     if (m.victimId === net.id) {
+      input.stand();
       this.deathAt = performance.now();
       if (m.back) sfx.hurt(); else sfx.defeat();
       g.set({ dead: { by: m.killer, weapon: m.weapon, place: m.place, back: m.back > 0 }, mapOpen: false });
@@ -176,7 +182,7 @@ class Session implements NetEvents {
     this.cur = newMoveState(m.x, m.y, m.z);
     this.prev = { ...this.cur };
     this.pending = []; this.acc = 0; this.err = { x: 0, y: 0, z: 0 }; this.deathAt = 0; this.reloadEnd = this.healEnd = 0; this.lastShot = -1e9;
-    input.yaw = m.yaw; input.pitch = 0; input.aim = false;
+    input.yaw = m.yaw; input.pitch = 0; input.aim = false; input.stand();
     useGame.getState().set({ dead: null, hurt: null });
     sfx.swap();
   }
@@ -185,9 +191,16 @@ class Session implements NetEvents {
     // Let the last shot land on screen before the scoreboard covers it.
     this.resultTimer = setTimeout(() => { useGame.getState().set({ result: m, paused: false, mapOpen: false }); input.unlock(); }, 2800);
   }
-  picked(m: { kind?: string; why?: string }) {
-    if (m.kind) { sfx.pickup(); useGame.getState().toast(isWeapon(m.kind) ? `Picked up ${lootLabel(m.kind)}` : `+ ${lootLabel(m.kind)}`); }
-    else if (m.why) useGame.getState().toast(m.why, "bad");
+  picked(m: PickedMsg) {
+    const g = useGame.getState();
+    if (m.why) { g.toast(m.why, "bad"); return; }
+    if (!m.kind) return;
+    sfx.pickup();
+    const e = { key: nextKey(), kind: m.kind, n: m.n ?? 1 }, last = g.taken[g.taken.length - 1];
+    // Several of one thing in a row add up in one line.
+    if (last?.kind === e.kind && !e.kind.startsWith("vest") && !e.kind.startsWith("helmet")) e.n += last.n;
+    g.set({ taken: [...(last?.kind === e.kind ? g.taken.slice(0, -1) : g.taken).slice(-2), e] });
+    setTimeout(() => useGame.getState().set({ taken: useGame.getState().taken.filter((t) => t.key !== e.key) }), 2800);
   }
   reset() {
     this.pending = []; this.seq = this.sent = 0; this.acc = 0; this.offset = null; this.snaps.clear(); this.shots = []; this.lastPhase = ""; this.reloadEnd = this.healEnd = 0;

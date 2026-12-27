@@ -1,4 +1,5 @@
 import { MAX_PLAYERS } from "./constants";
+import { MAPS, type MapId } from "./maps";
 import { ALL_CLASSES, CLASS_IDS, GUNS, WEAPONS, type GunId } from "./weapons";
 
 export type GameModeId = "ffa" | "killrace" | "gungame" | "tdm" | "sniper" | "chamber" | "survival" | "classic" | "blitz";
@@ -7,7 +8,7 @@ export interface GameMode {
   id: GameModeId;
   name: string;
   summary: string;
-  /** Battle royale drops onto the whole island with a closing zone. Every other mode is fought inside one arena. */
+  /** Battle royale drops onto the whole map with a closing zone. Every other mode is fought inside one arena. */
   royale: boolean;
   /** eliminated players come back */
   respawns: boolean;
@@ -49,12 +50,13 @@ export const RANDOM_AREA = -1;
 
 /** Everything the host can change in the lobby. 0 means "no limit" for duration and target. */
 export interface MatchSettings {
+  map: MapId;
   mode: GameModeId;
   minPlayers: number;
   duration: number;
   target: number;
   respawn: number;
-  /** index into the island's locations, or RANDOM_AREA */
+  /** index into the map's locations, or RANDOM_AREA */
   area: number;
   /** bit per entry of CLASS_IDS */
   weapons: number;
@@ -64,11 +66,11 @@ export interface MatchSettings {
 
 export const defaultSettings = (mode: GameModeId): MatchSettings => {
   const m = MODES[mode];
-  return { mode, minPlayers: 2, duration: m.duration, target: m.target, respawn: m.respawn, area: 0, weapons: ALL_CLASSES, shrink: false };
+  return { map: "island", mode, minPlayers: 2, duration: m.duration, target: m.target, respawn: m.respawn, area: 0, weapons: ALL_CLASSES, shrink: false };
 };
 
 /** Applies a request from the network to valid settings. Anything malformed or not allowed in the mode is ignored. */
-export function mergeSettings(cur: MatchSettings, raw: unknown, areas: number): MatchSettings {
+export function mergeSettings(cur: MatchSettings, raw: unknown): MatchSettings {
   const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   let s = { ...cur };
   if (typeof o.mode === "string" && Object.hasOwn(MODES, o.mode) && o.mode !== s.mode) {
@@ -76,6 +78,9 @@ export function mergeSettings(cur: MatchSettings, raw: unknown, areas: number): 
     const d = defaultSettings(o.mode as GameModeId);
     s = { ...s, mode: d.mode, duration: d.duration, target: d.target, respawn: d.respawn };
   }
+  // Locations belong to a map, so a new map starts at its first one.
+  if (typeof o.map === "string" && Object.hasOwn(MAPS, o.map) && o.map !== s.map) { s.map = o.map as MapId; if (s.area !== RANDOM_AREA) s.area = 0; }
+  const areas = MAPS[s.map].areas.length;
   const m = MODES[s.mode], int = (v: unknown): v is number => Number.isInteger(v);
   const one = (list: readonly number[], v: unknown): v is number => int(v) && list.includes(v);
   if (int(o.minPlayers)) s.minPlayers = Math.max(1, Math.min(MAX_PLAYERS, o.minPlayers));

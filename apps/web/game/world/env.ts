@@ -1,22 +1,26 @@
 import * as THREE from "three";
 import { MAP_SIZE } from "@dropzone/shared";
 import { noiseGLSL } from "./textures";
+import { HAZE, SUN_DIR, THEMES, type Theme } from "./themes";
 
-export const SUN_DIR = new THREE.Vector3(-0.52, 0.5, 0.42).normalize();
-export const HAZE = new THREE.Color("#aeb9b9");
+
 export const time = { value: 0 };
+
+export function paintSky(mat: THREE.ShaderMaterial, t: Theme) {
+  const u = mat.uniforms;
+  u.uZen.value.set(...t.zenith); u.uMid.value.set(...t.middle); u.uCover.value = t.clouds;
+}
 
 export function makeSky() {
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false, fog: false,
-    uniforms: { uTime: time, uSun: { value: SUN_DIR }, uHaze: { value: HAZE }, uClouds: { value: 1 } },
+    uniforms: { uTime: time, uSun: { value: SUN_DIR }, uHaze: { value: HAZE }, uClouds: { value: 1 }, uZen: { value: new THREE.Vector3() }, uMid: { value: new THREE.Vector3() }, uCover: { value: 0.47 } },
     vertexShader: `varying vec3 vD; void main(){ vD = position; vec4 p = projectionMatrix * mat4(mat3(modelViewMatrix)) * vec4(position,1.0); gl_Position = p.xyww; }`,
     fragmentShader: `${noiseGLSL}
-      varying vec3 vD; uniform float uTime, uClouds; uniform vec3 uSun, uHaze;
+      varying vec3 vD; uniform float uTime, uClouds, uCover; uniform vec3 uSun, uHaze, uZen, uMid;
       void main(){
         vec3 d = normalize(vD); float up = max(d.y, 0.0);
-        vec3 zen = vec3(0.105,0.235,0.42), mid = vec3(0.30,0.47,0.62);
-        vec3 c = mix(mid, zen, smoothstep(0.08,0.7,up));
+        vec3 c = mix(uMid, uZen, smoothstep(0.08,0.7,up));
         c = mix(uHaze, c, smoothstep(-0.02,0.24,d.y));
         float s = max(dot(d,uSun),0.0);
         c += vec3(1.0,0.72,0.42)*(pow(s,7.0)*0.20 + pow(s,60.0)*0.28);
@@ -24,7 +28,7 @@ export function makeSky() {
         if (d.y > 0.015 && uClouds > 0.5) {
           vec2 p = d.xz/(d.y+0.10)*1.05 + uTime*0.0035;
           float n = fbm(p*1.25), n2 = fbm(p*1.25 + uSun.xz*0.14);
-          float cov = smoothstep(0.47,0.74,n)*smoothstep(0.015,0.17,d.y);
+          float cov = smoothstep(uCover,uCover+0.27,n)*smoothstep(0.015,0.17,d.y);
           float lit = clamp(0.62 + (n-n2)*3.2, 0.0, 1.0);
           vec3 cl = mix(vec3(0.42,0.46,0.52), vec3(1.0,0.96,0.89), lit) + vec3(1.0,0.75,0.45)*pow(s,6.0)*0.25;
           c = mix(c, cl, cov*0.88);
@@ -34,25 +38,27 @@ export function makeSky() {
         #include <colorspace_fragment>
       }`,
   });
+  paintSky(mat, THEMES.island);
   const m = new THREE.Mesh(new THREE.SphereGeometry(10, 32, 20), mat);
   m.frustumCulled = false;
   m.renderOrder = 5; // after opaque geometry, so hidden sky pixels cost nothing
   return m;
 }
 
-export function makeEnvironment(gl: THREE.WebGLRenderer) {
+export function makeEnvironment(gl: THREE.WebGLRenderer, t: Theme) {
   const scene = new THREE.Scene(), sky = makeSky();
+  paintSky(sky.material as THREE.ShaderMaterial, t);
   (sky.material as THREE.ShaderMaterial).uniforms.uClouds.value = 0;
   scene.add(sky);
-  const ground = new THREE.Mesh(new THREE.CircleGeometry(9, 24), new THREE.MeshBasicMaterial({ color: "#4b4d36" }));
+  const ground = new THREE.Mesh(new THREE.CircleGeometry(9, 24), new THREE.MeshBasicMaterial({ color: new THREE.Color(t.groundLight).multiplyScalar(0.7) }));
   ground.rotation.x = -Math.PI / 2; ground.position.y = -0.6;
   scene.add(ground);
   const pm = new THREE.PMREMGenerator(gl), rt = pm.fromScene(scene, 0.02, 0.1, 30);
-  pm.dispose();
-  return rt.texture;
+  pm.dispose(); sky.geometry.dispose(); (sky.material as THREE.Material).dispose(); ground.geometry.dispose();
+  return rt;
 }
 
-export function makeWater(heightTex: THREE.Texture) {
+export function makeWater(heightTex: THREE.Texture, size: number) {
   const mat = new THREE.ShaderMaterial({
     transparent: true, depthWrite: false,
     uniforms: { uTime: time, uSun: { value: SUN_DIR }, uHaze: { value: HAZE }, uH: { value: heightTex }, uFog: { value: 0.002 } },
@@ -84,7 +90,7 @@ export function makeWater(heightTex: THREE.Texture) {
         #include <colorspace_fragment>
       }`,
   });
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000), mat);
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(size, size), mat);
   m.rotation.x = -Math.PI / 2;
   m.renderOrder = 6;
   return m;

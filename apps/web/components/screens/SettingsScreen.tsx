@@ -30,7 +30,7 @@ export function SettingsForm() {
     <div className="space-y-6">
       <div>
         <Choice<Quality> label="Graphics" value={s.quality ?? "medium"} options={[{ id: "low", name: "Low" }, { id: "medium", name: "Medium" }, { id: "high", name: "High" }]} onChange={(quality) => s.set({ quality })} />
-        <p className="mt-2 text-ash">{inMatch ? "Changing this rebuilds the island and takes a few seconds. You can still be shot." : touch ? "Low is the coolest and longest-lasting. High adds shadows and more grass, and warms the phone up." : "Low removes grass and shadows. High adds dense grass and sharper shadows."}</p>
+        <p className="mt-2 text-ash">{inMatch ? "Changing this rebuilds the map and takes a few seconds. You can still be shot." : touch ? "Low is the coolest and longest-lasting. High adds shadows and more grass, and warms the phone up." : "Low removes short grass and shadows. Medium adds both, with bloom and colour grading. High adds contact shading, sun shafts and denser grass. Tall grass to hide in is the same on every setting."}</p>
       </div>
       {touch && <Choice<30 | 60> label="Frame rate" value={s.mobileFps} options={[{ id: 30, name: "30, saves battery" }, { id: 60, name: "60, smoother" }]} onChange={(mobileFps) => s.set({ mobileFps })} />}
       <Toggle label="Lower resolution when the frame rate drops" on={s.adaptive} onChange={(adaptive) => s.set({ adaptive })} />

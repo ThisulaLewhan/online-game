@@ -1,8 +1,8 @@
 import { input } from "@/game/systems/input";
 import { Client, type Room } from "@colyseus/sdk";
 import {
-  CODE_ALPHABET, CODE_LENGTH, LEAVE_KICKED, ROOM_NAME, SERVER_ERR,
-  type AckMsg, type DamageMsg, type HitMsg, type InvMsg, type MatchSettings, type SpawnMsg, type JoinErrorCode, type KillMsg, type ResultMsg, type RoomInfo, type ShotMsg,
+  CODE_ALPHABET, CODE_LENGTH, LEAVE_KICKED, PROTOCOL, ROOM_NAME, SERVER_ERR,
+  type AckMsg, type DamageMsg, type HitMsg, type InvMsg, type MatchSettings, type SpawnMsg, type JoinErrorCode, type KillMsg, type PickedMsg, type ResultMsg, type RoomInfo, type ShotMsg,
 } from "@dropzone/shared";
 import { useGame, type LobbyInfo } from "@/stores/game";
 import { useSettings } from "@/stores/settings";
@@ -23,8 +23,8 @@ const TOKEN_KEY = "dropzone-session";
 
 /** The parts of the synced state the client reads. Mirrors apps/server/src/schemas/state.ts. */
 export interface NetPlayer {
-  id: string; name: string; slot: number; ready: boolean; connected: boolean; inMatch: boolean; alive: boolean;
-  x: number; y: number; z: number; yaw: number; pitch: number; hp: number; armor: number; weapon: string; flags: number; kills: number;
+  id: string; name: string; slot: number; ready: boolean; loaded: boolean; connected: boolean; inMatch: boolean; alive: boolean;
+  x: number; y: number; z: number; yaw: number; pitch: number; hp: number; armor: number; helmet: number; weapon: string; flags: number; kills: number;
   deaths: number; score: number; team: number; backAt: number; safe: boolean;
 }
 export interface NetLoot { kind: string; n: number; x: number; y: number; z: number }
@@ -46,15 +46,16 @@ export interface NetEvents {
   kill(m: KillMsg): void;
   spawn(m: SpawnMsg): void;
   result(m: ResultMsg): void;
-  picked(m: { kind?: string; why?: string }): void;
+  picked(m: PickedMsg): void;
   reset(): void;
 }
 
-const ERRORS: Record<JoinErrorCode, string> = {
+const ERRORS: Record<JoinErrorCode | "OUTDATED", string> = {
   INVALID: `Room codes are ${CODE_LENGTH} letters and numbers. Check it and try again.`,
   NOT_FOUND: "No room has that code. It may have closed when everyone left.",
   FULL: "That room already has six players.",
   STARTED: "That match has already started. Ask your friends to invite you to the next one.",
+  OUTDATED: "The game server is running a different version from this page. Reload; if that does not help, the server still has to be updated.",
   UNREACHABLE: "Can't reach the game server. It may be waking up, so try again in half a minute.",
 };
 
@@ -70,6 +71,20 @@ class Net {
   get id() { return this.room?.sessionId ?? ""; }
   get isHost() { return !!this.room && this.state?.hostId === this.id; }
   send(type: string, payload?: unknown) { this.room?.send(type, payload as any); }
+
+  /**
+   * Wakes a sleeping server, and finds out early when it runs an older release than the page. The two are deployed
+   * separately, and without this check a stale server just looks like a broken game.
+   */
+  async probe(): Promise<boolean> {
+    try {
+      const r = await fetch(`${SERVER_URL}/health`, { signal: AbortSignal.timeout(20000) });
+      if (!r.ok) return true;
+      const same = ((await r.json()) as { version?: number }).version === PROTOCOL;
+      if (!same) this.fail("OUTDATED");
+      return same;
+    } catch { return true; /* unreachable is reported when joining */ }
+  }
 
   async create(settings: MatchSettings) {
     await this.enter("Creating room", () => this.client.create(ROOM_NAME, { nickname: useSettings.getState().nickname, ...settings }));
@@ -118,6 +133,7 @@ class Net {
     if (g.busy) return;
     g.set({ busy: label, error: null });
     try {
+      if (!(await this.probe())) throw new Refusal("OUTDATED");
       this.bind(await open());
     } catch (e) {
       const code = (e as { code?: number }).code;
@@ -130,7 +146,7 @@ class Net {
       useGame.getState().set({ busy: null });
     }
   }
-  private fail(why: JoinErrorCode) { useGame.getState().set({ error: ERRORS[why] }); }
+  private fail(why: keyof typeof ERRORS) { useGame.getState().set({ error: ERRORS[why] }); }
 
   private bind(room: Room<any, any>) {
     this.clear();
@@ -154,7 +170,7 @@ class Net {
     room.onMessage("kill", (m: KillMsg) => ev()?.kill(m));
     room.onMessage("spawn", (m: SpawnMsg) => ev()?.spawn(m));
     room.onMessage("result", (m: ResultMsg) => ev()?.result(m));
-    room.onMessage("picked", (m: { kind?: string; why?: string }) => ev()?.picked(m));
+    room.onMessage("picked", (m: PickedMsg) => ev()?.picked(m));
     room.onMessage("notice", (t: string) => useGame.getState().toast(t, "bad"));
     room.onMessage("pong", (t: number) => { this.ping = Math.round(performance.now() - t); });
     room.onDrop(() => useGame.getState().set({ link: "dropped" }));
@@ -186,15 +202,15 @@ class Net {
   private syncLobby() {
     const s = this.state;
     if (!s?.players) return;
-    const players = [...s.players.values()].map(({ id, name, slot, ready, connected, team }) => ({ id, name, slot, ready, connected, team }));
-    const { mode, minPlayers, duration, target, respawn, area, weapons, shrink } = s;
-    const lobby: LobbyInfo = { code: s.code, phase: s.phase, mode, minPlayers, duration, target, respawn, area, weapons, shrink, hostId: s.hostId, players };
+    const players = [...s.players.values()].map(({ id, name, slot, ready, connected, loaded, team }) => ({ id, name, slot, ready, connected, loaded, team }));
+    const { map, mode, minPlayers, duration, target, respawn, area, weapons, shrink } = s;
+    const lobby: LobbyInfo = { code: s.code, phase: s.phase, map, mode, minPlayers, duration, target, respawn, area, weapons, shrink, hostId: s.hostId, players };
     const k = JSON.stringify(lobby);
     if (k === this.lobbyKey) return;
     this.lobbyKey = k;
     useGame.getState().set({ lobby });
   }
 }
-class Refusal extends Error { constructor(public why: JoinErrorCode) { super(why); } }
+class Refusal extends Error { constructor(public why: keyof typeof ERRORS) { super(why); } }
 
 export const net = new Net();

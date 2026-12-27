@@ -1,3 +1,4 @@
+import { MAX_HP } from "@dropzone/shared";
 import { schema, t, type SchemaType } from "@colyseus/schema";
 
 /** Everything here is visible to every client in the room. Ammo and inventory are sent privately instead. */
@@ -6,6 +7,8 @@ export const PlayerState = schema({
   name: t.string(),
   slot: t.uint8(),
   ready: t.boolean().default(false),
+  /** their browser has finished building the chosen map */
+  loaded: t.boolean().default(false),
   connected: t.boolean().default(true),
   /** took part in the current match */
   inMatch: t.boolean().default(false),
@@ -15,10 +18,11 @@ export const PlayerState = schema({
   z: t.float32().default(0),
   yaw: t.float32().default(0),
   pitch: t.float32().default(0),
-  hp: t.uint8().default(100),
+  hp: t.uint8().default(MAX_HP),
   armor: t.uint8().default(0),
+  helmet: t.uint8().default(0),
   weapon: t.string().default("fists"),
-  flags: t.uint8().default(0),
+  flags: t.uint16().default(0),
   kills: t.uint8().default(0),
   deaths: t.uint8().default(0),
   /** what the mode ranks by: kills, or guns completed in gun game */
@@ -56,6 +60,7 @@ export const ZoneState = schema({
 export const RoomState = schema({
   code: t.string(),
   phase: t.string().default("lobby"),
+  map: t.string().default("island"),
   mode: t.string().default("classic"),
   duration: t.uint8().default(0),
   target: t.uint8().default(0),

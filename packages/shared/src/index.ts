@@ -5,4 +5,6 @@ export * from "./modes";
 export * from "./zone";
 export * from "./protocol";
 export * from "./map";
+export * from "./maps";
+export * from "./worldgen";
 export * from "./physics";

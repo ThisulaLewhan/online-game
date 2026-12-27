@@ -54,16 +54,16 @@ export function detectQuality(): Quality {
 }
 export const activeQuality = (): Quality => useSettings.getState().quality ?? "medium";
 
-export interface QualitySpec { dpr: number; shadow: number; shadowRange: number; grass: number; grassRange: number; treeNear: number; view: number; antialias: boolean; terrainNormals: boolean; /** pixels per side of ground textures */ tex: number; /** normal maps on buildings, rocks and bark */ normals: boolean; /** frames between shadow updates */ shadowEvery: number }
+export interface QualitySpec { dpr: number; shadow: number; shadowRange: number; grass: number; grassRange: number; treeNear: number; view: number; antialias: boolean; terrainNormals: boolean; /** pixels per side of ground textures */ tex: number; /** normal maps on buildings, rocks and bark */ normals: boolean; /** frames between shadow updates */ shadowEvery: number; /** 0 draws straight to the screen, 1 adds bloom and colour grading, 2 also contact shading and sun shafts */ post: 0 | 1 | 2; /** metres at which furniture and trim disappear */ detail: number }
 export const QUALITY: Record<Quality, QualitySpec> = {
-  low: { dpr: 0.85, shadow: 0, shadowRange: 0, grass: 0, grassRange: 0, treeNear: 28, view: 420, antialias: false, terrainNormals: false, tex: 512, normals: true, shadowEvery: 1 },
-  medium: { dpr: 1, shadow: 1024, shadowRange: 42, grass: 16000, grassRange: 40, treeNear: 55, view: 620, antialias: true, terrainNormals: true, tex: 512, normals: true, shadowEvery: 1 },
-  high: { dpr: 1.5, shadow: 2048, shadowRange: 62, grass: 42000, grassRange: 58, treeNear: 95, view: 800, antialias: true, terrainNormals: true, tex: 512, normals: true, shadowEvery: 1 },
+  low: { dpr: 0.85, shadow: 0, shadowRange: 0, grass: 0, grassRange: 0, treeNear: 28, view: 420, antialias: false, terrainNormals: false, tex: 512, normals: true, shadowEvery: 1, post: 0, detail: 45 },
+  medium: { dpr: 1, shadow: 1024, shadowRange: 42, grass: 16000, grassRange: 40, treeNear: 55, view: 620, antialias: true, terrainNormals: true, tex: 512, normals: true, shadowEvery: 1, post: 1, detail: 75 },
+  high: { dpr: 1.5, shadow: 2048, shadowRange: 62, grass: 42000, grassRange: 58, treeNear: 95, view: 800, antialias: true, terrainNormals: true, tex: 512, normals: true, shadowEvery: 1, post: 2, detail: 120 },
 };
 /** Phones and tablets: small screens hide a lot, and heat is the real limit, so every tier is far lighter. */
 const MOBILE: Record<Quality, QualitySpec> = {
-  low: { dpr: 0.9, shadow: 0, shadowRange: 0, grass: 0, grassRange: 0, treeNear: 12, view: 420, antialias: false, terrainNormals: false, tex: 256, normals: false, shadowEvery: 1 },
-  medium: { dpr: 1.25, shadow: 0, shadowRange: 0, grass: 3000, grassRange: 20, treeNear: 18, view: 420, antialias: true, terrainNormals: false, tex: 512, normals: false, shadowEvery: 1 },
-  high: { dpr: 1.6, shadow: 1024, shadowRange: 24, grass: 7000, grassRange: 26, treeNear: 28, view: 500, antialias: true, terrainNormals: true, tex: 512, normals: true, shadowEvery: 2 },
+  low: { dpr: 0.9, shadow: 0, shadowRange: 0, grass: 0, grassRange: 0, treeNear: 12, view: 420, antialias: false, terrainNormals: false, tex: 256, normals: false, shadowEvery: 1, post: 0, detail: 26 },
+  medium: { dpr: 1.25, shadow: 0, shadowRange: 0, grass: 3000, grassRange: 20, treeNear: 18, view: 420, antialias: true, terrainNormals: false, tex: 512, normals: false, shadowEvery: 1, post: 0, detail: 34 },
+  high: { dpr: 1.6, shadow: 1024, shadowRange: 24, grass: 7000, grassRange: 26, treeNear: 28, view: 500, antialias: true, terrainNormals: true, tex: 512, normals: true, shadowEvery: 2, post: 0, detail: 48 },
 };
 export const qualitySpec = (q: Quality) => (isTouch() ? MOBILE : QUALITY)[q];

@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { Box, Gable, GameMap, MatId, Prop } from "@dropzone/shared";
 import { Geo } from "./geo";
-import type { Textures } from "./textures";
+import type { TexName, Textures } from "./textures";
 
 /** metres covered by one texture repeat */
 const SCALE: Record<MatId, number> = { plaster: 3.2, concrete: 3.4, planks: 1.9, corrugated: 1.7, roof: 2.4, brick: 1.7, metal: 2.2 };
@@ -17,6 +17,13 @@ function quad(b: Buf, v: number[][], n: number[], uv: number[][], shade: number[
   const o = b.p.length / 3;
   v.forEach((q, k) => { b.p.push(...q); b.n.push(...n); b.u.push(...uv[k]); b.c.push(col.r * shade[k], col.g * shade[k], col.b * shade[k]); });
   b.i.push(o, o + 1, o + 2, o, o + 2, o + 3);
+}
+
+/** One quad on the local +z face: painted-on windows of buildings nobody can enter. */
+function pushFlat(buf: Buf, b: Box) {
+  const { hx, hy, hz, c, s } = b, W = (x: number, y: number) => [b.x + x * c + hz * s, b.y + y, b.z - x * s + hz * c], k = 1 / SCALE[b.mat], u = (b.x + b.z) * 0.37;
+  col.set(b.tint).multiplyScalar(LOOK[b.mat].lift);
+  quad(buf, [W(-hx, -hy), W(hx, -hy), W(hx, hy), W(-hx, hy)], [s, 0, c], [[u, 0], [u + hx * 2 * k, 0], [u + hx * 2 * k, hy * 2 * k], [u, hy * 2 * k]], [0.75, 0.75, 1.1, 1.1]);
 }
 
 function pushBox(buf: Buf, b: Box, ground: number) {
@@ -76,43 +83,88 @@ function pushGable(roof: Buf, wall: Buf, under: Buf, g: Gable) {
   }
 }
 
-export function makeStructures(map: GameMap, tex: Textures) {
-  const group = new THREE.Group();
-  const region = (x: number, z: number) => { let best = 0, d = 1e9; map.pois.forEach((p, i) => { const q = Math.hypot(p.x - x, p.z - z); if (q < d) { d = q; best = i; } }); return best; };
-  const bufs = new Map<string, Buf>();
-  const get = (m: MatId, r: number) => { const k = `${m}|${r}`; let b = bufs.get(k); if (!b) bufs.set(k, (b = new Buf())); return b; };
-  for (const b of map.boxes) if (b.vis) pushBox(get(b.mat, region(b.x, b.z)), b, map.height(b.x, b.z));
-  for (const g of map.gables) { const r = region(g.x, g.z); pushGable(get(g.mat, r), get(g.wall, r), get("planks", r), g); }
+/** Which building textures a map needs. */
+export function surfacesOf(map: GameMap): Set<TexName> {
+  const out = new Set<TexName>(["planks"]);
+  for (const b of map.boxes) if (b.vis) out.add(b.mat);
+  for (const g of map.gables) { out.add(g.mat); out.add(g.wall); }
+  if (map.rocks.length) out.add("boulder");
+  if (map.trees.length) out.add("bark");
+  return out;
+}
 
+const AREA = 88;
+/** Furniture and trim that nobody can make out from far away. */
+const SMALL = new Set(["bed", "table", "shelf", "sofa", "barrel"]);
+
+/**
+ * Buildings, cut into squares so whole neighbourhoods behind the camera are skipped. Trim, frames and furniture
+ * live in separate meshes that `update` switches off with distance.
+ */
+export function* makeStructures(map: GameMap, tex: Textures, detailRange: number) {
+  const group = new THREE.Group(), details: { mesh: THREE.Mesh; x: number; z: number; r: number }[] = [];
+  const area = (x: number, z: number) => `${Math.floor((x + 440) / AREA)},${Math.floor((z + 440) / AREA)}`;
+  const bufs = new Map<string, Buf>();
+  const get = (m: MatId, a: string, small = false) => { const k = `${m}|${a}|${small ? 1 : 0}`; let b = bufs.get(k); if (!b) bufs.set(k, (b = new Buf())); return b; };
+  let n = 0;
+  for (const b of map.boxes) {
+    if (!b.vis) continue;
+    if (b.flat) pushFlat(get(b.mat, area(b.x, b.z)), b);
+    else pushBox(get(b.mat, area(b.x, b.z), !b.solid && b.hx * b.hy * b.hz < 0.4), b, map.height(b.x, b.z));
+    if (++n % 6000 === 0) yield;
+  }
+  for (const g of map.gables) { const a = area(g.x, g.z); pushGable(get(g.mat, a), get(g.wall, a), get("planks", a), g); }
+  yield;
+
+  const add = (geo: THREE.BufferGeometry, mat: THREE.Material, small: boolean) => {
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.castShadow = !small; mesh.receiveShadow = true; mesh.matrixAutoUpdate = false;
+    group.add(mesh);
+    if (small) { const s = geo.boundingSphere!; details.push({ mesh, x: s.center.x, z: s.center.z, r: s.radius }); }
+  };
   const mats = new Map<MatId, THREE.MeshStandardMaterial>();
+  /** The photographs are dark and stained. Evening them out lets the paint colour of each building show. */
+  const CLEAN: Partial<Record<MatId, string>> = {
+    plaster: "diffuseColor.rgb = mix(vec3(0.40,0.39,0.37), diffuseColor.rgb*1.2, 0.42);",
+    concrete: "diffuseColor.rgb = mix(vec3(dot(diffuseColor.rgb, vec3(0.3,0.5,0.2)))*vec3(1.03,1.0,0.95), diffuseColor.rgb, 0.3)*1.7+0.02;",
+  };
   const mat = (m: MatId) => {
     let x = mats.get(m);
-    if (!x) mats.set(m, (x = new THREE.MeshStandardMaterial({ map: tex.d[m], normalMap: tex.n[m] ?? null, vertexColors: true, roughness: LOOK[m].rough, metalness: LOOK[m].metal })));
+    if (!x) {
+      mats.set(m, (x = new THREE.MeshStandardMaterial({ map: tex.d[m], normalMap: tex.n[m] ?? null, vertexColors: true, roughness: LOOK[m].rough, metalness: LOOK[m].metal })));
+      const clean = CLEAN[m];
+      if (clean) { x.onBeforeCompile = (s) => { s.fragmentShader = s.fragmentShader.replace("#include <map_fragment>", `#include <map_fragment>\n${clean}`); }; x.customProgramCacheKey = () => `wall-${m}`; }
+    }
     return x;
   };
   for (const [k, b] of bufs) {
-    const m = k.split("|")[0] as MatId, g = new THREE.BufferGeometry();
+    const [m, , small] = k.split("|"), g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.Float32BufferAttribute(b.p, 3));
     g.setAttribute("normal", new THREE.Float32BufferAttribute(b.n, 3));
     g.setAttribute("uv", new THREE.Float32BufferAttribute(b.u, 2));
     g.setAttribute("color", new THREE.Float32BufferAttribute(b.c, 3));
     g.setIndex(b.i);
     g.computeBoundingSphere();
-    const mesh = new THREE.Mesh(g, mat(m));
-    mesh.castShadow = mesh.receiveShadow = true; mesh.matrixAutoUpdate = false;
-    group.add(mesh);
+    add(g, mat(m as MatId), small === "1");
   }
+  yield;
 
-  const paint = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0.08 });
-  map.pois.forEach((_, r) => {
-    const g = new Geo();
-    for (const p of map.props) if (region(p.x, p.z) === r) { g.base.makeRotationY(p.yaw).setPosition(p.x, p.y, p.z); prop(g, p); }
-    if (!g.pos.length) return;
-    const mesh = new THREE.Mesh(g.build(), paint);
-    mesh.castShadow = mesh.receiveShadow = true; mesh.matrixAutoUpdate = false;
-    group.add(mesh);
-  });
-  return group;
+  const paint = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0.08 }), geos = new Map<string, Geo>();
+  for (const p of map.props) {
+    const k = `${area(p.x, p.z)}|${SMALL.has(p.kind) ? 1 : 0}`;
+    let g = geos.get(k); if (!g) geos.set(k, (g = new Geo()));
+    g.base.makeRotationY(p.yaw).setPosition(p.x, p.y, p.z); prop(g, p);
+    if (++n % 60 === 0) yield;
+  }
+  for (const [k, g] of geos) add(g.build(), paint, k.endsWith("1"));
+
+  let lx = 1e9, lz = 1e9;
+  const update = (x: number, z: number) => {
+    if (Math.hypot(x - lx, z - lz) < 4) return;
+    lx = x; lz = z;
+    for (const d of details) d.mesh.visible = Math.hypot(d.x - x, d.z - z) - d.r < detailRange;
+  };
+  return { group, update };
 }
 
 function prop(g: Geo, p: Prop) {
@@ -221,6 +273,36 @@ function prop(g: Geo, p: Prop) {
       g.cyl(0.06, 0.1, 5.8, "#5b5f58", 0, 2.9, 0, 0, 0, 0, 8);
       g.box(1.3, 0.07, 0.07, "#5b5f58", 0.55, 5.75, 0); g.soft(0.6, 0.12, 0.24, "#3f423c", 1.15, 5.68, 0, 0, 0, 0, 0.3); g.box(0.45, 0.02, 0.16, "#efe6c4", 1.15, 5.61, 0);
       break;
-    case "tent": break;
+    case "car": {
+      const c = new THREE.Color(p.size), k = "#1c1d1a", glass = "#1d272b";
+      g.soft(4.15, 0.62, 1.72, c, 0, 0.62, 0, 0, 0, 0, 0.12); g.soft(2.25, 0.62, 1.5, c, 0.2, 1.1, 0, 0, 0, 0, 0.3);
+      g.box(0.05, 0.42, 1.32, glass, -0.86, 1.13, 0, 0, 0, -0.5); g.box(0.05, 0.4, 1.3, glass, 1.26, 1.13, 0, 0, 0, 0.45);
+      for (const z of [-1, 1]) { g.box(0.86, 0.34, 0.03, glass, -0.28, 1.16, z * 0.74); g.box(0.74, 0.34, 0.03, glass, 0.66, 1.16, z * 0.74); g.box(0.1, 0.12, 0.34, "#d6d2c0", -2.03, 0.72, z * 0.58); g.box(0.06, 0.1, 0.3, "#8a2f26", 2.06, 0.74, z * 0.6); }
+      g.box(0.14, 0.16, 1.7, "#4a4d4a", -2.08, 0.44, 0); g.box(0.14, 0.16, 1.7, "#4a4d4a", 2.08, 0.44, 0); g.box(3.4, 0.2, 1.4, k, 0, 0.32, 0);
+      // some have lost a wheel
+      for (const [i, x, z] of [[0, -1.28, 1], [1, 1.28, 1], [2, -1.28, -1], [3, 1.28, -1]]) { if (r(i) < 0.14) continue; g.cyl(0.33, 0.33, 0.24, "#1b1b19", x, 0.33, z * 0.76, Math.PI / 2, 0, 0, 16); g.cyl(0.18, 0.18, 0.26, "#77797a", x, 0.33, z * 0.76, Math.PI / 2, 0, 0, 10); }
+      break;
+    }
+    case "tank": {
+      const c = "#5c6444", d = "#444b34", k = "#23241f";
+      for (const z of [-1.25, 1.25]) {
+        g.soft(6.1, 0.95, 0.62, k, 0, 0.52, z, 0, 0, 0, 0.35); g.box(6.2, 0.07, 0.72, d, 0, 1.06, z);
+        for (let i = 0; i < 6; i++) g.cyl(0.36, 0.36, 0.66, "#585b48", -2.2 + i * 0.88, 0.42, z, Math.PI / 2, 0, 0, 14);
+      }
+      g.box(5.6, 0.62, 2.1, c, 0.1, 0.95, 0, 0, 0, 0, 0.3); g.box(1.3, 0.1, 2.1, c, -2.75, 1.05, 0, 0, 0, 0.42);
+      g.soft(2.9, 0.78, 2.25, c, 0.4, 1.66, 0, 0, 0, 0, 0.3); g.cyl(0.36, 0.4, 0.22, d, 0.8, 2.12, 0.45); g.cyl(0.09, 0.11, 3.9, d, -2.9, 1.76, 0, 0, 0, Math.PI / 2, 12); g.cyl(0.15, 0.15, 0.5, d, -4.6, 1.76, 0, 0, 0, Math.PI / 2, 12);
+      g.box(0.9, 0.3, 1.9, d, 2.25, 1.75, 0); for (const z of [-0.7, 0.7]) g.cyl(0.13, 0.13, 0.5, "#6b4a33", 2.95, 1.2, z, 0, 0, Math.PI / 2, 10);
+      break;
+    }
+    case "logs":
+      for (const [y, z] of [[0.22, -0.6], [0.22, -0.2], [0.22, 0.2], [0.22, 0.6], [0.56, -0.4], [0.56, 0], [0.56, 0.4], [0.9, -0.2], [0.9, 0.2]]) { g.cyl(0.2, 0.21, 4.2 + r(y * 9 + z) * 0.3, "#6d5640", 0, y, z, 0, 0, Math.PI / 2, 10); for (const s of [-1, 1]) g.cyl(0.18, 0.18, 0.02, "#c2a278", s * 2.24, y, z, 0, 0, Math.PI / 2, 10); }
+      for (const x of [-1.5, 1.5]) for (const z of [-0.88, 0.88]) g.box(0.1, 1.2, 0.1, "#7d6244", x, 0.6, z);
+      break;
+    case "sofa": {
+      const c = new THREE.Color(p.size), d = c.clone().multiplyScalar(0.8);
+      g.soft(1.9, 0.36, 0.84, d, 0, 0.24, 0, 0, 0, 0, 0.15); for (const x of [-0.4, 0.4]) g.soft(0.76, 0.18, 0.66, c, x, 0.46, 0.06, 0, 0, 0, 0.3);
+      g.soft(1.9, 0.5, 0.22, c, 0, 0.58, -0.32, -0.12, 0, 0, 0.25); for (const x of [-0.9, 0.9]) g.soft(0.2, 0.36, 0.84, c, x, 0.46, 0, 0, 0, 0, 0.3);
+      break;
+    }
   }
 }

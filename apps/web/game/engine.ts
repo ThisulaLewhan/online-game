@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import {
-  BTN, FLAG, GRID_N, MAP_SIZE, MODE, MODES, PICKUP_RANGE, WEAPONS, byRank, clamp, goalOf, gunLadder, heightOf, lerp, pelletDirs, rayPlayer, shotOrigin, spreadFor, wrapAngle,
-  type FireMsg, type Phase, type WeaponId,
+  BTN, FLAG, GRID_N, MAP_SIZE, MODE, MODES, PICKUP_RANGE, WEAPONS, byRank, clamp, goalOf, gunLadder, heightOf, lerp, loadWorld, pelletDirs, shotOrigin, spreadFor, stanceOf, wrapAngle, MAX_HP,
+  type FireMsg, type MapId, type Phase, type WeaponId,
 } from "@dropzone/shared";
 import { net, type NetPlayer, type NetState } from "@/lib/net";
 import { EMPTY_HUD, useGame, type Hud } from "@/stores/game";
@@ -12,24 +12,31 @@ import { Soldier, type Pose } from "./characters/soldier";
 import { Effects, makeZoneWall } from "./effects/effects";
 import { input } from "./systems/input";
 import { session } from "./systems/session";
-import { HAZE, SUN_DIR, makeEnvironment, makeSky, makeWater, time } from "./world/env";
+import { Post } from "./effects/post";
+import { makeEnvironment, makeSky, makeWater, paintSky, time } from "./world/env";
 import { LootView } from "./world/loot";
-import { makeStructures } from "./world/structures";
-import { makeGrass, makeTerrain } from "./world/terrain";
+import { makeStructures, surfacesOf } from "./world/structures";
+import { makeBeyond, makeGrass, makeTerrain } from "./world/terrain";
 import { groundMask, heightTexture, loadTextures } from "./world/textures";
+import { HAZE, SUN_DIR, THEMES, applyTheme } from "./world/themes";
 import { makeVegetation } from "./world/vegetation";
 
 const V = THREE.Vector3;
 const FOV = 62;
-/** Where the squad stands while waiting in the lobby: open ground south of the fort, facing the afternoon sun. */
-const STAGE = { x: 14, z: 39, yaw: Math.PI * 0.9 };
+/** Everything that belongs to one map and goes away with it. */
+interface Built {
+  id: MapId; group: THREE.Group; env: THREE.WebGLRenderTarget; own: { dispose(): void }[];
+  veg: ReturnType<typeof makeVegetation>; grass: ReturnType<typeof makeGrass> | null; structures: { update(x: number, z: number): void };
+}
 
 export class Engine {
   private q;
   private sun!: THREE.DirectionalLight;
+  private hemi!: THREE.HemisphereLight;
   private sky!: THREE.Mesh;
-  private grass: ReturnType<typeof makeGrass> | null = null;
-  private veg!: ReturnType<typeof makeVegetation>;
+  private built: Built | null = null;
+  private building: MapId | null = null;
+  private post: Post | null = null;
   private loot!: LootView;
   private fx = new Effects();
   private wall = makeZoneWall();
@@ -47,86 +54,169 @@ export class Engine {
   private hudAt = 0; private watch = ""; private frames = 0; private fpsAt = 0; private fps = 60; private slow = 0; private scale = 1; private lastCount = 9; private lastStage = "";
   private aimHit = new V(); private blocked = false;
 
-  constructor(private gl: THREE.WebGLRenderer, private scene: THREE.Scene, private cam: THREE.PerspectiveCamera, quality: Quality) {
+  constructor(private gl: THREE.WebGLRenderer, private scene: THREE.Scene, private cam: THREE.PerspectiveCamera, quality: Quality, private onFail: (e: unknown) => void) {
     this.q = qualitySpec(quality);
   }
 
   async load() {
-    const set = (loaded: number) => useGame.getState().set({ loaded });
-    const breathe = () => new Promise((r) => setTimeout(r, 0));
-    set(0.03); await breathe();
-    const map = session.world.map, { gl, scene, q } = this;
-    set(0.15);
-    const tex = await loadTextures((f) => set(0.15 + f * 0.45), q.tex, q.normals, q.terrainNormals);
-    if (this.dead) return;
-    gl.toneMapping = THREE.ACESFilmicToneMapping; gl.toneMappingExposure = 1.16;
+    const { gl, scene, q } = this;
+    gl.toneMapping = THREE.ACESFilmicToneMapping;
     gl.shadowMap.enabled = q.shadow > 0; gl.shadowMap.type = THREE.PCFShadowMap; gl.shadowMap.autoUpdate = q.shadowEvery === 1;
-    scene.fog = new THREE.FogExp2(HAZE, 0.0021);
-    scene.environment = makeEnvironment(gl); scene.environmentIntensity = 0.8;
-    this.sun = new THREE.DirectionalLight("#ffe2b8", 3.9);
+    // Without this extension there is no high dynamic range target to draw to.
+    if (q.post && gl.extensions.has("EXT_color_buffer_float")) this.post = new Post(gl, q.post === 2, q.antialias ? 4 : 0);
+    scene.fog = new THREE.FogExp2(HAZE, 0.0021); scene.environmentIntensity = 0.8;
+    this.sun = new THREE.DirectionalLight();
     if (q.shadow) {
       const s = this.sun.shadow, r = q.shadowRange;
       this.sun.castShadow = true; s.mapSize.setScalar(q.shadow);
       Object.assign(s.camera, { left: -r, right: r, top: r, bottom: -r, near: 1, far: 260 });
       s.bias = -0.0004; s.normalBias = 0.05; s.camera.updateProjectionMatrix();
     }
-    scene.add(this.sun, this.sun.target, new THREE.HemisphereLight("#b9cbe0", "#6b6446", 0.95));
-    this.sky = makeSky(); scene.add(this.sky);
-    set(0.64); await breathe();
-    const hTex = heightTexture(map, GRID_N), mask = groundMask(map, MAP_SIZE);
-    scene.add(makeTerrain(map, tex, mask, q), makeWater(hTex));
-    set(0.72); await breathe();
-    scene.add(makeStructures(map, tex));
-    set(0.82); await breathe();
-    this.veg = makeVegetation(map, tex, q); scene.add(this.veg.group);
-    if (q.grass) { this.grass = makeGrass(hTex, mask, q.grass, q.grassRange); scene.add(this.grass.mesh); }
-    set(0.9); await breathe();
+    this.hemi = new THREE.HemisphereLight();
+    this.sky = makeSky();
     this.loot = new LootView();
-    scene.add(this.loot.group, this.fx.group, this.wall.mesh);
-    this.menuCamera(0);
-    this.veg.update(this.cam, true);
-    // Warm up every shader now rather than on first sight in a match.
-    const warm = new Soldier(0); scene.add(warm.group);
-    await gl.compileAsync(scene, this.cam).catch(() => {});
-    warm.dispose();
+    scene.add(this.sun, this.sun.target, this.hemi, this.sky, this.loot.group, this.fx.group, this.wall.mesh);
+    await this.loadMap(this.wanted);
     if (this.dead) return;
-    set(1);
     this.ready = true;
     input.onAction = (a) => this.action(a);
     // Two frames so the first visible one is already complete.
     requestAnimationFrame(() => requestAnimationFrame(() => !this.dead && useGame.getState().set({ worldReady: true })));
   }
 
+  /** The map the room is set to, or whichever one is already up. */
+  private get wanted(): MapId { return net.state?.map || this.built?.id || session.mapId; }
+
+  /**
+   * Builds a map next to the one on screen and swaps them when it is complete, pausing between steps so the page
+   * keeps responding. If the host picks yet another map meanwhile, the half-built one is thrown away.
+   */
+  private async loadMap(id: MapId) {
+    const g = useGame.getState(), { gl, scene, q } = this, theme = THEMES[id];
+    const breathe = () => new Promise((r) => setTimeout(r, 0));
+    const step = async (loaded: number) => { g.set({ loaded }); await breathe(); return this.dead || (this.ready && this.wanted !== id); };
+    this.building = id;
+    g.set({ mapLoading: id, loaded: 0 });
+    const group = new THREE.Group(), own: Built["own"] = [];
+    const drop = () => { this.building = null; this.junk(group, own); if (!this.dead) g.set({ mapLoading: null }); };
+    try {
+      const world = await loadWorld(id, (p) => g.set({ loaded: p * 0.3 })), map = world.map;
+      if (await step(0.3)) return drop();
+      const tex = await loadTextures((f) => g.set({ loaded: 0.3 + f * 0.3 }), q.tex, q.normals, q.terrainNormals, surfacesOf(map));
+      if (await step(0.6)) return drop();
+      const hTex = heightTexture(map, GRID_N), mask = groundMask(map, MAP_SIZE, this.touch ? 1024 : 2048);
+      own.push(hTex, mask);
+      group.add(makeTerrain(map, tex, mask, q, theme));
+      if (theme.water) group.add(makeWater(hTex, theme.beyond ? MAP_SIZE : 4000));
+      if (await step(0.68)) return drop();
+      const parts = makeStructures(map, tex, q.detail);
+      let made = parts.next();
+      for (let i = 1; !made.done; made = parts.next(), i++) if (await step(Math.min(0.84, 0.68 + i * 0.015))) return drop();
+      const structures = made.value;
+      group.add(structures.group);
+      const veg = makeVegetation(map, tex, q, theme); group.add(veg.group);
+      if (await step(0.9)) return drop();
+      const grass = q.grass ? makeGrass(hTex, mask, Math.round(q.grass * Math.min(1, theme.blades.density)), q.grassRange, theme) : null;
+      if (grass) group.add(grass.mesh);
+      const env = makeEnvironment(gl, theme); own.push(env);
+
+      // Look of the light first: the hills beyond the map are tinted with the new haze.
+      applyTheme(theme);
+      const beyond = makeBeyond(map, theme); if (beyond) group.add(beyond);
+      if (await step(0.92)) { if (this.built) applyTheme(THEMES[this.built.id]); return drop(); }
+      paintSky(this.sky.material as THREE.ShaderMaterial, theme);
+      gl.toneMappingExposure = theme.exposure;
+      const fog = scene.fog as THREE.FogExp2; fog.color.copy(HAZE); fog.density = theme.fog;
+      this.sun.color.set(theme.sunColor); this.sun.intensity = theme.sunPower;
+      this.hemi.color.set(theme.skyLight); this.hemi.groundColor.set(theme.groundLight); this.hemi.intensity = theme.fill;
+      scene.environment = env.texture;
+      this.post?.theme(theme);
+      const old = this.built;
+      if (old) { scene.remove(old.group); this.junk(old.group, old.own); }
+      this.built = { id, group, env, own, veg, grass, structures };
+      scene.add(group);
+      session.mapId = id;
+      this.clearActors(); this.lastStage = "";
+      this.menuCamera(0);
+      veg.update(this.cam, true); structures.update(this.cam.position.x, this.cam.position.z);
+      // Warm up every shader now rather than on first sight in a match.
+      const warm = new Soldier(0); scene.add(warm.group);
+      gl.setRenderTarget(this.post?.target ?? null);
+      const compiled = gl.compileAsync(scene, this.cam).catch(() => {});
+      gl.setRenderTarget(null);
+      await compiled;
+      warm.dispose();
+      if (this.dead) return;
+      this.building = null;
+      g.set({ loaded: 1, mapReady: id, mapLoading: null });
+    } catch (e) {
+      this.building = null;
+      if (!this.dead) this.onFail(e);
+    }
+  }
+
+  /** Frees what one map put on the graphics card. Textures shared between maps stay cached. */
+  private junk(group: THREE.Object3D, own: Built["own"]) {
+    const mats = new Set<THREE.Material>();
+    group.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      m.geometry.dispose(); mats.add(m.material as THREE.Material);
+      if ((m as THREE.InstancedMesh).isInstancedMesh) (m as THREE.InstancedMesh).dispose();
+    });
+    for (const m of mats) { const t = (m as THREE.MeshStandardMaterial).map; if (t && (t as THREE.DataTexture).isDataTexture) t.dispose(); m.dispose(); }
+    for (const x of own) x.dispose();
+  }
+
+  /** Tells the server which map this browser can play, and starts the next one when the room moves on. */
+  private follow(s: NetState | null, dt: number) {
+    const want = this.wanted;
+    this.settled = want === this.lastWanted ? this.settled + dt : 0; this.lastWanted = want;
+    // Someone flicking through the list should not start a build for every map on the way.
+    if (want !== this.built?.id && !this.building && (this.settled > 0.35 || s?.phase !== "lobby")) void this.loadMap(want);
+    const me = s?.players?.get(net.id);
+    this.told -= dt;
+    if (me && !me.loaded && want === this.built?.id && !this.building && this.told <= 0) { this.told = 1; net.send("loaded", want); }
+  }
+  private lastWanted = ""; private settled = 0; private told = 0;
+
   dispose() {
     this.dead = true; this.ready = false;
     input.onAction = null;
     for (const a of this.actors.values()) a.dispose();
+    if (this.built) { this.scene.remove(this.built.group); this.junk(this.built.group, this.built.own); }
     this.scene.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && !(m as THREE.SkinnedMesh).isSkinnedMesh) m.geometry.dispose(); });
-    this.scene.clear();
-    useGame.getState().set({ worldReady: false, loaded: 0 });
+    this.scene.clear(); this.post?.dispose();
+    useGame.getState().set({ worldReady: false, loaded: 0, mapReady: null, mapLoading: null });
   }
 
   update(rawDt: number, setDpr: (v: number) => void) {
-    if (!this.ready) return;
+    if (!this.ready || !this.built) return;
     const dt = Math.min(rawDt, 0.1);
     time.value += dt;
     this.perf(rawDt, setDpr);
     const s = net.state, me = s?.players?.get(net.id), phase = (s?.phase ?? "lobby") as Phase;
-    const inMatch = !!s && !!me && phase !== "lobby";
+    this.follow(s, dt);
+    // Someone who joined back on another map waits behind the loading screen.
+    const inMatch = !!s && !!me && phase !== "lobby" && s.map === this.built.id;
     if (this.touch) this.target = inMatch && phase !== "ended" && !useGame.getState().paused && !this.steady ? useSettings.getState().mobileFps : 30;
     if (inMatch) this.match(dt, s, me, phase); else if (s?.players && useGame.getState().screen !== "menu" && !useGame.getState().result) this.lobby(dt, s); else { this.clearActors(); this.menuCamera(dt); }
-    this.loot.sync(inMatch ? s.loot : undefined);
+    const c = session.cur;
+    this.loot.sync(inMatch ? s.loot : undefined, inMatch && me.alive ? hand.set(c.x, c.y + heightOf(c.stance) * 0.6, c.z) : null, `${s?.map}${s?.startAt}`);
+    this.loot.update(dt, hand);
     this.wall.update(inMatch ? s.zone : null);
     this.fx.update(dt);
     // shared follow-ups
     this.sky.position.copy(this.cam.position);
     // The box and its contents must move together, so both wait for the same frame.
     if (this.tick++ % this.q.shadowEvery === 0) { this.sunFollow(); if (this.q.shadowEvery > 1) this.gl.shadowMap.needsUpdate = true; }
-    this.veg.update(this.cam);
-    if (this.grass) { this.grass.cam.value.copy(this.cam.position); this.grass.mesh.visible = this.cam.position.y - session.world.map.height(this.cam.position.x, this.cam.position.z) < 45; }
+    const { veg, grass, structures } = this.built;
+    veg.update(this.cam); structures.update(this.cam.position.x, this.cam.position.z);
+    if (grass) { grass.cam.value.copy(this.cam.position); grass.mesh.visible = this.cam.position.y - session.world.map.height(this.cam.position.x, this.cam.position.z) < 45; }
     this.cam.getWorldDirection(tmp);
     const air = session.cur.mode === MODE.FREEFALL ? 1 : session.cur.mode === MODE.CHUTE ? 0.45 : 0;
     sfx.listener(this.cam.position.x, this.cam.position.y, this.cam.position.z, tmp.x, tmp.y, tmp.z, inMatch && phase === "playing" && me.alive ? air : 0);
+    if (this.post) this.post.render(this.scene, this.cam); else this.gl.render(this.scene, this.cam);
   }
 
   /** Shadow box follows the view and snaps to texels so edges do not crawl. */
@@ -152,7 +242,8 @@ export class Engine {
     if (this.fps > goal * 1.25) return; // the limit just changed
     if (!cfg.adaptive) { if (this.scale !== 1) { this.scale = 1; setDpr(max); } return; }
     this.slow = this.fps < goal * 0.75 ? this.slow + 1 : this.fps > goal * 0.94 ? this.slow - 0.25 : this.slow * 0.5;
-    if (this.slow >= 2 && this.scale > 0.56) { this.scale -= 0.15; this.slow = 0; setDpr(max * this.scale); }
+    if (this.slow >= 2 && this.post?.rich) { this.post.rich = false; this.slow = 0; }
+    else if (this.slow >= 2 && this.scale > 0.56) { this.scale -= 0.15; this.slow = 0; setDpr(max * this.scale); }
     // A phone that is still behind, or has heated up, does better at an even 30 than an uneven 40.
     else if (this.slow >= 3 && isTouch()) { this.steady = true; this.slow = 0; }
     else if (this.slow <= -4 && this.scale < 1) { this.scale = Math.min(1, this.scale + 0.15); this.slow = 0; setDpr(max * this.scale); }
@@ -163,15 +254,15 @@ export class Engine {
   private menuT = 0.9;
   private menuCamera(dt: number) {
     this.menuT += dt * 0.018;
-    const a = this.menuT, r = 118;
-    this.cam.position.set(Math.cos(a) * r, 46 + Math.sin(a * 2.3) * 5, Math.sin(a) * r - 15);
+    const a = this.menuT, { x, z, r, y, look } = THEMES[session.mapId].view, off = r * 0.22;
+    this.cam.position.set(x + Math.cos(a) * r, y + Math.sin(a * 2.3) * 4, z + Math.sin(a) * r);
     this.setFov(48);
     // look past the subject so it sits right of the menu
-    this.cam.lookAt(5 + Math.sin(a) * 26, 7, -15 - Math.cos(a) * 26);
+    this.cam.lookAt(x + Math.sin(a) * off, look, z - Math.cos(a) * off);
   }
 
   private lobby(dt: number, s: NetState) {
-    const list = [...s.players.values()].sort((a, b) => a.slot - b.slot), n = list.length, { x, z, yaw } = STAGE;
+    const list = [...s.players.values()].sort((a, b) => a.slot - b.slot), n = list.length, { x, z, yaw } = THEMES[session.mapId].stage;
     const fx = -Math.sin(yaw), fz = -Math.cos(yaw), rx = Math.cos(yaw), rz = -Math.sin(yaw);
     this.syncActors(list.map((p) => p.id), s);
     const kit: WeaponId[] = ["rifle", "shotgun", "smg", "rifle", "pistol", "smg"];
@@ -192,8 +283,8 @@ export class Engine {
       this.cam.lookAt(x, y + 1.0 - far * 0.235, z);
       return;
     }
-    // the lobby panel covers the left, so aim left of the squad
-    const shift = this.cam.aspect > 1.2 ? (this.touch ? 1.75 : 1.25) : 0;
+    // panels cover the left and the lower right, so the squad stands between them
+    const shift = this.cam.aspect > 1.2 ? (this.touch ? 0.9 : 0.35) : 0;
     this.cam.lookAt(x + rx * shift, y + 1.08, z + rz * shift);
   }
 
@@ -213,7 +304,7 @@ export class Engine {
     const p = a.group.position, self = id === net.id, d = p.distanceTo(this.cam.position);
     if (d > 45) return;
     const hard = p.y - session.world.map.height(p.x, p.z) > 0.05, fl = self ? this.selfFlags() : session.sample(id)?.flags ?? 0;
-    if (fl & FLAG.CROUCH) return;
+    if (fl & (FLAG.CROUCH | FLAG.PRONE)) return;
     sfx.step(self ? null : [p.x, p.y, p.z], hard, !!(fl & FLAG.SPRINT));
     if (!hard && fl & FLAG.SPRINT && d < 25) this.fx.dust(p.x, p.y, p.z, 2);
   }
@@ -222,7 +313,7 @@ export class Engine {
 
   private selfFlags() {
     const c = session.cur, b = this.buttons, now = performance.now();
-    return (c.crouch > 0.5 ? FLAG.CROUCH : 0) | (b & BTN.AIM ? FLAG.AIM : 0) | (b & BTN.SPRINT && b & BTN.FWD && !(b & (BTN.AIM | BTN.CROUCH)) ? FLAG.SPRINT : 0) | (c.grounded ? FLAG.GROUND : 0)
+    return (c.stance > 1.5 ? FLAG.PRONE : c.stance > 0.5 ? FLAG.CROUCH : 0) | (c.vault > 0 ? FLAG.VAULT : 0) | (b & BTN.AIM ? FLAG.AIM : 0) | (b & BTN.SPRINT && b & BTN.FWD && !(b & (BTN.AIM | BTN.CROUCH | BTN.PRONE)) ? FLAG.SPRINT : 0) | (c.grounded ? FLAG.GROUND : 0)
       | (session.reloadEnd > now ? FLAG.RELOAD : 0) | (session.healEnd > now ? FLAG.HEAL : 0) | (c.mode === MODE.FREEFALL ? FLAG.FREEFALL : 0) | (c.mode === MODE.CHUTE ? FLAG.CHUTE : 0);
   }
   private buttons = 0;
@@ -240,8 +331,7 @@ export class Engine {
     let k = 1;
     const c0 = session.cur;
     if (alive && play) {
-      this.buttons = input.locked ? input.buttons : 0;
-      if (this.touch && this.buttons & BTN.JUMP) input.touchButtons &= ~BTN.CROUCH;
+      this.buttons = input.locked ? input.buttons : input.stanceBits; // stay down while the menu is open
       if (session.healEnd > now) this.buttons |= BTN.SLOW;
       // holding fire breaks sprint
       if (input.fire && c0.mode === MODE.GROUND) this.buttons &= ~BTN.SPRINT;
@@ -259,7 +349,7 @@ export class Engine {
       if (!p) { actor.group.visible = false; continue; }
       actor.group.visible = true;
       actor.group.position.set(p.x, p.y, p.z);
-      actor.update(dt, { vx: p.vx, vy: p.vy, vz: p.vz, yaw: p.yaw, pitch: p.pitch, flags: p.flags, crouch: this.crouchOf(id, p.flags, dt), weapon: p.weapon, alive: p.alive });
+      actor.update(dt, { vx: p.vx, vy: p.vy, vz: p.vz, yaw: p.yaw, pitch: p.pitch, flags: p.flags, stance: this.ease(id, p.flags, dt), tilt: p.flags & FLAG.PRONE ? session.world.tilt(p, p.yaw) : 0, weapon: p.weapon, alive: p.alive });
     }
 
     this.markAllies(s, ids, me);
@@ -272,7 +362,7 @@ export class Engine {
     }
     const watch = spectating && this.watch ? this.actors.get(this.watch) : null;
     const focus = watch ? watch.group.position : tmp2.set(px, this.stepY, pz);
-    const cr = watch ? 0 : b.crouch, mode = watch ? MODE.GROUND : b.mode;
+    const cr = watch ? this.stances.get(this.watch) ?? 0 : b.stance, mode = watch ? MODE.GROUND : b.mode;
     const w = WEAPONS[this.weapon], full = this.cam.aspect < 1 ? FOV + 14 : FOV, aiming = alive && play && !!(this.buttons & BTN.AIM) && b.mode === MODE.GROUND && w.id !== "fists";
     const scoped = aiming && !!w.scope && session.reloadEnd < now;
     this.scoped = scoped && this.camReal < 0.7;
@@ -288,7 +378,7 @@ export class Engine {
     if (mine) {
       mine.group.position.set(px, this.stepY, pz);
       mine.group.visible = this.camReal > 0.75;
-      mine.update(dt, { vx: b.vx, vy: b.vy, vz: b.vz, yaw: alive ? input.yaw : me.yaw, pitch: input.pitch, flags: this.selfFlags(), crouch: b.crouch, weapon: this.weapon, alive });
+      mine.update(dt, { vx: b.vx, vy: b.vy, vz: b.vz, yaw: alive ? input.yaw : me.yaw, pitch: input.pitch, flags: this.selfFlags(), stance: b.stance, tilt: b.stance > 1 ? session.world.tilt(b, input.yaw) : 0, weapon: this.weapon, alive });
     }
     if (!alive || !play) input.onTarget = false;
     if (alive && play) { this.findAim(s, ids, b); this.shooting(now, w, mine, px, py, pz); }
@@ -308,21 +398,26 @@ export class Engine {
     if (now - this.hudAt > 90) { this.hudAt = now; this.pushHud(s, me, phase, w, aiming, watch ? this.watch : null, g.hud); }
   }
 
-  private crouches = new Map<string, number>();
-  private crouchOf(id: string, flags: number, dt: number) {
-    const v = clamp((this.crouches.get(id) ?? 0) + (flags & FLAG.CROUCH ? 1 : -1) * dt * 7, 0, 1);
-    this.crouches.set(id, v);
-    return v;
+  private stances = new Map<string, number>();
+  /** Others only tell us which stance they are in, so the way between is filled in here. */
+  private ease(id: string, flags: number, dt: number) {
+    const v = this.stances.get(id) ?? 0, d = stanceOf(flags) - v, n = v + Math.sign(d) * Math.min(Math.abs(d), dt * 5);
+    this.stances.set(id, n);
+    return n;
   }
+  /** Lying in tall grass or a bush: no red crosshair and no aim assist gives someone away beyond a few steps. */
+  private unseen(q: { x: number; z: number; flags: number }) { return Math.hypot(q.x - session.cur.x, q.z - session.cur.z) > 8 && session.world.hidden(q, stanceOf(q.flags)); }
 
   private camReal = 3;
-  private placeCamera(dt: number, focus: THREE.Vector3, crouch: number, aiming: boolean, mode: number, gone: boolean, scoped: boolean) {
+  private placeCamera(dt: number, focus: THREE.Vector3, stance: number, aiming: boolean, mode: number, gone: boolean, scoped: boolean) {
     const air = mode !== MODE.GROUND, wantD = air ? 7.5 : gone ? 4.2 : scoped ? 0 : aiming ? 1.35 : 2.75, wantS = air || gone || scoped ? 0 : aiming ? 0.46 : 0.58;
     const r = 1 - Math.exp(-(scoped ? 24 : 11) * dt);
     this.camDist = lerp(this.camDist, wantD, r); this.camSide = lerp(this.camSide, wantS, r);
     const yaw = input.yaw, pitch = clamp(input.pitch + this.recoil, -1.4, 1.4), cp = Math.cos(pitch);
     const dx = -Math.sin(yaw) * cp, dy = Math.sin(pitch), dz = -Math.cos(yaw) * cp, rx = Math.cos(yaw), rz = -Math.sin(yaw);
-    const W = session.world, hy = focus.y + heightOf(crouch) - 0.12 + (air ? 0.6 : 0);
+    const W = session.world, low = clamp(stance - 1, 0, 1), eye = focus.y + heightOf(stance) - 0.12 + (air ? 0.6 : 0);
+    // Lying down, the view sits a little above the shoulder unless something is right overhead.
+    const hy = eye + (low && !scoped ? Math.max(0, W.raycast(focus.x, eye, focus.z, 0, 1, 0, 0.32 * low + 0.15, false) - 0.15) : 0);
     const side = Math.max(0, W.raycast(focus.x, hy, focus.z, rx, 0, rz, this.camSide + 0.22, false) - 0.22);
     const sx = focus.x + rx * side, sz = focus.z + rz * side;
     const d = W.raycast(sx, hy, sz, -dx, -dy, -dz, this.camDist + 0.25) - 0.25;
@@ -373,10 +468,10 @@ export class Engine {
     let best = cone, dy = 0, dp = 0;
     for (const id of ids) {
       if (!this.foe(s, me, id)) continue;
-      const q = session.sample(id); if (!q) continue;
+      const q = session.sample(id); if (!q || this.unseen(q)) continue;
       const x = q.x - c.x, z = q.z - c.z, flat = Math.hypot(x, z);
       if (flat < 2 || flat > Math.min(w.range, w.scope ? 220 : 90)) continue;
-      const tall = heightOf(q.flags & FLAG.CROUCH ? 1 : 0), lo = Math.atan2(q.y + 0.5 - c.y, flat), hi = Math.atan2(q.y + tall - 0.35 - c.y, flat);
+      const tall = heightOf(stanceOf(q.flags)), lo = Math.atan2(q.y + Math.min(0.5, tall * 0.35) - c.y, flat), hi = Math.atan2(q.y + Math.max(tall - 0.35, tall * 0.5) - c.y, flat);
       const yaw = wrapAngle(Math.atan2(-x, -z) - input.yaw), pitch = clamp(input.pitch, lo, hi) - input.pitch, off = Math.hypot(yaw, pitch);
       if (off >= best) continue;
       const y = q.y + tall * 0.7 - c.y, l = Math.hypot(x, y, z);
@@ -401,8 +496,8 @@ export class Engine {
     for (const id of ids) {
       if (!this.foe(s, me, id)) continue;
       const q = session.sample(id); if (!q) continue;
-      const h = rayPlayer({ x: q.x, y: q.y, z: q.z, crouch: q.flags & FLAG.CROUCH ? 1 : 0 }, ox, oy, oz, tmp.x, tmp.y, tmp.z);
-      if (h && h.t < t) { t = h.t; input.onTarget = true; }
+      const h = W.hitPlayer({ x: q.x, y: q.y, z: q.z, yaw: q.yaw, stance: stanceOf(q.flags) }, ox, oy, oz, tmp.x, tmp.y, tmp.z);
+      if (h && h.t < t) { t = h.t; input.onTarget = !this.unseen(q); }
     }
     this.aimHit.set(ox + tmp.x * t, oy + tmp.y * t, oz + tmp.z * t);
     const o = shotOrigin(b, input.yaw), d = tmp2.copy(this.aimHit).sub(tmp3.set(...o)), l = d.length();
@@ -438,20 +533,20 @@ export class Engine {
     const from = mine && mine.group.visible ? mine.muzzleWorld(new V()) : new V(...o).addScaledVector(d, 0.6);
     from.x += px - b.x - session.err.x; from.y += py - b.y - session.err.y; from.z += pz - b.z - session.err.z;
     this.fx.flash(from, BIG.has(w.id) ? 0.6 : 0.34);
-    const spread = spreadFor(w, !!(this.buttons & BTN.AIM), Math.hypot(b.vx, b.vz), b.crouch > 0.5, !b.grounded);
+    const spread = spreadFor(w, !!(this.buttons & BTN.AIM), Math.hypot(b.vx, b.vz), b.stance, !b.grounded);
     for (const [x, y, z] of pelletDirs(w, msg.s, msg.d, spread)) {
       let t = session.world.raycast(o[0], o[1], o[2], x, y, z, w.range), kind = t < w.range ? 1 : 0;
       for (const id of this.actors.keys()) {
         if (id === net.id || !this.foe(net.state!, net.state!.players.get(net.id)!, id)) continue;
         const q = session.sample(id); if (!q?.alive) continue;
-        const h = rayPlayer({ x: q.x, y: q.y, z: q.z, crouch: q.flags & FLAG.CROUCH ? 1 : 0 }, o[0], o[1], o[2], x, y, z);
+        const h = session.world.hitPlayer({ x: q.x, y: q.y, z: q.z, yaw: q.yaw, stance: stanceOf(q.flags) }, o[0], o[1], o[2], x, y, z);
         if (h && h.t < t) { t = h.t; kind = 2; }
       }
       const to = new V(o[0] + x * t, o[1] + y * t, o[2] + z * t);
       this.fx.tracer(from, to);
       if (kind) this.fx.impact(to, from, kind);
     }
-    const kick = w.kick * (b.crouch > 0.5 ? 0.75 : 1);
+    const kick = w.kick * (b.stance > 1.5 ? 0.55 : b.stance > 0.5 ? 0.75 : 1);
     input.pitch = clamp(input.pitch + kick * 0.55, -1.35, 1.35); input.yaw += (Math.random() - 0.5) * kick * 0.7;
     this.recoil += kick * 0.6; this.punch += (Math.random() - 0.5) * kick * 0.6;
   }
@@ -472,7 +567,7 @@ export class Engine {
     else if (a === "slot0" || a === "slot1") { const n = a === "slot0" ? 0 : 1; if (g.inv && g.inv.active !== n) net.send("switch", n); }
     else if (a === "pickup") { if (g.hud.loot) net.send("pickup", g.hud.loot.id); }
     else if (a === "heal") {
-      if (!g.inv?.medkits) g.toast("No med kits", "bad"); else if (me.hp >= 100) g.toast("Health is full"); else net.send("heal");
+      if (!g.inv?.medkits) g.toast("No med kits", "bad"); else if (me.hp >= MAX_HP) g.toast("Health is full"); else net.send("heal");
     }
   }
 
@@ -488,7 +583,7 @@ export class Engine {
         // favour what the player is looking at
         const cx = l.x - this.cam.position.x, cy = l.y + 0.1 - this.cam.position.y, cz = l.z - this.cam.position.z, cl = Math.hypot(cx, cy, cz);
         const score = d * 0.25 + (1 - (cx * tmp.x + cy * tmp.y + cz * tmp.z) / cl) * 9;
-        if (score < best) { best = score; loot = { id, kind: l.kind, n: l.n }; }
+        if (score < best) { best = score; loot = { id, kind: l.kind, n: l.n, y: l.y }; }
       });
     }
     const left = Math.max(0, (z.until - sv) / 1000), closed = z.r < 0.5;
@@ -498,7 +593,7 @@ export class Engine {
       mode: s.mode, goal: goalOf(s), ranks, teams: [s.teamA, s.teamB], safe: me.safe && phase === "playing", onTarget: input.onTarget, scoped: this.scoped,
       timeLeft: !s.endAt ? null : phase === "ended" ? old.timeLeft : Math.max(0, (s.endAt - Math.max(sv, s.startAt)) / 1000),
       back: !me.alive && me.backAt ? Math.max(0, (me.backAt - sv) / 1000) : 0, nextGun: ladder?.[me.score + 1] ? WEAPONS[ladder[me.score + 1]].name : null,
-      hp: (target ?? me).hp, armor: (target ?? me).armor, alive: s.alive, kills: me.kills,
+      hp: (target ?? me).hp, armor: (target ?? me).armor, helmet: (target ?? me).helmet, alive: s.alive, kills: me.kills,
       zoneText: phase === "countdown" ? "Dropping in" : closed ? "Zone closed" : z.shrinking ? "Zone shrinking" : "Zone shrinks in",
       zoneTime: phase === "countdown" ? Math.max(0, (s.startAt - sv) / 1000) : left, shrinking: z.shrinking,
       outside: phase === "playing" && me.alive && b.mode === MODE.GROUND && Math.hypot(x - z.x, zz - z.z) > z.r,
@@ -506,12 +601,12 @@ export class Engine {
       altitude: me.alive && b.mode !== MODE.GROUND ? Math.round(b.y - session.world.map.height(b.x, b.z)) : null,
       heading: ((Math.round((-input.yaw * 180) / Math.PI) % 360) + 360) % 360,
       loot, reload: session.reloadEnd > now ? 1 - (session.reloadEnd - now) / (session.reloadMs || 1) : 0, heal: session.healEnd > now ? 1 - (session.healEnd - now) / 4000 : 0,
-      spread: (Math.tan(spreadFor(w, aiming, Math.hypot(b.vx, b.vz), b.crouch > 0.5, !b.grounded)) / Math.tan((this.fov * Math.PI) / 360)) * (window.innerHeight / 2),
-      blocked: this.blocked, aiming, crouched: !!(this.buttons & BTN.CROUCH), watching: target ? target.name : null, fps: this.fps, ping: net.ping,
+      spread: (Math.tan(spreadFor(w, aiming, Math.hypot(b.vx, b.vz), b.stance, !b.grounded)) / Math.tan((this.fov * Math.PI) / 360)) * (window.innerHeight / 2),
+      blocked: this.blocked, aiming, stance: input.stance, watching: target ? target.name : null, fps: this.fps, ping: net.ping,
     };
     useGame.getState().set({ hud });
   }
 }
-const tmp = new V(), tmp2 = new V(), tmp3 = new V();
+const tmp = new V(), tmp2 = new V(), tmp3 = new V(), hand = new V();
 const BIG = new Set<WeaponId>(["shotgun", "auto12", "sniper", "scout", "magnum"]);
-const STILL: Pose = { vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, flags: FLAG.GROUND, crouch: 0, weapon: "rifle", alive: true };
+const STILL: Pose = { vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, flags: FLAG.GROUND, stance: 0, weapon: "rifle", alive: true };

@@ -2,7 +2,6 @@ import * as THREE from "three";
 
 export type TexName = "grass" | "forest" | "dirt" | "rock" | "sand" | "boulder" | "plaster" | "concrete" | "planks" | "corrugated" | "roof" | "brick" | "metal" | "bark";
 export const TERRAIN_LAYERS: TexName[] = ["grass", "forest", "dirt", "rock", "sand"];
-const SURFACES: TexName[] = ["boulder", "plaster", "concrete", "planks", "corrugated", "roof", "brick", "metal", "bark"];
 
 export interface Textures {
   d: Record<string, THREE.Texture>;
@@ -19,53 +18,56 @@ const image = (url: string) => new Promise<HTMLImageElement>((ok, bad) => {
   i.src = url;
 });
 
-const cache = new Map<string, Promise<Textures>>();
-export function loadTextures(progress: (f: number) => void, size: number, normals: boolean, groundNormals: boolean): Promise<Textures> {
-  const k = `${size}-${normals}-${groundNormals}`;
-  if (!cache.has(k)) cache.set(k, load(progress, size, normals, groundNormals));
-  return cache.get(k)!;
-}
+/** Ground layers are shared by every map. Building surfaces are fetched the first time a map uses them. */
+const arrays = new Map<string, Promise<THREE.DataArrayTexture>>(), surfaces = new Map<string, Promise<THREE.Texture>>();
 
-async function load(progress: (f: number) => void, S: number, normals: boolean, groundNormals: boolean): Promise<Textures> {
+export async function loadTextures(progress: (f: number) => void, S: number, normals: boolean, groundNormals: boolean, names: Iterable<TexName>): Promise<Textures> {
   let done = 0;
-  const total = TERRAIN_LAYERS.length * (groundNormals ? 2 : 1) + SURFACES.length * (normals ? 2 : 1);
-  const get = async (name: string) => { const i = await image(`/textures/${name}.webp`); progress(++done / total); return i; };
-
-  const array = async (suffix: "d" | "n") => {
-    const imgs = await Promise.all(TERRAIN_LAYERS.map((l) => get(`${l}_${suffix}`)));
-    const data = new Uint8Array(S * S * 4 * imgs.length);
-    const cv = document.createElement("canvas"); cv.width = cv.height = S;
-    const cx = cv.getContext("2d", { willReadFrequently: true })!;
-    imgs.forEach((im, i) => { cx.drawImage(im, 0, 0, S, S); data.set(cx.getImageData(0, 0, S, S).data, i * S * S * 4); });
-    const t = new THREE.DataArrayTexture(data, S, S, imgs.length);
-    t.format = THREE.RGBAFormat;
-    t.colorSpace = suffix === "d" ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-    t.wrapS = t.wrapT = THREE.RepeatWrapping;
-    t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter;
-    t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true;
-    return t;
-  };
-  const d: Record<string, THREE.Texture> = {}, n: Record<string, THREE.Texture> = {};
-  const surface = async (name: string) => {
-    for (const [suffix, out] of [["d", d], ["n", n]] as const) {
-      if (suffix === "n" && !normals) continue;
-      const t = new THREE.Texture(await get(`${name}_${suffix}`));
-      t.wrapS = t.wrapT = THREE.RepeatWrapping;
-      t.anisotropy = 4;
-      if (suffix === "d") t.colorSpace = THREE.SRGBColorSpace;
-      t.needsUpdate = true;
-      out[name] = t;
-    }
-  };
-  const [terrainD, terrainN] = await Promise.all([array("d"), groundNormals ? array("n") : null, ...SURFACES.map(surface)]) as [THREE.DataArrayTexture, THREE.DataArrayTexture | null];
-  return { d, n, terrainD, terrainN };
+  const jobs: Promise<unknown>[] = [], track = <T,>(p: Promise<T>) => { jobs.push(p.then(() => progress(++done / jobs.length))); return p; };
+  const terrainD = track(ground("d", S)), terrainN = groundNormals ? track(ground("n", S)) : null;
+  const d: Textures["d"] = {}, n: Textures["n"] = {}, load = [];
+  for (const name of names) {
+    load.push(track(surface(name, "d")).then((t) => { d[name] = t; }));
+    if (normals) load.push(track(surface(name, "n")).then((t) => { n[name] = t; }));
+  }
+  await Promise.all(jobs); await Promise.all(load);
+  return { d, n, terrainD: await terrainD, terrainN: await terrainN };
 }
+
+function remember<T>(store: Map<string, Promise<T>>, k: string, make: () => Promise<T>) {
+  let p = store.get(k);
+  // A failed download must not be remembered, or one hiccup would break the map until the next reload.
+  if (!p) { p = make(); store.set(k, p); p.catch(() => store.delete(k)); }
+  return p;
+}
+const ground = (suffix: "d" | "n", S: number) => remember(arrays, `${suffix}${S}`, async () => {
+  const imgs = await Promise.all(TERRAIN_LAYERS.map((l) => image(`/textures/${l}_${suffix}.webp`)));
+  const data = new Uint8Array(S * S * 4 * imgs.length);
+  const cv = document.createElement("canvas"); cv.width = cv.height = S;
+  const cx = cv.getContext("2d", { willReadFrequently: true })!;
+  imgs.forEach((im, i) => { cx.drawImage(im, 0, 0, S, S); data.set(cx.getImageData(0, 0, S, S).data, i * S * S * 4); });
+  const t = new THREE.DataArrayTexture(data, S, S, imgs.length);
+  t.format = THREE.RGBAFormat;
+  t.colorSpace = suffix === "d" ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter;
+  t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true;
+  return t;
+});
+const surface = (name: string, suffix: "d" | "n") => remember(surfaces, name + suffix, async () => {
+  const t = new THREE.Texture(await image(`/textures/${name}_${suffix}.webp`));
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = 4;
+  if (suffix === "d") t.colorSpace = THREE.SRGBColorSpace;
+  t.needsUpdate = true;
+  return t;
+});
 
 /** Top-down masks. R: road, G: contact shade, B: no grass. */
-export function groundMask(map: import("@dropzone/shared").GameMap, size: number) {
-  const cv = document.createElement("canvas"); cv.width = cv.height = 2048;
-  const c = cv.getContext("2d")!, k = 2048 / size, h = size / 2;
-  c.fillStyle = "#000"; c.fillRect(0, 0, 2048, 2048);
+export function groundMask(map: import("@dropzone/shared").GameMap, size: number, R: number) {
+  const cv = document.createElement("canvas"); cv.width = cv.height = R;
+  const c = cv.getContext("2d")!, k = R / size, h = size / 2;
+  c.fillStyle = "#000"; c.fillRect(0, 0, R, R);
   c.globalCompositeOperation = "lighter";
   c.lineCap = c.lineJoin = "round";
   for (const [w, a] of [[8.5, 0.3], [6.5, 0.35], [4.6, 0.35]]) {
@@ -76,15 +78,18 @@ export function groundMask(map: import("@dropzone/shared").GameMap, size: number
   }
   c.strokeStyle = "rgb(0,0,255)"; c.lineWidth = 5.4 * k;
   for (const r of map.roads) { c.beginPath(); r.forEach(([x, z], i) => (i ? c.lineTo((x + h) * k, (z + h) * k) : c.moveTo((x + h) * k, (z + h) * k))); c.stroke(); }
+  c.strokeStyle = "rgba(255,0,0,0.62)"; c.lineWidth = 1.5 * k;
+  for (const r of map.trails) { c.beginPath(); r.forEach(([x, z], i) => (i ? c.lineTo((x + h) * k, (z + h) * k) : c.moveTo((x + h) * k, (z + h) * k))); c.stroke(); }
+  if (map.id === "urban") for (let i = -5; i < 5; i++) { const p = ((i + 0.5) * 46 + h) * k; c.fillStyle = "rgb(255,0,255)"; c.fillRect(p - 4.6 * k, 0, 9.2 * k, R); c.fillRect(0, p - 4.6 * k, R, 9.2 * k); }
   const blob = (x: number, z: number, r: number, a: number) => {
     const px = (x + h) * k, pz = (z + h) * k, g = c.createRadialGradient(px, pz, 0, px, pz, r * k);
     g.addColorStop(0, `rgba(0,255,0,${a})`); g.addColorStop(1, "rgba(0,255,0,0)");
     c.fillStyle = g; c.fillRect(px - r * k, pz - r * k, r * k * 2, r * k * 2);
   };
-  for (const t of map.trees) blob(t.x, t.z, (t.kind ? 4.2 : 3.2) * t.scale, 0.5);
+  for (const t of map.trees) blob(t.x, t.z, (t.kind === 1 ? 4.2 : 3) * t.scale, 0.5);
   for (const r of map.rocks) blob(r.x, r.z, Math.max(r.sx, r.sz) * 1.7, 0.6);
   for (const b of map.boxes) {
-    if (!b.solid || b.y - b.hy > map.height(b.x, b.z) + 1.2) continue;
+    if (!b.solid || b.soft || b.y - b.hy > map.height(b.x, b.z) + 1.2) continue;
     c.save();
     c.translate((b.x + h) * k, (b.z + h) * k); c.rotate(-b.yaw);
     for (const [g, a] of [[1.1, 0.16], [0.6, 0.2], [0.25, 0.25]]) { c.fillStyle = `rgba(0,255,0,${a})`; c.fillRect((-b.hx - g) * k, (-b.hz - g) * k, (b.hx + g) * 2 * k, (b.hz + g) * 2 * k); }
@@ -105,13 +110,26 @@ export function heightTexture(map: import("@dropzone/shared").GameMap, n: number
 }
 
 /** Leaf-cluster and pine-branch cards, painted once at load. */
-export function foliageTexture(kind: "pine" | "leaf") {
+export function foliageTexture(kind: "pine" | "leaf" | "palm" | "blade") {
   const S = 256, cv = document.createElement("canvas"); cv.width = cv.height = S;
   const c = cv.getContext("2d")!;
   let seed = kind === "pine" ? 3 : 8;
   const r = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
   // Opaque base in leaf colour keeps mip levels from fringing dark.
-  if (kind === "pine") {
+  if (kind === "blade") {
+    // tall grass: root at the bottom edge, seed heads at the top
+    for (let i = 0; i < 120; i++) {
+      const x = 14 + r() * (S - 28), l = S * (0.5 + r() * 0.46), lean = (r() - 0.5) * 70, w = 2.4 + r() * 3, g = 120 + r() * 100;
+      c.fillStyle = `rgb(${g},${g},${g})`; c.beginPath(); c.moveTo(x - w, S); c.quadraticCurveTo(x + lean * 0.2, S - l * 0.6, x + lean, S - l); c.quadraticCurveTo(x + lean * 0.2 + w, S - l * 0.55, x + w, S); c.fill();
+      if (r() < 0.3) { c.strokeStyle = `rgb(${g + 30},${g + 26},${g + 10})`; c.lineWidth = 5; c.beginPath(); c.moveTo(x + lean, S - l); c.lineTo(x + lean * 1.15, S - l - 16); c.stroke(); }
+    }
+  } else if (kind === "palm") {
+    c.strokeStyle = "rgb(120,112,60)"; c.lineWidth = 5; c.beginPath(); c.moveTo(S / 2, S); c.lineTo(S / 2, 8); c.stroke();
+    for (let i = 0; i < 44; i++) for (const s of [-1, 1]) {
+      const t = i / 44, y = S - 14 - t * (S - 30), l = S * 0.44 * Math.sin(Math.PI * (0.16 + t * 0.8)), g = 92 + r() * 60;
+      c.strokeStyle = `rgb(${g * 0.84},${g},${g * 0.46})`; c.lineWidth = 4.2; c.beginPath(); c.moveTo(S / 2, y); c.quadraticCurveTo(S / 2 + s * l * 0.6, y - 10, S / 2 + s * l, y - 34 + r() * 12); c.stroke();
+    }
+  } else if (kind === "pine") {
     const needle = (x: number, y: number, a: number, l: number) => {
       const g = 62 + r() * 58; c.strokeStyle = `rgb(${g * 0.62},${g},${g * 0.5})`; c.lineWidth = 1.7 + r() * 1.3;
       c.beginPath(); c.moveTo(x, y); c.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); c.stroke();
@@ -138,7 +156,7 @@ export function foliageTexture(kind: "pine" | "leaf") {
     }
   }
   const px = c.getImageData(0, 0, S, S), D = px.data;
-  const fill = kind === "pine" ? [48, 74, 38] : [70, 96, 36];
+  const fill = { pine: [48, 74, 38], leaf: [70, 96, 36], palm: [92, 108, 52], blade: [150, 150, 150] }[kind];
   for (let i = 0; i < D.length; i += 4) if (D[i + 3] < 8) { D[i] = fill[0]; D[i + 1] = fill[1]; D[i + 2] = fill[2]; D[i + 3] = 0; }
   // Uploaded as raw data: a canvas would premultiply and lose the colour under transparent texels.
   const t = new THREE.DataTexture(new Uint8Array(D.buffer), S, S, THREE.RGBAFormat);

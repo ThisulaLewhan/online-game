@@ -2,16 +2,17 @@
 
 import { useState } from "react";
 import {
-  AREAS, CLASS_IDS, CLASS_NAMES, DURATIONS, MAX_PLAYERS, MODES, RANDOM_AREA, RESPAWNS, TARGETS, goalOf, gunLadder,
+  CLASS_IDS, CLASS_NAMES, DURATIONS, MAX_PLAYERS, MAPS, MODES, RANDOM_AREA, RESPAWNS, TARGETS, goalOf, gunLadder,
   type GameModeId, type MatchSettings,
 } from "@dropzone/shared";
+import { MapCard } from "../MapPicker";
 import { Choice, SLOT_COLORS } from "../ui";
 
 export const TEAM_COLORS = [SLOT_COLORS[0], SLOT_COLORS[1]];
 const GROUPS: [string, GameModeId[]][] = [
   ["Quick matches, good with three", ["ffa", "killrace", "gungame"]],
   ["More arena modes", ["sniper", "chamber", "survival", "tdm"]],
-  ["Battle royale, whole island", ["classic", "blitz"]],
+  ["Battle royale, whole map", ["classic", "blitz"]],
 ];
 const label = (n: number, none: string) => (n ? String(n) : none);
 
@@ -37,13 +38,14 @@ function ModeList({ value, onPick }: { value: GameModeId; onPick: (m: GameModeId
 }
 
 /** The rules of the next match. The host edits them; everyone else reads the same values from the server. */
-export default function MatchSetup({ value: s, onChange, disabled, startOpen }: { value: MatchSettings; onChange: (p: Partial<MatchSettings>) => void; disabled?: boolean; startOpen?: boolean }) {
+export default function MatchSetup({ value: s, onChange, disabled, startOpen, mapElsewhere }: { value: MatchSettings; onChange: (p: Partial<MatchSettings>) => void; disabled?: boolean; startOpen?: boolean; /** the lobby shows the map next to the squad when there is room */ mapElsewhere?: boolean }) {
   const [open, setOpen] = useState(!!startOpen);
   const m = MODES[s.mode];
   const pick = (mode: GameModeId) => { setOpen(false); if (mode !== s.mode) onChange({ mode }); };
   if (open && !disabled) return <ModeList value={s.mode} onPick={pick} />;
   return (
     <div className="space-y-5">
+      <div className={mapElsewhere ? "hidden tall:block" : ""}><MapCard value={s.map} onPick={disabled ? undefined : (map) => onChange({ map })} /></div>
       <div className="flex items-start gap-3 border-l-4 border-ember bg-steel/70 px-4 py-3">
         <div className="min-w-0 flex-1">
           <p className="font-display text-2xl font-semibold leading-tight" data-testid="mode-name">{m.name}</p>
@@ -63,7 +65,7 @@ export default function MatchSetup({ value: s, onChange, disabled, startOpen }: 
               <label className="block">
                 <span className="mb-2 block text-ash">Location</span>
                 <select className="field" value={s.area} onChange={(e) => onChange({ area: Number(e.target.value) })}>
-                  {AREAS.map((name, i) => <option key={name} value={i}>{name}</option>)}
+                  {MAPS[s.map].areas.map((name, i) => <option key={name} value={i}>{name}</option>)}
                   <option value={RANDOM_AREA}>Random each match</option>
                 </select>
               </label>
@@ -99,7 +101,7 @@ function Facts({ s }: { s: MatchSettings }) {
     else if (m.hasTarget) rows.push([m.teams ? "Team kills to win" : "Kills to win", label(s.target, "No limit")]);
     if (m.respawns) rows.push(["Respawn", `${s.respawn} s`]);
     if (s.mode === "survival") rows.push(["Arena edge", s.shrink ? "Closes in" : "Stays put"]);
-    rows.push(["Location", s.area === RANDOM_AREA ? "Random" : AREAS[s.area]]);
+    rows.push(["Location", s.area === RANDOM_AREA ? "Random" : MAPS[s.map].areas[s.area]]);
   }
   if (m.picksWeapons) rows.push(["Weapons", !off.length ? "All" : `No ${off.map((c) => CLASS_NAMES[c].replace(/^[A-Z](?=[a-z])/, (x) => x.toLowerCase())).join(", ")}`]);
   return (

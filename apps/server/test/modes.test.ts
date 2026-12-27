@@ -1,6 +1,6 @@
 import type { ChildProcess } from "node:child_process";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { ARENA_MIN, WEAPONS, gunLadder, type MatchSettings, type WeaponId } from "@dropzone/shared";
+import { ARENA_MIN, CHAMBER_MELEE, WEAPONS, gunLadder, type MatchSettings, type WeaponId } from "@dropzone/shared";
 import { Bot, sleep, startServer, until } from "./harness";
 
 const REAL = "http://localhost:2604", FAST = "http://localhost:2605";
@@ -35,8 +35,8 @@ const leave = (all: Bot[]) => Promise.all(all.map((b) => b.room.leave()));
 
 it.concurrent("only the host changes settings, and only to valid values", async () => {
   const host = await new Bot(REAL, "Host").create({ mode: "ffa" }), guest = await new Bot(REAL, "Guest").join(host.state.code);
-  const now = () => { const { mode, duration, target, respawn, area, weapons, shrink } = guest.state; return { mode, duration, target, respawn, area, weapons, shrink }; };
-  expect(now()).toEqual({ mode: "ffa", duration: 10, target: 20, respawn: 3, area: 0, weapons: 127, shrink: false });
+  const now = () => { const { map, mode, duration, target, respawn, area, weapons, shrink } = guest.state; return { map, mode, duration, target, respawn, area, weapons, shrink }; };
+  expect(now()).toEqual({ map: "island", mode: "ffa", duration: 10, target: 20, respawn: 3, area: 0, weapons: 127, shrink: false });
   guest.room.send("settings", { duration: 30 });
   host.room.send("settings", { duration: 7, target: -1, respawn: 99, area: 50, weapons: 0, shrink: "yes", mode: "constructor" });
   await sleep(200);
@@ -113,7 +113,7 @@ it.concurrent("one in the chamber: one bullet, one kill, one bullet back", async
   const r = await fight(all, () => { for (const b of all) most = Math.max(most, b.inv?.slots[0]?.mag ?? 0); });
   expect(r.rows[0].score).toBe(5);
   expect(most).toBeLessThanOrEqual(5);
-  for (const b of all) for (const h of b.hits) expect(h.killed || h.dmg === 50).toBe(true);
+  for (const b of all) for (const h of b.hits) expect(h.killed || h.dmg === CHAMBER_MELEE).toBe(true);
   expect(all.every((b) => Object.values(b.inv!.ammo).every((n) => n === 0))).toBe(true);
   await leave(all);
 }, 140000);

@@ -2,15 +2,14 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { Client, type Room } from "@colyseus/sdk";
 import {
-  BTN, INTERP_DELAY_MS, ROOM_NAME, World, buildMap, shotOrigin,
+  BTN, ROOM_NAME, getWorld, shotOrigin,
   type AckMsg, type InputTuple, type InvMsg, type KillMsg, type ResultMsg, type ShotMsg,
 } from "@dropzone/shared";
 
-export const world = new World(buildMap());
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-export async function until(fn: () => unknown, ms = 5000, what = "condition") {
+export async function until(fn: () => unknown, ms = 5000, what: string | (() => string) = "condition") {
   const end = Date.now() + ms;
-  while (!fn()) { if (Date.now() > end) throw new Error(`timed out waiting for ${what}`); await sleep(15); }
+  while (!fn()) { if (Date.now() > end) throw new Error(`timed out waiting for ${typeof what === "string" ? what : what()}`); await sleep(15); }
 }
 
 export async function startServer(port: number, env: Record<string, string> = {}): Promise<ChildProcess> {
@@ -40,6 +39,8 @@ export class Bot {
   left: number | null = null;
   seq = 0;
   private shot = 0;
+  private held = 0;
+  private detour = { until: 0, turn: 0 };
   constructor(public url: string, public name: string) {}
   private bind(r: Room<any, any>) {
     this.room = r;
@@ -57,8 +58,11 @@ export class Bot {
     r.onLeave((c) => (this.left = c));
     return this;
   }
-  async create(o: object = {}) { this.bind(await new Client(this.url).create(ROOM_NAME, { nickname: this.name, ...o })); await until(() => this.me); return this; }
-  async join(code: string) { this.bind(await new Client(this.url).joinById(code, { nickname: this.name })); await until(() => this.me); return this; }
+  async create(o: object = {}) { this.bind(await new Client(this.url).create(ROOM_NAME, { nickname: this.name, ...o })); await until(() => this.me); this.loaded(); return this; }
+  async join(code: string) { this.bind(await new Client(this.url).joinById(code, { nickname: this.name })); await until(() => this.me); this.loaded(); return this; }
+  /** Tells the server this client has the chosen map ready, as the page does. */
+  loaded() { this.room.send("loaded", this.state.map); }
+  get world() { return getWorld(this.state.map); }
   get state() { return this.room.state; }
   get me() { return this.state?.players?.get(this.room.sessionId); }
   get others(): any[] { return [...this.state.players.values()].filter((p: any) => p.id !== this.room.sessionId); }
@@ -69,7 +73,7 @@ export class Bot {
   }
   shootAt(x: number, y: number, z: number) {
     const a = this.ack!, yaw = Math.atan2(-(x - a.x), -(z - a.z));
-    const o = shotOrigin({ x: a.x, y: a.y, z: a.z, crouch: a.c }, yaw);
+    const o = shotOrigin({ x: a.x, y: a.y, z: a.z, stance: a.c }, yaw);
     const d = [x - o[0], y - o[1], z - o[2]], l = Math.hypot(...(d as [number, number, number]));
     this.room.send("fire", { s: ++this.shot, yaw, pitch: 0, d: d.map((v) => v / l), t: this.state.time });
   }
@@ -81,13 +85,19 @@ export class Bot {
     if (a.m !== 0 || !foes.length) { this.input(Math.hypot(meet[0] - a.x, meet[1] - a.z) > 3 ? BTN.FWD : 0, Math.atan2(-(meet[0] - a.x), -(meet[1] - a.z))); return; }
     const f = foes.sort((p, q) => Math.hypot(p.x - a.x, p.z - a.z) - Math.hypot(q.x - a.x, q.z - a.z))[0];
     const yaw = Math.atan2(-(f.x - a.x), -(f.z - a.z)), dist = Math.hypot(f.x - a.x, f.z - a.z);
-    const o = shotOrigin({ x: a.x, y: a.y, z: a.z, crouch: 0 }, yaw), ty = f.y + 1.1;
+    const o = shotOrigin({ x: a.x, y: a.y, z: a.z, stance: 0 }, yaw), ty = f.y + 1.1;
     const d = [f.x - o[0], ty - o[1], f.z - o[2]], l = Math.hypot(d[0], d[1], d[2]);
-    const clear = world.raycast(o[0], o[1], o[2], d[0] / l, d[1] / l, d[2] / l, l) >= l - 0.4;
-    const stuck = Math.hypot(a.vx, a.vz) < 0.8, wob = Math.floor(Date.now() / 900 + this.name.length) % 2 ? BTN.LEFT : BTN.RIGHT;
+    const clear = this.world.raycast(o[0], o[1], o[2], d[0] / l, d[1] / l, d[2] / l, l) >= l - 0.4;
     const slot = this.inv?.slots[this.inv.active];
     if (slot && slot.mag === 0 && !this.inv!.reload) this.room.send("reload");
     if (clear && dist < (slot ? 45 : 1.8)) { this.input(BTN.AIM, yaw); this.shootAt(f.x, ty, f.z); }
-    else this.input(BTN.FWD | BTN.SPRINT | (stuck ? BTN.JUMP | wob : 0), yaw);
+    else this.walk(yaw);
+  }
+  /** Runs that way. Held up by a wall for half a second, it follows the wall for a while, then tries again. */
+  walk(yaw: number) {
+    const a = this.ack!, now = Date.now(), stuck = Math.hypot(a.vx, a.vz) < 0.8;
+    this.held = stuck ? this.held + 1 : Math.max(0, this.held - 0.5);
+    if (this.held > 15 && now > this.detour.until) { this.held = 0; this.detour = { until: now + 900 + Math.random() * 2600, turn: (Math.random() < 0.5 ? -1 : 1) * (1.3 + Math.random() * 0.7) }; }
+    this.input(BTN.FWD | BTN.SPRINT | (stuck ? BTN.JUMP : 0), yaw + (now < this.detour.until ? this.detour.turn : 0));
   }
 }

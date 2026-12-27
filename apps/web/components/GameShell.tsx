@@ -2,10 +2,11 @@
 
 import dynamic from "next/dynamic";
 import { useEffect, useState } from "react";
-import { MAX_PLAYERS } from "@dropzone/shared";
-import { net, SERVER_URL } from "@/lib/net";
+import { MAPS } from "@dropzone/shared";
+import { net } from "@/lib/net";
 import { useGame } from "@/stores/game";
 import { detectQuality, useSettings } from "@/stores/settings";
+import { MapImage } from "./MapPicker";
 import Hud from "./hud/Hud";
 import CreateRoom from "./screens/CreateRoom";
 import HowToPlay from "./screens/HowToPlay";
@@ -28,7 +29,7 @@ export default function GameShell({ inviteCode }: { inviteCode?: string }) {
   useEffect(() => {
     if (!useSettings.getState().quality) useSettings.getState().set({ quality: detectQuality() });
     // Free hosting tiers sleep; poke the server now so it is awake by the time someone hits Create.
-    fetch(`${SERVER_URL}/health`).catch(() => {});
+    void net.probe();
     void net.resume().then((back) => {
       if (!back && inviteCode) useGame.getState().set({ invite: inviteCode, screen: "join" });
       setBooted(true);
@@ -56,21 +57,27 @@ export default function GameShell({ inviteCode }: { inviteCode?: string }) {
   );
 }
 
+/** Covers the first load, and a map change that catches someone after the match has begun. */
 function Loading() {
-  const ready = useGame((s) => s.worldReady);
-  const loaded = useGame((s) => s.loaded);
+  const mapLoading = useGame((s) => s.mapLoading), ready = useGame((s) => s.mapReady);
+  const want = useGame((s) => s.lobby?.map), playing = useGame((s) => !!s.lobby && s.lobby.phase !== "lobby");
+  const up = useGame((s) => s.worldReady) && !(playing && want !== ready);
+  const loaded = useGame((s) => s.loaded), map = mapLoading ?? want ?? ready ?? "island";
   const [gone, setGone] = useState(false);
   useEffect(() => {
-    if (!ready) { setGone(false); return; }
+    if (!up) { setGone(false); return; }
     const t = setTimeout(() => setGone(true), 600);
     return () => clearTimeout(t);
-  }, [ready]);
-  if (gone) return null;
+  }, [up]);
+  if (gone && up) return null;
   return (
-    <div className={`absolute inset-0 z-50 flex flex-col justify-end bg-ink p-10 transition-opacity duration-500 ${ready ? "pointer-events-none opacity-0" : ""}`} role="status">
-      <p className="font-stencil text-7xl leading-none">DROPZONE</p>
-      <p className="mt-3 text-ash">Building the island for {MAX_PLAYERS} players</p>
-      <div className="mt-5 h-1 w-full max-w-lg bg-steel"><div className="h-full bg-ember transition-[width] duration-200" style={{ width: `${Math.round(loaded * 100)}%` }} /></div>
+    <div className={`absolute inset-0 z-50 flex flex-col justify-end bg-ink transition-opacity duration-500 ${up ? "pointer-events-none opacity-0" : ""}`} role="status" data-testid="loading">
+      <MapImage id={map} className="absolute inset-0 size-full" />
+      <div className="relative bg-ink/85 p-10 touch:py-5 touch:pl-[calc(var(--sl)+20px)] touch:pr-5">
+        <p className="font-stencil text-7xl leading-none touch:text-5xl">{MAPS[map].name}</p>
+        <p className="mt-3 max-w-2xl text-lg leading-snug">{MAPS[map].blurb}</p>
+        <div className="mt-5 flex items-center gap-4"><div className="h-1.5 w-full max-w-xl bg-steel"><div className="h-full bg-ember transition-[width] duration-200" style={{ width: `${Math.round(loaded * 100)}%` }} /></div><span className="font-display text-xl font-semibold tabular-nums">{Math.round(loaded * 100)}%</span></div>
+      </div>
     </div>
   );
 }

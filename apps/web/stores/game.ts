@@ -1,9 +1,10 @@
 import { create } from "zustand";
-import type { GameModeId, InvMsg, KillMsg, MatchSettings, Phase, ResultMsg } from "@dropzone/shared";
+import { MAX_HP } from "@dropzone/shared";
+import type { GameModeId, InvMsg, KillMsg, MapId, MatchSettings, Phase, ResultMsg } from "@dropzone/shared";
 
 export type Screen = "menu" | "create" | "join" | "howto" | "settings" | "lobby" | "game";
 
-export interface LobbyPlayer { id: string; name: string; slot: number; ready: boolean; connected: boolean; team: number }
+export interface LobbyPlayer { id: string; name: string; slot: number; ready: boolean; connected: boolean; loaded: boolean; team: number }
 export interface LobbyInfo extends MatchSettings { code: string; phase: Phase; hostId: string; players: LobbyPlayer[] }
 
 export interface Rank { id: string; name: string; slot: number; team: number; score: number; kills: number; deaths: number; alive: boolean }
@@ -18,12 +19,12 @@ export interface Hud {
   back: number;
   safe: boolean; onTarget: boolean; scoped: boolean;
   nextGun: string | null;
-  hp: number; armor: number; alive: number; kills: number;
+  hp: number; armor: number; helmet: number; alive: number; kills: number;
   zoneText: string; zoneTime: number; shrinking: boolean; outside: boolean;
   elapsed: number; altitude: number | null; heading: number;
-  loot: { id: string; kind: string; n: number } | null;
+  loot: { id: string; kind: string; n: number; y: number } | null;
   reload: number; heal: number;
-  spread: number; blocked: boolean; aiming: boolean; crouched: boolean;
+  spread: number; blocked: boolean; aiming: boolean; stance: 0 | 1 | 2;
   watching: string | null; fps: number; ping: number;
 }
 export interface Feed extends KillMsg { key: number }
@@ -35,6 +36,9 @@ interface GameStore {
   back: Screen;
   loaded: number;
   worldReady: boolean;
+  /** the map this browser has ready, and the one it is building */
+  mapReady: MapId | null;
+  mapLoading: MapId | null;
   busy: string | null;
   error: string | null;
   invite: string | null;
@@ -45,6 +49,8 @@ interface GameStore {
   inv: InvMsg | null;
   feed: Feed[];
   toasts: Toast[];
+  /** items just picked up */
+  taken: { key: number; kind: string; n: number }[];
   result: ResultMsg | null;
   paused: boolean;
   mapOpen: boolean;
@@ -60,15 +66,15 @@ interface GameStore {
 
 export const EMPTY_HUD: Hud = {
   mode: "classic", timeLeft: null, goal: 0, ranks: [], teams: [0, 0], back: 0, safe: false, onTarget: false, scoped: false, nextGun: null,
-  hp: 100, armor: 0, alive: 0, kills: 0, zoneText: "", zoneTime: 0, shrinking: false, outside: false, elapsed: 0, altitude: null, heading: 0,
-  loot: null, reload: 0, heal: 0, spread: 0, blocked: false, aiming: false, crouched: false, watching: null, fps: 0, ping: 0,
+  hp: MAX_HP, armor: 0, helmet: 0, alive: 0, kills: 0, zoneText: "", zoneTime: 0, shrinking: false, outside: false, elapsed: 0, altitude: null, heading: 0,
+  loot: null, reload: 0, heal: 0, spread: 0, blocked: false, aiming: false, stance: 0, watching: null, fps: 0, ping: 0,
 };
 let key = 1;
 export const nextKey = () => key++;
 
 export const useGame = create<GameStore>()((set, get) => ({
-  screen: "menu", back: "menu", loaded: 0, worldReady: false, busy: null, error: null, invite: null, me: null, lobby: null, link: "ok",
-  hud: EMPTY_HUD, inv: null, feed: [], toasts: [], result: null, paused: false, mapOpen: false, board: false, dead: null, hit: null, hurt: null,
+  screen: "menu", back: "menu", loaded: 0, worldReady: false, mapReady: null, mapLoading: null, busy: null, error: null, invite: null, me: null, lobby: null, link: "ok",
+  hud: EMPTY_HUD, inv: null, feed: [], toasts: [], taken: [], result: null, paused: false, mapOpen: false, board: false, dead: null, hit: null, hurt: null,
   set: (p) => set(p),
   go: (screen) => {
     const cur = get().screen;

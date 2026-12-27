@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { AREAS, MAX_PLAYERS, defaultSettings, mergeSettings, type MatchSettings } from "@dropzone/shared";
+import { MAX_PLAYERS, defaultSettings, mergeSettings, type MatchSettings } from "@dropzone/shared";
 import { enterGameView } from "@/lib/device";
 import { net } from "@/lib/net";
 import { useGame } from "@/stores/game";
@@ -18,7 +18,7 @@ export default function CreateRoom() {
     <Sheet title="Create room" onBack={() => go("menu")}>
       <div className="space-y-7 touch:space-y-5">
         <NameField />
-        <MatchSetup value={rules} onChange={(p) => setRules((r) => mergeSettings(r, p, AREAS.length))} startOpen />
+        <MatchSetup value={rules} onChange={(p) => setRules((r) => mergeSettings(r, p))} startOpen />
         <p className="text-ash">{rules.minPlayers === 1 ? "You can start alone to practise." : `Rooms hold ${MAX_PLAYERS}. All of this can be changed in the lobby.`}</p>
         <ErrorLine />
         <Btn main className="h-14 w-full text-2xl" disabled={!!busy || !named} onClick={() => { void enterGameView(); void net.create(rules); }}>{busy ?? "Create room"}</Btn>

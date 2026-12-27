@@ -1,5 +1,5 @@
 import {
-  CROUCH_HEIGHT, DROP_HEIGHT, MAX_HP, PLAYER_RADIUS, STAND_HEIGHT, STEP_DT, STEP_HEIGHT, WORLD_RADIUS,
+  CROUCH_HEIGHT, DROP_HEIGHT, MAX_HP, PLAYER_RADIUS, PRONE_HEIGHT, STAND_HEIGHT, STEP_DT, STEP_HEIGHT,
 } from "./constants";
 import type { Box, Cyl, GameMap } from "./map";
 import { BTN } from "./protocol";
@@ -7,7 +7,11 @@ import { clamp } from "./rng";
 
 export const MODE = { GROUND: 0, FREEFALL: 1, CHUTE: 2 } as const;
 const GRAVITY = 18;
-const JUMP_V = 6.3;
+const JUMP_V = 6.5;
+/** Highest edge a player can climb over, from the ground and in the middle of a jump. */
+const VAULT_MAX = 1.42, VAULT_AIR = 0.7, VAULT_S = 0.6;
+/** Pause between landing and the next jump, so holding the key does not bounce. */
+const JUMP_PAUSE = 0.14;
 /** Water is waist deep at most: nobody drowns, they just wade. */
 const WADE_FLOOR = -1.15;
 export const CHUTE_ALT = 48;
@@ -17,16 +21,20 @@ export interface MoveState {
   vx: number; vy: number; vz: number;
   grounded: boolean;
   mode: number;
-  /** 0 standing, 1 crouched */
-  crouch: number;
+  /** 0 standing, 1 crouched, 2 prone, with everything in between while changing */
+  stance: number;
+  /** seconds left of climbing over something */
+  vault: number;
+  /** seconds until the next jump is allowed */
+  cool: number;
   /** downward speed at the last touchdown, consumed by the server for fall damage */
   impact: number;
 }
 
 export const newMoveState = (x: number, y: number, z: number, mode: number = MODE.GROUND): MoveState => ({
-  x, y, z, vx: 0, vy: 0, vz: 0, grounded: false, mode, crouch: 0, impact: 0,
+  x, y, z, vx: 0, vy: 0, vz: 0, grounded: false, mode, stance: 0, vault: 0, cool: 0, impact: 0,
 });
-export const heightOf = (crouch: number) => STAND_HEIGHT + (CROUCH_HEIGHT - STAND_HEIGHT) * crouch;
+export const heightOf = (stance: number) => (stance <= 1 ? STAND_HEIGHT + (CROUCH_HEIGHT - STAND_HEIGHT) * stance : CROUCH_HEIGHT + (PRONE_HEIGHT - CROUCH_HEIGHT) * (stance - 1));
 
 const CELL = 8, SIDE = 80, OFF = (CELL * SIDE) / 2;
 
@@ -37,6 +45,7 @@ export class World {
   private stampB: Int32Array;
   private stampC: Int32Array;
   private stamp = 0;
+  private cover = new Map<number, [number, number, number, number][]>();
   readonly boxes: Box[];
   readonly cyls: Cyl[];
 
@@ -59,10 +68,16 @@ export class World {
     this.cylCells = cc.map((a) => Int32Array.from(a));
     this.stampB = new Int32Array(this.boxes.length);
     this.stampC = new Int32Array(this.cyls.length);
+    const hide = (x: number, z: number, r: number, from: number) => { const k = this.cell(x, z), l = this.cover.get(k); if (l) l.push([x, z, r, from]); else this.cover.set(k, [[x, z, r, from]]); };
+    for (const b of map.bushes) hide(b.x, b.z, b.scale * 0.95, 0.7);
+    for (const t of map.tall) hide(t.x, t.z, 1, 1.5);
   }
 
   private ci(v: number) { return clamp(Math.floor((v + OFF) / CELL), 0, SIDE - 1); }
   private cell(x: number, z: number) { return this.ci(z) * SIDE + this.ci(x); }
+
+  /** Indices of the boxes that can touch a player standing here. */
+  near(x: number, z: number) { return this.boxCells[this.cell(x, z)]; }
 
   /** Highest surface at or below `maxY` under a small footprint. */
   groundAt(x: number, z: number, maxY: number, foot = 0.22) {
@@ -81,6 +96,62 @@ export class World {
       if (dx * dx + dz * dz < r * r) g = c.y1;
     }
     return g;
+  }
+
+  /** True when a box fills any part of a standing cylinder. */
+  private blocked(x: number, z: number, r: number, lo: number, hi: number) {
+    for (const i of this.boxCells[this.cell(x, z)]) {
+      const b = this.boxes[i];
+      if (b.y + b.hy <= lo || b.y - b.hy >= hi) continue;
+      const dx = x - b.x, dz = z - b.z, ex = Math.max(0, Math.abs(dx * b.c - dz * b.s) - b.hx), ez = Math.max(0, Math.abs(dx * b.s + dz * b.c) - b.hz);
+      if (ex * ex + ez * ez < r * r) return true;
+    }
+    return false;
+  }
+
+  /** Height of something ahead that can be climbed over or through, or null. */
+  private ledge(s: MoveState, wx: number, wz: number): number | null {
+    const own = this.groundAt(s.x, s.z, s.y + 0.1), max = s.y + (s.grounded ? VAULT_MAX : VAULT_AIR);
+    for (const d of [0.45, 0.65, 0.85]) {
+      const x = s.x + wx * d, z = s.z + wz * d, top = this.groundAt(x, z, max, 0.1);
+      if (top - own <= STEP_HEIGHT || top <= this.map.height(x, z) + 0.05 || top < s.y - 0.35) continue;
+      if (!this.blocked(x, z, 0.3, top + 0.05, top + CROUCH_HEIGHT)) return top;
+    }
+    return null;
+  }
+
+  /** How far a body lying along `yaw` tips to follow the ground, in radians. */
+  tilt(p: { x: number; y: number; z: number }, yaw: number) {
+    const fx = -Math.sin(yaw), fz = -Math.cos(yaw), m = p.y + 0.5;
+    const a = this.groundAt(p.x + fx * 0.5, p.z + fz * 0.5, m, 0.05), b = this.groundAt(p.x - fx * 0.9, p.z - fz * 0.9, m, 0.05);
+    return clamp(Math.atan2(clamp(a, p.y - 0.5, m) - clamp(b, p.y - 0.8, m), 1.4), -0.6, 0.6);
+  }
+
+  /** Low enough inside a bush or tall grass to be hard to see. It never makes anyone invisible: it only withholds aiming help. */
+  hidden(p: { x: number; z: number }, stance: number) {
+    if (stance < 0.7) return false;
+    for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++)
+      for (const [x, z, r, from] of this.cover.get(this.cell(p.x + dx * 1.5, p.z + dz * 1.5)) ?? []) if (stance >= from && Math.hypot(x - p.x, z - p.z) < r) return true;
+    return false;
+  }
+
+  /** Ray against a player standing in this world. */
+  hitPlayer(p: Target, ox: number, oy: number, oz: number, dx: number, dy: number, dz: number) {
+    return rayPlayer(p, ox, oy, oz, dx, dy, dz, p.stance > 1.5 ? this.tilt(p, p.yaw) : 0);
+  }
+
+  /** Someone lying down also needs room for their head. The body is resolved last, so it always wins. */
+  private pushHead(s: MoveState, yaw: number) {
+    const reach = 0.5 * (s.stance - 1), hx = s.x - Math.sin(yaw) * reach, hz = s.z - Math.cos(yaw) * reach, R = 0.2, lo = s.y + STEP_HEIGHT, hi = s.y + PRONE_HEIGHT;
+    for (const i of this.boxCells[this.cell(hx, hz)]) {
+      const b = this.boxes[i];
+      if (b.y + b.hy <= lo || b.y - b.hy >= hi) continue;
+      const dx = hx - b.x, dz = hz - b.z, lx = dx * b.c - dz * b.s, lz = dx * b.s + dz * b.c;
+      const px = b.hx + R - Math.abs(lx), pz = b.hz + R - Math.abs(lz);
+      if (px <= 0 || pz <= 0) continue;
+      const ex = px < pz ? Math.sign(lx) || 1 : 0, ez = px < pz ? 0 : Math.sign(lz) || 1;
+      this.slide(s, ex * b.c + ez * b.s, -ex * b.s + ez * b.c, Math.min(px < pz ? px : pz, 0.06));
+    }
   }
 
   private pushOut(s: MoveState, h: number) {
@@ -150,15 +221,20 @@ export class World {
     if (s.mode === MODE.FREEFALL) { speed = 17; accel = 14; }
     else if (s.mode === MODE.CHUTE) { speed = 9.5; accel = 9; }
     else {
-      const aim = buttons & BTN.AIM, crouching = buttons & BTN.CROUCH;
+      const aim = buttons & BTN.AIM, want = buttons & BTN.PRONE ? 2 : buttons & BTN.CROUCH ? 1 : 0;
       speed = 4.3;
-      if (buttons & BTN.SPRINT && f > 0 && !aim && !crouching) speed = 6.7;
-      if (crouching) speed = 2.3;
+      if (buttons & BTN.SPRINT && f > 0 && !aim && !want && s.stance < 0.5) speed = 6.7;
+      // Speed follows the body, not the button, so standing up does not start with a dash.
+      if (want || s.stance > 0.5) speed = Math.max(want, s.stance) > 1.4 ? 1.1 : 2.3;
       if (aim) speed = Math.min(speed, 2.7);
       if (buttons & BTN.SLOW) speed = Math.min(speed, 1.9);
       if (s.y < -0.35) speed *= 0.55;
-      accel = s.grounded ? (wl > 0 ? 38 : 46) : 9;
-      s.crouch = clamp(s.crouch + (crouching && s.grounded ? 1 : -1) * dt * 7, 0, 1);
+      accel = s.grounded ? (wl > 0 ? 38 : 46) : 11;
+      if (s.vault > 0) { speed = 3.7; accel = 60; }
+      const goal = s.vault > 0 ? Math.min(1, Math.max(want, 1)) : want, rate = (s.vault > 0 ? 14 : Math.max(goal, s.stance) > 1 ? 3 : 6) * dt;
+      const next = goal > s.stance ? Math.min(goal, s.stance + rate) : Math.max(goal, s.stance - rate);
+      // Nobody stands up into a ceiling: they stay low until there is room.
+      if (next >= s.stance || !this.blocked(s.x, s.z, PLAYER_RADIUS * 0.97, s.y + heightOf(s.stance) - 0.01, s.y + heightOf(next))) s.stance = next;
     }
     const dvx = wx * speed - s.vx, dvz = wz * speed - s.vz, dv = Math.hypot(dvx, dvz), mx = accel * dt;
     const k = dv > mx ? mx / dv : 1;
@@ -177,13 +253,17 @@ export class World {
 
     s.x += s.vx * dt; s.z += s.vz * dt;
     const d = Math.hypot(s.x, s.z);
-    if (d > WORLD_RADIUS) { s.x *= WORLD_RADIUS / d; s.z *= WORLD_RADIUS / d; }
+    if (d > this.map.radius) { s.x *= this.map.radius / d; s.z *= this.map.radius / d; }
 
-    const h = heightOf(s.crouch);
+    const h = heightOf(s.stance);
+    if (s.stance > 1.2) this.pushHead(s, yaw);
     this.pushOut(s, h);
 
     if (s.mode === MODE.GROUND) {
-      if (s.grounded && buttons & BTN.JUMP && !(buttons & BTN.CROUCH)) { s.vy = JUMP_V; s.grounded = false; }
+      s.vault = Math.max(0, s.vault - dt); s.cool = Math.max(0, s.cool - dt);
+      const jump = buttons & BTN.JUMP && !(buttons & (BTN.CROUCH | BTN.PRONE)) && s.stance < 0.5, over = jump && wl > 0 && !s.vault && (!s.grounded || !s.cool) ? this.ledge(s, wx, wz) : null;
+      if (over !== null) { s.vault = VAULT_S; s.vy = Math.max(s.vy, Math.sqrt(2 * GRAVITY * (Math.max(0, over - s.y) + 0.07))); s.grounded = false; }
+      else if (s.grounded && jump && !s.cool) { s.vy = JUMP_V; s.grounded = false; }
       else if (!s.grounded) s.vy = Math.max(s.vy - GRAVITY * dt, -40);
       else s.vy = 0;
     } else {
@@ -200,7 +280,7 @@ export class World {
     const ground = this.groundAt(s.x, s.z, y0 + STEP_HEIGHT);
     if (s.mode === MODE.FREEFALL && ny - ground < CHUTE_ALT) s.mode = MODE.CHUTE;
     if (s.vy <= 0 && (ny <= ground || (wasGrounded && ny - ground < 0.42))) {
-      if (!wasGrounded) s.impact = s.mode === MODE.GROUND ? -s.vy : 0;
+      if (!wasGrounded) { s.impact = s.mode === MODE.GROUND ? -s.vy : 0; s.cool = JUMP_PAUSE; }
       if (s.mode !== MODE.GROUND) { s.mode = MODE.GROUND; s.vx *= 0.4; s.vz *= 0.4; }
       s.y = ground; s.vy = 0; s.grounded = true;
     } else { s.y = Math.max(ny, ground); s.grounded = false; }
@@ -223,6 +303,7 @@ export class World {
       for (const i of this.boxCells[k]) {
         if (this.stampB[i] === st) continue;
         this.stampB[i] = st;
+        if (this.boxes[i].soft) continue;
         const h = rayBox(this.boxes[i], ox, oy, oz, dx, dy, dz);
         if (h < best) best = h;
       }
@@ -249,7 +330,7 @@ export class World {
         }
         return hi;
       }
-      if (dy >= 0 && y > 60) return max;
+      if (dy >= 0 && y > this.map.top) return max;
       prev = t;
       t += clamp(gap * 0.6, 0.35, 6);
     }
@@ -294,23 +375,45 @@ export function rayCyl(cx: number, cz: number, r: number, y0: number, y1: number
   return best;
 }
 
-/** Ray against a player's head sphere and body cylinder. */
-export function rayPlayer(p: { x: number; y: number; z: number; crouch: number }, ox: number, oy: number, oz: number, dx: number, dy: number, dz: number): { t: number; head: boolean } | null {
-  const h = heightOf(p.crouch);
-  const body = rayCyl(p.x, p.z, 0.33, p.y, p.y + h - 0.32, ox, oy, oz, dx, dy, dz);
-  const hx = ox - p.x, hy = oy - (p.y + h - 0.16), hz = oz - p.z, hr = 0.19;
-  const b = hx * dx + hy * dy + hz * dz, c = hx * hx + hy * hy + hz * hz - hr * hr, q = b * b - c;
-  const head = q >= 0 && -b - Math.sqrt(q) >= 0 ? -b - Math.sqrt(q) : Infinity;
+export interface Target { x: number; y: number; z: number; stance: number; yaw: number }
+
+const raySphere = (hx: number, hy: number, hz: number, r: number, dx: number, dy: number, dz: number) => {
+  const b = hx * dx + hy * dy + hz * dz, q = b * b - (hx * hx + hy * hy + hz * hz - r * r), t = -b - Math.sqrt(q);
+  return q >= 0 && t >= 0 ? t : Infinity;
+};
+
+/** Ray against a player: head sphere and body cylinder, or a long low box for someone lying down. */
+export function rayPlayer(p: Target, ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, tilt = 0): { t: number; head: boolean } | null {
+  let body: number, head: number;
+  if (p.stance > 1.5) {
+    // axes of the body: along (toward the head), up, right
+    const ct = Math.cos(tilt), st = Math.sin(tilt), fx = -Math.sin(p.yaw), fz = -Math.cos(p.yaw);
+    const A = [fx * ct, st, fz * ct], U = [-fx * st, ct, -fz * st], R = [-fz, 0, fx];
+    const x = ox - p.x, y = oy - p.y, z = oz - p.z, on = (v: number[]) => x * v[0] + y * v[1] + z * v[2], dn = (v: number[]) => dx * v[0] + dy * v[1] + dz * v[2];
+    let lo = 0, hi = Infinity;
+    for (const [o, d, h] of [[on(A) + 0.33, dn(A), 0.78], [on(U) - 0.22, dn(U), 0.22], [on(R), dn(R), 0.27]]) {
+      if (Math.abs(d) < 1e-9) { if (Math.abs(o) > h) hi = -1; continue; }
+      const a = (-h - o) / d, c = (h - o) / d;
+      lo = Math.max(lo, Math.min(a, c)); hi = Math.min(hi, Math.max(a, c));
+    }
+    body = lo <= hi ? lo : Infinity;
+    const at = (i: number) => A[i] * 0.55 + U[i] * 0.34;
+    head = raySphere(x - at(0), y - at(1), z - at(2), 0.18, dx, dy, dz);
+  } else {
+    const h = heightOf(p.stance);
+    body = rayCyl(p.x, p.z, 0.33, p.y, p.y + h - 0.32, ox, oy, oz, dx, dy, dz);
+    head = raySphere(ox - p.x, oy - (p.y + h - 0.16), oz - p.z, 0.19, dx, dy, dz);
+  }
   if (body === Infinity && head === Infinity) return null;
   return head < body ? { t: head, head: true } : { t: body, head: false };
 }
 
 /** Bullets leave from the right shoulder; the client aims this point at whatever is under the crosshair. */
-export function shotOrigin(p: { x: number; y: number; z: number; crouch: number }, yaw: number): [number, number, number] {
-  return [p.x + Math.cos(yaw) * 0.18, p.y + heightOf(p.crouch) - 0.28, p.z - Math.sin(yaw) * 0.18];
+export function shotOrigin(p: { x: number; y: number; z: number; stance: number }, yaw: number): [number, number, number] {
+  return [p.x + Math.cos(yaw) * 0.18, p.y + heightOf(p.stance) - 0.28, p.z - Math.sin(yaw) * 0.18];
 }
 
-export const fallDamage = (impact: number) => (impact > 13.6 ? Math.min(MAX_HP, (impact - 13.6) * 9) : 0);
+export const fallDamage = (impact: number) => (impact > 13.6 ? Math.min(MAX_HP, (impact - 13.6) * 13) : 0);
 
 /** Evenly spread drop points on a ring, rotated per match. */
 export function dropPoint(i: number, n: number, spin: number): [number, number, number] {

@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useRef, type CSSProperties, type PointerEvent, type ReactNode } from "react";
-import { BTN, isWeapon, lootLabel } from "@dropzone/shared";
+import { BTN } from "@dropzone/shared";
 import { input } from "@/game/systems/input";
 import { useGame } from "@/stores/game";
+import { PickupCard } from "./items";
 
 const REACH = 48; // how far the knob travels, in CSS pixels
 const DEAD = 0.2, RUN = 0.92, LATCH = 1.9;
@@ -11,7 +12,6 @@ const DEAD = 0.2, RUN = 0.92, LATCH = 1.9;
 const DIRS = [BTN.FWD, BTN.FWD | BTN.RIGHT, BTN.RIGHT, BTN.BACK | BTN.RIGHT, BTN.BACK, BTN.BACK | BTN.LEFT, BTN.LEFT, BTN.FWD | BTN.LEFT];
 const MOVE = BTN.FWD | BTN.BACK | BTN.LEFT | BTN.RIGHT | BTN.SPRINT;
 const setMove = (bits: number) => { input.touchButtons = (input.touchButtons & ~MOVE) | bits; };
-const hold = (bit: number, on: boolean) => { if (on) input.touchButtons |= bit; else input.touchButtons &= ~bit; };
 
 /** Drag to turn the camera. One finger owns the drag until it lifts. */
 function useLook() {
@@ -85,6 +85,7 @@ const ICON: Record<string, ReactNode> = {
   aim: <><circle cx="16" cy="16" r="9" /><path d="M16 3v8M16 21v8M3 16h8M21 16h8" /></>,
   jump: <path d="M7 17l9-9 9 9M7 26l9-9 9 9" />,
   crouch: <path d="M7 6l9 9 9-9M6 25h20" />,
+  prone: <><circle cx="7" cy="17" r="3" /><path d="M12 19l8-2 8 4M3 26h26" /></>,
   reload: <><path d="M25 12a10 10 0 1 0 1 6" /><path d="M26 5v8h-8" /></>,
 };
 function Pad({ icon, label, at, big, active, drag, onDown, onUp }: {
@@ -145,13 +146,11 @@ export default function TouchControls({ alive, playing }: { alive: boolean; play
               <Pad icon="fire" label="Shoot" big drag at={right(84, 52, 80)} {...shoot} />
               <Pad icon="fire" label="Shoot with left thumb" at={{ left: "calc(var(--sl) + 18px)", bottom: "calc(var(--lift) + 176px)", width: 56, height: 56 }} {...shoot} />
               <Pad icon="aim" label="Aim" drag active={aiming} at={right(18, 110, 62)} onDown={() => { input.aim = !input.aim; }} />
-              <Pad icon="jump" label="Jump" drag at={right(12, 34, 60)} onDown={() => hold(BTN.JUMP, true)} onUp={() => hold(BTN.JUMP, false)} />
-              <Crouch />
+              <Pad icon="jump" label="Jump" drag at={right(12, 34, 60)} onDown={() => input.jumpPad(true)} onUp={() => input.jumpPad(false)} />
+              <Stances />
               <Pad icon="reload" label="Reload" at={right(176, 82, 52)} onDown={() => input.onAction?.("reload")} />
               {loot && !busy && (
-                <button type="button" className="touch-take" data-testid="loot" style={{ right: "calc(var(--sr) + 96px)", bottom: "calc(var(--lift) + 146px)" }} onPointerDown={() => input.onAction?.("pickup")}>
-                  Take {lootLabel(loot.kind)}{!isWeapon(loot.kind) && loot.n > 1 ? ` x${loot.n}` : ""}
-                </button>
+                <button type="button" className="touch-card" data-testid="loot" style={{ right: "calc(var(--sr) + 96px)", bottom: "calc(var(--lift) + 196px)" }} onPointerDown={() => input.onAction?.("pickup")}><PickupCard touch /></button>
               )}
             </>
           )}
@@ -167,8 +166,13 @@ export default function TouchControls({ alive, playing }: { alive: boolean; play
   );
 }
 
-/** Crouch latches, since the thumb is needed elsewhere. Jumping stands you up. */
-function Crouch() {
-  const down = useGame((s) => s.hud.crouched);
-  return <Pad icon="crouch" label="Crouch" active={down} at={right(168, 18, 52)} onDown={() => hold(BTN.CROUCH, !(input.touchButtons & BTN.CROUCH))} />;
+/** Both latch, since the thumb is needed elsewhere. Pressing the lit one, or jump, stands you up. */
+function Stances() {
+  const stance = useGame((s) => s.hud.stance);
+  return (
+    <>
+      <Pad icon="crouch" label="Crouch" active={stance === 1} at={right(168, 18, 52)} onDown={() => input.toggle(1)} />
+      <Pad icon="prone" label="Lie down" active={stance === 2} at={right(168, 146, 52)} onDown={() => input.toggle(2)} />
+    </>
+  );
 }

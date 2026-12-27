@@ -180,6 +180,12 @@ export function itemGeo(kind: string): THREE.BufferGeometry {
     for (const x of [-0.12, 0, 0.12]) g.soft(0.1, 0.06, 0.14, c, x, 0.125, 0.12, 0, 0, 0, 0.25);
     for (const x of [-0.15, 0.15]) g.box(0.07, 0.03, 0.16, c, x, 0.07, -0.3);
     if (kind === "vest2") g.soft(0.3, 0.05, 0.12, "#4d5748", 0, 0.13, -0.08, 0, 0, 0, 0.2);
+  } else if (kind === "helmet1" || kind === "helmet2") {
+    const c = kind === "helmet1" ? "#6f6b4a" : "#39423a";
+    g.add(new THREE.SphereGeometry(0.15, 18, 9, 0, Math.PI * 2, 0, Math.PI * 0.54), c, 0, 0.05, 0, 0, 0, 0, new THREE.Vector3(1, 0.98, 1.16));
+    g.add(new THREE.TorusGeometry(0.15, 0.01, 5, 22), "#2c2f28", 0, 0.036, 0, Math.PI / 2, 0, 0, new THREE.Vector3(1, 1.16, 1));
+    g.soft(0.05, 0.05, 0.03, "#23251f", 0, 0.15, -0.16, -0.4, 0, 0, 0.3);
+    if (kind === "helmet2") { for (const x of [-1, 1]) g.soft(0.03, 0.09, 0.13, "#2f362f", x * 0.148, 0.075, 0.01, 0, 0, 0, 0.35); g.soft(0.13, 0.05, 0.03, "#4d5748", 0, 0.13, 0.155, 0.3, 0, 0, 0.3); }
   } else {
     const c = kind === "ammo556" ? "#58633a" : kind === "ammo762" ? "#4a5560" : kind === "ammo9" ? "#7a6a45" : "#7c3a2a", t = kind === "ammo556" || kind === "ammo762" ? "#b6893c" : kind === "ammo9" ? "#c79a4a" : "#c0392b";
     g.soft(0.24, 0.13, 0.15, c, 0, 0.065, 0, 0, 0, 0, 0.08); g.box(0.246, 0.02, 0.156, "#33372a", 0, 0.12, 0);

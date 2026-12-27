@@ -16,7 +16,11 @@ class Input {
   /** set on press, cleared by whoever consumes it */
   clicked = false;
   locked = false;
-  /** movement and stance bits held on the on-screen controls */
+  /** 0 standing, 1 crouched, 2 lying down. Each control press switches it; nothing has to be held. */
+  stance: 0 | 1 | 2 = 0;
+  /** standing up with the jump control must not also jump until it is pressed again */
+  private rising = false;
+  /** movement bits held on the on-screen controls */
   touchButtons = 0;
   /** crosshair is on an opponent: touch look slows down slightly so small corrections are possible with a thumb */
   onTarget = false;
@@ -58,9 +62,12 @@ class Input {
       this.keys.add(e.code);
       const a = ({ KeyR: "reload", Digit1: "slot0", Digit2: "slot1", KeyE: "pickup", KeyF: "pickup", KeyH: "heal", KeyD: "next", KeyA: "prev" } as const)[e.code as "KeyR"];
       if (a) this.onAction?.(a);
+      if (e.code === "KeyC") this.toggle(1);
+      if (e.code === "KeyZ") this.toggle(2);
+      if (e.code === "Space") this.pressJump();
       if (e.code === "KeyM") useGame.getState().set({ mapOpen: !useGame.getState().mapOpen });
     };
-    const ku = (e: KeyboardEvent) => { this.keys.delete(e.code); if (e.code === "Tab") useGame.getState().set({ board: false }); };
+    const ku = (e: KeyboardEvent) => { this.keys.delete(e.code); if (e.code === "Space") this.rising = false; if (e.code === "Tab") useGame.getState().set({ board: false }); };
     const blur = () => this.release();
     const menu = (e: Event) => e.preventDefault();
     document.addEventListener("pointerlockchange", lock); document.addEventListener("mousemove", move); document.addEventListener("mousedown", down); document.addEventListener("mouseup", up);
@@ -99,11 +106,18 @@ class Input {
     this.yaw -= dx * k;
     this.pitch = clamp(this.pitch - dy * k * 0.8 * (s.invertY ? -1 : 1), -1.35, 1.35);
   }
+  toggle(to: 1 | 2) { this.stance = this.stance === to ? 0 : to; }
+  /** From a crouch or lying down, the first press gets the player up. The next one jumps. */
+  pressJump() { this.rising = this.stance > 0; this.stance = 0; }
+  jumpPad(down: boolean) { if (down) { this.pressJump(); this.touchButtons |= BTN.JUMP; } else { this.rising = false; this.touchButtons &= ~BTN.JUMP; } }
+  stand() { this.stance = 0; this.rising = false; }
+  get stanceBits() { return this.stance === 2 ? BTN.PRONE : this.stance ? BTN.CROUCH : 0; }
   private release() { this.keys.clear(); useGame.getState().set({ board: false }); this.touchButtons = 0; this.fire = this.aim = this.clicked = false; }
   get buttons() {
     const k = this.keys;
-    return (k.has("KeyW") ? BTN.FWD : 0) | (k.has("KeyS") ? BTN.BACK : 0) | (k.has("KeyA") ? BTN.LEFT : 0) | (k.has("KeyD") ? BTN.RIGHT : 0)
-      | (k.has("ShiftLeft") || k.has("ShiftRight") ? BTN.SPRINT : 0) | (k.has("Space") ? BTN.JUMP : 0) | (k.has("KeyC") ? BTN.CROUCH : 0) | (this.aim ? BTN.AIM : 0) | this.touchButtons;
+    const b = (k.has("KeyW") ? BTN.FWD : 0) | (k.has("KeyS") ? BTN.BACK : 0) | (k.has("KeyA") ? BTN.LEFT : 0) | (k.has("KeyD") ? BTN.RIGHT : 0)
+      | (k.has("ShiftLeft") || k.has("ShiftRight") ? BTN.SPRINT : 0) | (k.has("Space") ? BTN.JUMP : 0) | this.stanceBits | (this.aim ? BTN.AIM : 0) | this.touchButtons;
+    return this.rising ? b & ~BTN.JUMP : b;
   }
 }
 export const input = new Input();

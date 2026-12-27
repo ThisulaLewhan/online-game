@@ -7,15 +7,17 @@ import { session } from "@/game/systems/session";
 import { isTouch } from "@/lib/device";
 import { net } from "@/lib/net";
 import { useGame } from "@/stores/game";
-import { mapImage } from "./mapImage";
+import { mapImage, mapSea } from "./mapImage";
 
 /** `span` is how many metres the view covers. The minimap follows the player; the full map is fixed. */
 export default function MapView({ size, span, follow, className = "" }: { size: number; span: number; follow?: boolean; className?: string }) {
   const ref = useRef<HTMLCanvasElement>(null);
+  const ready = useGame((s) => s.mapReady);
   useEffect(() => {
+    if (!ready) return;
     const cv = ref.current!, c = cv.getContext("2d")!, dpr = Math.min(2, window.devicePixelRatio), S = size * dpr;
     cv.width = cv.height = S;
-    const map = session.world.map, img = mapImage(map);
+    const map = session.world.map, img = mapImage(map), sea = mapSea(map);
     let raf = 0, last = 0;
     const draw = (t: number) => {
       raf = requestAnimationFrame(draw);
@@ -27,7 +29,7 @@ export default function MapView({ size, span, follow, className = "" }: { size: 
       if (!me.alive) { const w = [...s.players.values()].find((p) => p.name === watchName()); if (w) { x = w.x; z = w.z; } }
       const cx = follow ? x : 0, cz = follow ? z : 0, k = S / span;
       const px = (v: number) => (v - cx) * k + S / 2, pz = (v: number) => (v - cz) * k + S / 2;
-      c.fillStyle = "#223c4e"; c.fillRect(0, 0, S, S);
+      c.fillStyle = sea; c.fillRect(0, 0, S, S);
       c.drawImage(img, px(-MAP_HALF), pz(-MAP_HALF), MAP_SIZE * k, MAP_SIZE * k);
       const q = s.zone;
       // everything outside the zone is tinted
@@ -52,7 +54,7 @@ export default function MapView({ size, span, follow, className = "" }: { size: 
     };
     raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);
-  }, [size, span, follow]);
+  }, [size, span, follow, ready]);
   return <canvas ref={ref} style={{ width: size, height: size }} className={className} aria-label="Map" />;
 }
 const watchName = () => useGame.getState().hud.watching;

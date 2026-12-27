@@ -6,15 +6,15 @@ import { useGame } from "@/stores/game";
 import { Sheet } from "../ui";
 
 export const KEYS: [string, string][] = [
-  ["W A S D", "Move"], ["Shift", "Sprint"], ["Space", "Jump"], ["C", "Crouch"], ["Mouse", "Look"],
+  ["W A S D", "Move"], ["Shift", "Sprint"], ["Space", "Jump"], ["C", "Crouch on or off"], ["Z", "Lie down or get up"], ["Mouse", "Look"],
   ["Left click", "Shoot"], ["Right click", "Aim"], ["R", "Reload"], ["1 / 2", "Switch weapon"], ["E", "Pick up"],
   ["H", "Use med kit"], ["M", "Map"], ["Tab", "Scores"], ["Esc", "Menu"],
 ];
 
 const TOUCH: [string, string][] = [
   ["Left thumb", "Move"], ["Push stick up", "Sprint"], ["Push further up", "Keep running"], ["Drag right side", "Look"],
-  ["Bullets", "Shoot, drag to track"], ["Crosshair", "Aim on or off"], ["Up arrows", "Jump"], ["Down arrow", "Crouch on or off"], ["Circle arrow", "Reload"],
-  ["Weapon boxes", "Switch weapon"], ["Med box", "Use med kit"], ["Orange button", "Pick up"], ["Small map", "Open map"],
+  ["Bullets", "Shoot, drag to track"], ["Crosshair", "Aim on or off"], ["Up arrows", "Jump"], ["Down arrow", "Crouch on or off"], ["Flat figure", "Lie down or get up"], ["Circle arrow", "Reload"],
+  ["Weapon boxes", "Switch weapon"], ["Med box", "Use med kit"], ["Item card", "Pick up"], ["Small map", "Open map"],
 ];
 
 export default function HowToPlay() {
@@ -33,9 +33,9 @@ export default function HowToPlay() {
       <div className="grid gap-10 md:grid-cols-2 touch:gap-6">
         <ol className="space-y-5 text-lg leading-snug">
           <li><b className="font-display text-2xl uppercase text-ember">Drop</b><br />You fall with a parachute. Steer {touch ? "with the left stick" : "with W A S D"} toward buildings: that is where the loot is.</li>
-          <li><b className="font-display text-2xl uppercase text-ember">Loot</b><br />Find a gun, ammunition, a vest and med kits. {touch ? "Tap the orange button" : "Press E"} next to an item to take it. Only one player can have it.</li>
+          <li><b className="font-display text-2xl uppercase text-ember">Loot</b><br />Find a gun, ammunition, a vest, a helmet and med kits. {touch ? "Tap the card" : "Press E"} next to an item to take it. Only one player can have it.</li>
           <li><b className="font-display text-2xl uppercase text-ember">Move</b><br />The safe zone shrinks {ZONE_STAGES.length} times. Outside it you lose health, a little at first and a lot by the end. The white circle on the map shows where it closes next.</li>
-          <li><b className="font-display text-2xl uppercase text-ember">Survive</b><br />Headshots do about double damage. A vest absorbs part of each bullet. Using a med kit takes four seconds and shooting cancels it.</li>
+          <li><b className="font-display text-2xl uppercase text-ember">Survive</b><br />Headshots do about double damage. A vest absorbs part of each hit to the body, a helmet part of each hit to the head, and both wear out. Crouch or lie down in tall grass to be harder to spot, and jump at a low window to climb through. Using a med kit takes four seconds and shooting cancels it.</li>
         </ol>
         <dl>
           {(touch ? TOUCH : KEYS).map(([k, v]) => (

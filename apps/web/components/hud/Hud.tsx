@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { MODES, WEAPONS, isWeapon, lootLabel, type InvMsg } from "@dropzone/shared";
+import { ARMOR_VALUE, MAPS, MAX_HP, MODES, WEAPONS, type InvMsg } from "@dropzone/shared";
 import { input } from "@/game/systems/input";
 import { session } from "@/game/systems/session";
 import { enterGameView, usePortrait, useTouch } from "@/lib/device";
@@ -10,6 +10,7 @@ import { useGame, type Feed } from "@/stores/game";
 import { useSettings } from "@/stores/settings";
 import { SettingsForm } from "../screens/SettingsScreen";
 import { Btn, FullscreenBtn, clock } from "../ui";
+import { ItemImage, PickupCard, Taken } from "./items";
 import MapView from "./MapView";
 import { Board, Leaderboard, Progress, Scope } from "./Scores";
 import TouchControls from "./TouchControls";
@@ -82,10 +83,7 @@ export default function Hud() {
       {phase === "playing" && alive && hud.altitude !== null && <p className="absolute left-1/2 top-[64%] -translate-x-1/2 text-3xl font-semibold tabular-nums">{hud.altitude} m</p>}
 
       {alive && !touch && hud.loot && !hud.heal && (
-        <p className="absolute left-1/2 top-[58%] ml-10 flex items-center gap-3 bg-ink/75 py-1.5 pl-1.5 pr-4 text-xl font-semibold" data-testid="loot">
-          <kbd className="flex size-8 items-center justify-center bg-bone text-ink [text-shadow:none]">E</kbd>
-          {lootLabel(hud.loot.kind)}{!isWeapon(hud.loot.kind) && hud.loot.n > 1 && <span className="text-ash">x{hud.loot.n}</span>}
-        </p>
+        <div className="absolute left-1/2 top-[56%] ml-12 flex items-center gap-3 bg-ink/80 pr-5" data-testid="loot"><PickupCard /></div>
       )}
       {alive && (hud.reload > 0 || hud.heal > 0) && (
         <div className="absolute left-1/2 top-[66%] w-52 -translate-x-1/2 text-center text-lg font-semibold">
@@ -94,15 +92,25 @@ export default function Hud() {
         </div>
       )}
 
+      {alive && <Taken />}
+
       {/* bottom: health and weapons */}
       {(alive || hud.watching) && (
-        <div className="absolute bottom-5 left-1/2 w-[26rem] -translate-x-1/2 touch:bottom-[calc(var(--sb)+8px)] touch:w-[13rem] tall:w-[calc(100%-32px)] tall:max-w-sm">
+        <div className="absolute bottom-5 left-1/2 w-[30rem] -translate-x-1/2 touch:bottom-[calc(var(--sb)+8px)] touch:w-[13rem] tall:w-[calc(100%-32px)] tall:max-w-sm">
           {alive && hud.nextGun && <p className="mb-1 text-center text-lg font-medium touch:text-sm">Next: {hud.nextGun}</p>}
           {alive && inv && <Weapons inv={inv} touch={touch} />}
-          {hud.armor > 0 && <div className="mb-1 h-1.5 bg-ink/70"><div className="h-full bg-[#8fb2c9]" style={{ width: `${hud.armor}%` }} /></div>}
-          <div className="relative h-7 touch:h-5 border border-bone/40 bg-ink/65" role="meter" aria-label="Health" aria-valuenow={hud.hp} aria-valuemin={0} aria-valuemax={100}>
-            <div className={`h-full transition-[width] duration-150 ${hud.hp > 60 ? "bg-bone" : hud.hp > 25 ? "bg-ember" : "bg-blood"}`} style={{ width: `${hud.hp}%` }} />
-            <span className="absolute inset-0 flex items-center justify-center text-lg touch:text-sm font-bold tabular-nums text-ink mix-blend-normal [text-shadow:0_0_4px_#e9e6da,0_0_2px_#e9e6da]" data-testid="hp">{hud.hp}</span>
+          {(hud.armor > 0 || hud.helmet > 0) && (
+            <div className="mb-1 flex gap-2">
+              <Wear label="Helmet" value={hud.helmet} max={ARMOR_VALUE.helmet2} />
+              <Wear label="Vest" value={hud.armor} max={ARMOR_VALUE.vest2} />
+            </div>
+          )}
+          <div className="flex items-stretch gap-2">
+            {alive && <Stance stance={hud.stance} />}
+            <div className="relative h-8 flex-1 touch:h-6 border border-bone/40 bg-ink/65" role="meter" aria-label="Health" aria-valuenow={hud.hp} aria-valuemin={0} aria-valuemax={MAX_HP}>
+              <div className={`h-full transition-[width] duration-150 ${hud.hp > MAX_HP * 0.6 ? "bg-bone" : hud.hp > MAX_HP * 0.25 ? "bg-ember" : "bg-blood"}`} style={{ width: `${(hud.hp / MAX_HP) * 100}%` }} />
+              <span className="absolute inset-0 flex items-center justify-center text-lg touch:text-sm font-bold tabular-nums text-ink mix-blend-normal [text-shadow:0_0_4px_#e9e6da,0_0_2px_#e9e6da]" data-testid="hp">{hud.hp}</span>
+            </div>
           </div>
         </div>
       )}
@@ -117,11 +125,30 @@ export default function Hud() {
       )}
       {board && !royale && !mapOpen && <Board hud={hud} />}
       {mapOpen && (
-        <div className="absolute inset-0 flex items-center justify-center bg-ink/55 touch:pointer-events-auto" onPointerDown={() => touch && useGame.getState().set({ mapOpen: false })}><MapView size={Math.min(window.innerHeight * 0.86, window.innerWidth * (touch ? 0.94 : 0.8))} span={560} className="border-2 border-ink" /></div>
+        <div className="absolute inset-0 flex items-center justify-center bg-ink/55 touch:pointer-events-auto" onPointerDown={() => touch && useGame.getState().set({ mapOpen: false })}><MapView size={Math.min(window.innerHeight * 0.86, window.innerWidth * (touch ? 0.94 : 0.8))} span={MAPS[session.mapId].radius * 2 + 30} className="border-2 border-ink" /></div>
       )}
       {touch && <Sideways />}
       <Pause touch={touch} />
     </div>
+  );
+}
+
+/** How much a vest or helmet can still take. */
+function Wear({ label, value, max }: { label: string; value: number; max: number }) {
+  return (
+    <div className={`flex-1 ${value ? "" : "opacity-40"}`} role="meter" aria-label={label} aria-valuenow={value} aria-valuemin={0} aria-valuemax={max}>
+      <p className="flex justify-between text-sm font-medium leading-4 touch:text-xs touch:leading-3"><span>{label}</span><span className="tabular-nums">{value}</span></p>
+      <div className="mt-0.5 h-1.5 bg-ink/70"><div className="h-full bg-[#8fb2c9]" style={{ width: `${Math.min(100, (value / max) * 100)}%` }} /></div>
+    </div>
+  );
+}
+
+const FIGURE = ["M12 3a2 2 0 1 0 .01 0M12 8v8M8 11h8M12 16l-3 6M12 16l3 6", "M13 7a2 2 0 1 0 .01 0M12 11l-2 6h6v5M10 17l-3 5M12 13h5", "M4 15a2 2 0 1 0 .01 0M7 18h7l8 1M8 18l-2 3"];
+function Stance({ stance }: { stance: 0 | 1 | 2 }) {
+  return (
+    <span className="flex w-9 items-center justify-center bg-ink/65 touch:w-7" role="img" aria-label={["Standing", "Crouched", "Lying down"][stance]} data-testid="stance" data-stance={stance}>
+      <svg viewBox="0 0 24 24" className="h-7 w-7 touch:h-5 touch:w-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d={FIGURE[stance]} /></svg>
+    </span>
   );
 }
 const ordinal = (n: number) => `${n}${n === 1 ? "st" : n === 2 ? "nd" : n === 3 ? "rd" : "th"}`;
@@ -138,7 +165,10 @@ function Weapons({ inv, touch }: { inv: InvMsg; touch: boolean }) {
         return (
           <div key={i} {...act(i ? "slot1" : "slot0")} aria-label={touch ? `Weapon ${i + 1}: ${w?.name ?? "empty"}` : undefined} className={`flex-1 px-3 py-1 touch:min-w-0 touch:px-2 touch:py-0.5 ${on ? "border-b-2 border-ember bg-ink/75" : "border-b-2 border-transparent bg-ink/45 text-ash"}`}>
             <p className="flex justify-between text-base font-medium touch:text-sm"><span className="truncate">{w?.name ?? "Empty"}</span><span className="text-ash touch:hidden">{i + 1}</span></p>
-            <p className="h-8 text-3xl font-bold leading-8 tabular-nums touch:h-6 touch:text-xl touch:leading-6" data-testid={on ? "mag" : undefined}>{w?.ammo ? <>{session.mags[i]}<span className="text-xl font-medium text-ash touch:text-sm"> / {inv.ammo[w.ammo]}</span></> : ""}</p>
+            <div className="flex h-8 items-center justify-between touch:h-6">
+              <p className="whitespace-nowrap text-3xl font-bold leading-8 tabular-nums touch:text-xl touch:leading-6" data-testid={on ? "mag" : undefined}>{w?.ammo ? <>{session.mags[i]}<span className="text-xl font-medium text-ash touch:text-sm"> / {inv.ammo[w.ammo]}</span></> : ""}</p>
+              {w && w.id !== "fists" && <ItemImage kind={w.id} className={`h-8 w-14 min-w-0 touch:hidden ${on ? "" : "opacity-60"}`} />}
+            </div>
           </div>
         );
       })}
@@ -211,7 +241,7 @@ function Sideways() {
     <div className="pointer-events-auto absolute inset-0 z-20 flex flex-col items-center justify-center gap-5 bg-ink/85 px-8 text-center font-text [text-shadow:none]" data-testid="sideways">
       <svg width="96" height="72" viewBox="0 0 96 72" fill="none" stroke="#e9e6da" strokeWidth="3" aria-hidden><rect x="6" y="20" width="72" height="40" rx="5" /><path d="M66 36v8" /><path d="M58 8a30 30 0 0 1 32 20M90 14v14H76" stroke="#d9813a" /></svg>
       <h2 className="font-display text-3xl font-bold uppercase">Turn your phone sideways</h2>
-      <p className="text-ash">The match has started. Landscape gives your thumbs room and shows more of the island.</p>
+      <p className="text-ash">The match has started. Landscape gives your thumbs room and shows more of the map.</p>
       <Btn onClick={() => { setStay(true); void enterGameView(); }}>Keep playing upright</Btn>
     </div>
   );

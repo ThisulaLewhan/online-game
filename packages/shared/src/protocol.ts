@@ -5,12 +5,12 @@ export type Phase = "lobby" | "countdown" | "playing" | "ended";
 
 /** Bits of a movement input. */
 export const BTN = {
-  FWD: 1, BACK: 2, LEFT: 4, RIGHT: 8, SPRINT: 16, JUMP: 32, CROUCH: 64, AIM: 128, SLOW: 256,
+  FWD: 1, BACK: 2, LEFT: 4, RIGHT: 8, SPRINT: 16, JUMP: 32, CROUCH: 64, AIM: 128, SLOW: 256, PRONE: 512,
 } as const;
 
 /** Bits of the public per-player animation state. */
 export const FLAG = {
-  CROUCH: 1, AIM: 2, SPRINT: 4, GROUND: 8, RELOAD: 16, HEAL: 32, FREEFALL: 64, CHUTE: 128,
+  CROUCH: 1, AIM: 2, SPRINT: 4, GROUND: 8, RELOAD: 16, HEAL: 32, FREEFALL: 64, CHUTE: 128, PRONE: 256, VAULT: 512,
 } as const;
 
 /** [seq, buttons, yaw, pitch] */
@@ -28,7 +28,9 @@ export interface FireMsg {
 }
 
 export interface AckMsg {
-  q: number; x: number; y: number; z: number; vx: number; vy: number; vz: number; g: boolean; m: number; c: number;
+  q: number; x: number; y: number; z: number; vx: number; vy: number; vz: number; g: boolean; m: number;
+  /** stance, seconds of vault left, seconds until the next jump */
+  c: number; v: number; k: number;
 }
 
 export interface InvSlot { w: WeaponId; mag: number }
@@ -72,12 +74,18 @@ export interface ResultMsg {
 /** Sent to a player who is back in the match. */
 export interface SpawnMsg { x: number; y: number; z: number; yaw: number }
 
+/** Answer to a pickup request: what was taken and how much, or why not. */
+export interface PickedMsg { kind?: string; n?: number; why?: string }
+
 export const LEAVE_KICKED = 4100;
 
 export type JoinErrorCode = "NOT_FOUND" | "FULL" | "STARTED" | "UNREACHABLE" | "INVALID";
 export const SERVER_ERR = { FULL: 4201, STARTED: 4202 } as const;
 
 export interface RoomInfo { code: string; players: number; max: number; started: boolean }
+
+/** Stance as a number, from the public flags: 0 standing, 1 crouched, 2 prone. */
+export const stanceOf = (flags: number) => (flags & FLAG.PRONE ? 2 : flags & FLAG.CROUCH ? 1 : 0);
 
 export function cleanNickname(raw: unknown): string {
   const s = typeof raw === "string" ? raw : "";

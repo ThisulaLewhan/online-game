@@ -1,6 +1,6 @@
 import type { Client } from "@colyseus/core";
 import {
-  AMMO, BTN, FLAG, MODE, STEP_HZ, TICK_HZ, WEAPONS, heightOf, lerp, newMoveState,
+  AMMO, ARMOR_ABSORB, BTN, FLAG, HELMET_ABSORB, MAX_HP, MODE, STEP_HZ, TICK_HZ, WEAPONS, heightOf, lerp, newMoveState,
   type GunId, type InputTuple, type InvMsg, type MoveState, type WeaponDef, type World,
 } from "@dropzone/shared";
 import type { PlayerState } from "../schemas/state";
@@ -8,9 +8,20 @@ import type { PlayerState } from "../schemas/state";
 const STEPS_PER_TICK = STEP_HZ / TICK_HZ;
 /** Unused steps a client may save up to absorb jitter. Beyond this, extra inputs are dropped. */
 const MAX_BUDGET = 15;
+/** A longer queue than this means the player feels delay, so it is worked off slightly faster than real time. */
+const BACKLOG = 8;
+const CATCH_UP = 1.05;
 const HISTORY_MS = 700;
 
-interface Past { t: number; x: number; y: number; z: number; crouch: number }
+interface Past { t: number; x: number; y: number; z: number; stance: number; yaw: number }
+
+/** What gets through: a vest only helps the body, a helmet only the head, and both wear out. */
+export function soak(s: { armor: number; helmet: number }, body: number, head: number) {
+  const v = Math.min(s.armor, body * ARMOR_ABSORB), h = Math.min(s.helmet, head * HELMET_ABSORB);
+  s.armor = Math.max(0, Math.round(s.armor - v));
+  s.helmet = Math.max(0, Math.round(s.helmet - h));
+  return body - v + head - h;
+}
 
 /** Private server-side half of a player. */
 export class Combatant {
@@ -23,6 +34,8 @@ export class Combatant {
   healUntil = 0;
   damage = 0;
   safeUntil = 0;
+  /** when this player was last asked to load a map */
+  loadSince = 0;
   /** main gun of the previous life, so the next one differs */
   lastGun: GunId | null = null;
   invDirty = true;
@@ -48,7 +61,7 @@ export class Combatant {
     if (!back) { this.damage = 0; this.state.kills = this.state.deaths = this.state.score = 0; }
     this.invDirty = true;
     const s = this.state;
-    s.yaw = yaw; s.pitch = 0; s.hp = 100; s.armor = 0; s.backAt = 0; s.safe = false; s.alive = true; s.inMatch = true; s.weapon = "fists";
+    s.yaw = yaw; s.pitch = 0; s.hp = MAX_HP; s.armor = s.helmet = 0; s.backAt = 0; s.safe = false; s.alive = true; s.inMatch = true; s.weapon = "fists";
     this.publish();
   }
 
@@ -62,12 +75,16 @@ export class Combatant {
   }
   resetSeq() { this.lastSeq = 0; this.queue = []; }
 
-  /** Consumes queued inputs. The budget stops a client from running faster than real time. */
-  simulate(world: World) {
-    this.budget = Math.min(this.budget + STEPS_PER_TICK, MAX_BUDGET);
+  /**
+   * Consumes queued inputs. The budget stops a client from running faster than real time.
+   * It grows with the time that really passed: timers fire a little late, and a fixed two steps per tick
+   * would fall behind the players for good.
+   */
+  simulate(world: World, ms: number) {
+    this.budget = Math.min(this.budget + (ms * STEP_HZ * (this.queue.length > BACKLOG ? CATCH_UP : 1)) / 1000, MAX_BUDGET);
     if (!this.queue.length) {
-      // Nobody at the keyboard: keep falling, stop walking.
-      if (++this.idle > 8) for (let i = 0; i < STEPS_PER_TICK; i++) { this.buttons = 0; world.step(this.move, 0, this.state.yaw); this.budget--; }
+      // Nobody at the keyboard: keep falling, stop walking, stay down.
+      if (++this.idle > 8) for (let i = 0; i < STEPS_PER_TICK; i++) { this.buttons &= BTN.CROUCH | BTN.PRONE; world.step(this.move, this.buttons, this.state.yaw); this.budget--; }
     } else this.idle = 0;
     let impact = this.move.impact;
     while (this.queue.length && this.budget >= 1) {
@@ -88,9 +105,11 @@ export class Combatant {
     const m = this.move, s = this.state, b = this.buttons;
     s.x = m.x; s.y = m.y; s.z = m.z;
     let f = 0;
-    if (m.crouch > 0.5) f |= FLAG.CROUCH;
+    if (m.stance > 1.5) f |= FLAG.PRONE;
+    else if (m.stance > 0.5) f |= FLAG.CROUCH;
+    if (m.vault > 0) f |= FLAG.VAULT;
     if (b & BTN.AIM) f |= FLAG.AIM;
-    if (b & BTN.SPRINT && b & BTN.FWD && !(b & (BTN.AIM | BTN.CROUCH))) f |= FLAG.SPRINT;
+    if (b & BTN.SPRINT && b & BTN.FWD && !(b & (BTN.AIM | BTN.CROUCH | BTN.PRONE)) && m.stance < 0.5) f |= FLAG.SPRINT;
     if (m.grounded) f |= FLAG.GROUND;
     if (this.reloadUntil) f |= FLAG.RELOAD;
     if (this.healUntil) f |= FLAG.HEAL;
@@ -102,7 +121,7 @@ export class Combatant {
 
   remember(t: number) {
     const m = this.move;
-    this.past.push({ t, x: m.x, y: m.y, z: m.z, crouch: m.crouch });
+    this.past.push({ t, x: m.x, y: m.y, z: m.z, stance: m.stance, yaw: this.state.yaw });
     while (this.past.length && this.past[0].t < t - HISTORY_MS) this.past.shift();
   }
   /** Where this player was at room time `t`. */
@@ -112,10 +131,10 @@ export class Combatant {
       const a = h[i - 1], b = h[i];
       if (a.t <= t) {
         const k = Math.min(1, (t - a.t) / Math.max(1, b.t - a.t));
-        return { t, x: lerp(a.x, b.x, k), y: lerp(a.y, b.y, k), z: lerp(a.z, b.z, k), crouch: lerp(a.crouch, b.crouch, k) };
+        return { t, x: lerp(a.x, b.x, k), y: lerp(a.y, b.y, k), z: lerp(a.z, b.z, k), stance: lerp(a.stance, b.stance, k), yaw: k < 0.5 ? a.yaw : b.yaw };
       }
     }
-    return h[0] ?? { t, ...this.move };
+    return h[0] ?? { t, ...this.move, yaw: this.state.yaw };
   }
 
   startReload(now: number) {
@@ -143,7 +162,7 @@ export class Combatant {
     this.inv.ammo[kind] += take;
     return take;
   }
-  height() { return heightOf(this.move.crouch); }
+  height() { return heightOf(this.move.stance); }
 }
 
 function emptyInventory(): InvMsg {

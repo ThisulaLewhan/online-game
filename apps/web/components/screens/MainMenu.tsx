@@ -18,7 +18,7 @@ export default function MainMenu() {
     <div className="slide-in absolute inset-0 flex flex-col justify-between p-8 lg:p-14 touch:overflow-y-auto touch:pb-[calc(var(--sb)+20px)] touch:pl-[calc(var(--sl)+24px)] touch:pr-[calc(var(--sr)+24px)] touch:pt-[calc(var(--st)+28px)] short:flex-row short:items-center short:justify-between short:gap-5 short:py-3">
       <div>
         <h1 className="font-stencil text-[clamp(5rem,12vw,11rem)] leading-[0.8] tall:text-[clamp(3.9rem,21vw,9rem)] short:text-[clamp(3.6rem,10.5vw,7rem)]">DROPZONE</h1>
-        <p className="mt-5 max-w-md text-xl leading-snug text-bone short:mt-3 short:max-w-xs short:text-base">One island and up to six friends. Race for kills, work through every gun, or drop in and be the last one alive.</p>
+        <p className="mt-5 max-w-md text-xl leading-snug text-bone short:mt-3 short:max-w-xs short:text-base">Five maps and up to six friends. Race for kills, work through every gun, or drop in and be the last one alive.</p>
       </div>
       <div className="w-full max-w-sm space-y-3 tall:max-w-none short:max-w-[19rem] short:shrink-0 short:space-y-2">
         <ErrorLine />

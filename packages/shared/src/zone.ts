@@ -4,26 +4,27 @@ export interface ZoneStage { wait: number; shrink: number; radius: number; dps: 
 
 /** Seconds and metres. Totals about 9 minutes; the last circle closes fully so a match always ends. */
 export const ZONE_STAGES: ZoneStage[] = [
-  { wait: 110, shrink: 45, radius: 155, dps: 1 },
-  { wait: 65, shrink: 40, radius: 92, dps: 2 },
-  { wait: 50, shrink: 35, radius: 50, dps: 4 },
-  { wait: 40, shrink: 30, radius: 24, dps: 7 },
-  { wait: 30, shrink: 25, radius: 9, dps: 11 },
-  { wait: 20, shrink: 25, radius: 0, dps: 16 },
+  { wait: 110, shrink: 45, radius: 155, dps: 1.5 },
+  { wait: 65, shrink: 40, radius: 92, dps: 3 },
+  { wait: 50, shrink: 35, radius: 50, dps: 6 },
+  { wait: 40, shrink: 30, radius: 24, dps: 10 },
+  { wait: 30, shrink: 25, radius: 9, dps: 16 },
+  { wait: 20, shrink: 25, radius: 0, dps: 24 },
 ];
 export const ZONE_START_RADIUS = 290;
 
 export interface ZoneCircle { x: number; z: number; r: number }
 
 /** Every circle sits fully inside the previous one. */
-export function planZones(rng: Rng): ZoneCircle[] {
-  const out: ZoneCircle[] = [{ x: 0, z: 0, r: ZONE_START_RADIUS }];
+export function planZones(rng: Rng, mapRadius = ZONE_START_RADIUS): ZoneCircle[] {
+  // Smaller maps get proportionally smaller circles.
+  const k = mapRadius / ZONE_START_RADIUS, out: ZoneCircle[] = [{ x: 0, z: 0, r: mapRadius }];
   for (const s of ZONE_STAGES) {
     const p = out[out.length - 1];
-    // The first circle stays near the island centre so it never lands mostly on water.
-    const room = Math.min(p.r - s.radius, 85);
+    // The first circle stays near the centre so it never lands mostly on water.
+    const r = s.radius * k, room = Math.min(p.r - r, 85 * k);
     const a = rng.next() * Math.PI * 2, d = Math.sqrt(rng.next()) * room;
-    out.push({ x: p.x + Math.cos(a) * d, z: p.z + Math.sin(a) * d, r: s.radius });
+    out.push({ x: p.x + Math.cos(a) * d, z: p.z + Math.sin(a) * d, r });
   }
   return out;
 }

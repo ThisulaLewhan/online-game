@@ -1,11 +1,12 @@
 "use client";
 
-import { useState } from "react";
-import { MAX_PLAYERS, MODES, TEAM_NAMES } from "@dropzone/shared";
+import { useEffect, useState } from "react";
+import { LOAD_GRACE_MS, MAX_PLAYERS, MODES, TEAM_NAMES } from "@dropzone/shared";
 import { enterGameView, useTouch } from "@/lib/device";
 import { net } from "@/lib/net";
 import { useGame } from "@/stores/game";
 import { Btn, FullscreenBtn, SLOT_COLORS } from "../ui";
+import { MapCard } from "../MapPicker";
 import MatchSetup, { TEAM_COLORS } from "./MatchSetup";
 
 function CopyBtn({ text, children }: { text: string; children: string }) {
@@ -29,6 +30,10 @@ export default function Lobby() {
   const lobby = useGame((s) => s.lobby);
   const me = useGame((s) => s.me);
   const go = useGame((s) => s.go);
+  // A phone that never finishes loading must not hold the room up for good. The server waits as long as this.
+  const slow = lobby?.players.filter((p) => p.connected && !p.loaded) ?? [], slowKey = `${lobby?.map}:${slow.map((p) => p.id)}`;
+  const [patient, setPatient] = useState(true);
+  useEffect(() => { setPatient(true); const t = setTimeout(() => setPatient(false), LOAD_GRACE_MS + 500); return () => clearTimeout(t); }, [slowKey]);
   if (!lobby) return null;
   const host = lobby.hostId === me;
   const mine = lobby.players.find((p) => p.id === me);
@@ -37,10 +42,14 @@ export default function Lobby() {
   const short = lobby.minPlayers - here.length;
   const teams = MODES[lobby.mode].teams;
   const empty = teams && here.length > 1 ? [0, 1].find((t) => !here.some((p) => p.team === t)) : undefined;
-  const blocker = short > 0 ? `Waiting for ${short} more player${short > 1 ? "s" : ""}` : waiting.length ? `Waiting for ${waiting.map((p) => p.name).join(", ")}` : empty !== undefined ? `${TEAM_NAMES[empty]} team needs a player` : null;
+  const blocker = short > 0 ? `Waiting for ${short} more player${short > 1 ? "s" : ""}` : waiting.length ? `Waiting for ${waiting.map((p) => p.name).join(", ")}` : slow.length && patient ? (slow.length === 1 && slow[0].id === me ? "Loading the map" : `${slow.map((p) => p.name).join(", ")} ${slow.length > 1 ? "are" : "is"} loading the map`) : empty !== undefined ? `${TEAM_NAMES[empty]} team needs a player` : null;
   const url = `${window.location.origin}/join/${lobby.code}`;
 
   return (
+   <>
+    <aside className="panel absolute bottom-7 right-7 w-96 p-4 touch:bottom-[calc(var(--sb)+12px)] touch:right-[calc(var(--sr)+12px)] tall:hidden short:w-52 short:p-2" aria-label="Map">
+      <MapCard value={lobby.map} onPick={host ? (map) => net.send("settings", { map }) : undefined} />
+    </aside>
     <section className="slide-in panel absolute inset-y-0 left-0 flex w-full max-w-md flex-col border-y-0 border-l-0 tall:top-auto tall:h-[70%] tall:max-w-none tall:border-r-0 tall:border-t short:max-w-[22rem]">
      <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-7 touch:gap-4 touch:overscroll-contain touch:py-4 touch:pl-[calc(var(--sl)+20px)] touch:pr-5">
       <div>
@@ -59,7 +68,7 @@ export default function Lobby() {
               {teams && p.id === me && <button type="button" onClick={() => net.send("team", 1 - p.team)} className="min-h-11 px-2 underline underline-offset-4">Switch team</button>}
               {host && p.id !== me && <button type="button" onClick={() => net.send("kick", p.id)} className="px-2 py-1 text-ash underline-offset-2 hover:text-bone hover:underline" aria-label={`Remove ${p.name}`}>Remove</button>}
               <span className={`font-display text-lg font-semibold ${!p.connected ? "text-blood" : p.id === lobby.hostId ? "text-ember" : p.ready ? "text-olive" : "text-ash"}`}>
-                {!p.connected ? "Reconnecting" : p.id === lobby.hostId ? "Host" : p.ready ? "Ready" : "Not ready"}
+                {!p.connected ? "Reconnecting" : !p.loaded ? "Loading map" : p.id === lobby.hostId ? "Host" : p.ready ? "Ready" : "Not ready"}
               </span>
             </li>
           ))}
@@ -68,7 +77,7 @@ export default function Lobby() {
       </div>
 
       <div className="space-y-4">
-        <MatchSetup value={lobby} disabled={!host} onChange={(p) => net.send("settings", p)} />
+        <MatchSetup mapElsewhere value={lobby} disabled={!host} onChange={(p) => net.send("settings", p)} />
       </div>
 
      </div>
@@ -83,5 +92,6 @@ export default function Lobby() {
         </div>
       </div>
     </section>
+   </>
   );
 }

@@ -196,11 +196,15 @@ function contactShadow() {
 export interface Pose {
   /** world velocity */
   vx: number; vz: number; vy: number;
-  yaw: number; pitch: number; flags: number; crouch: number;
+  yaw: number; pitch: number; flags: number;
+  /** 0 standing, 1 crouched, 2 lying down, and everything between while changing */
+  stance: number;
+  /** slope of the ground under someone lying down */
+  tilt?: number;
   weapon: WeaponId; alive: boolean;
 }
 
-const t1 = new V(), t2 = new V(), t3 = new V(), t4 = new V(), mtx = new THREE.Matrix4(), q1 = new Q(), q2 = new Q(), eul = new THREE.Euler();
+const t1 = new V(), t2 = new V(), t3 = new V(), t4 = new V(), mtx = new THREE.Matrix4(), q1 = new Q(), q2 = new Q(), q3 = new Q(), AXIS = new V(1, 0, 0), eul = new THREE.Euler();
 const E = (x: number, y: number, z: number, o: THREE.EulerOrder = "YXZ") => q1.setFromEuler(eul.set(x, y, z, o));
 
 /** weapons whose recoil takes a moment to settle */
@@ -216,7 +220,7 @@ export class Soldier {
   private chute: THREE.Group | null = null;
   private weapon: WeaponId = "fists";
   private phase = 0; private aim = 0; private run = 0; private ground = 1; private legYaw = 0; private dead = 0; private kick = 0; private clock = Math.random() * 10;
-  private reload = 0; private heal = 0; private lean = 0; private strafe = 0; private busyAim = 0; private chuteOpen = 0;
+  private reload = 0; private heal = 0; private lean = 0; private strafe = 0; private busyAim = 0; private chuteOpen = 0; private vault = 0;
   /** fires on each footfall */
   onStep: (() => void) | null = null;
   readonly muzzle = new THREE.Vector3();
@@ -289,35 +293,44 @@ export class Soldier {
     const moving = speed > 0.25 ? 1 : 0;
     let dir = moving ? Math.atan2(-rx, -rz) : 0, back = 1;
     if (Math.abs(dir) > 1.75) { dir = wrapAngle(dir + Math.PI); back = -1; }
+    const pr = clamp(s.stance - 1, 0, 1), up = 1 - pr;
+    if (pr > 0.4) dir = 0;
     this.legYaw += wrapAngle(dir - this.legYaw) * (1 - Math.exp(-10 * dt));
-    this.lean = ease(this.lean, (-rz / 7) * 0.24, 7); this.strafe = ease(this.strafe, (rx / 7) * 0.12, 7);
+    this.lean = ease(this.lean, (-rz / 7) * 0.24 * up, 7); this.strafe = ease(this.strafe, (rx / 7) * 0.12 * up, 7);
+    this.vault = ease(this.vault, f & FLAG.VAULT ? 1 : 0, 12);
 
     const cyc = speed < 2.4 ? lerp(1.15, 0.86, speed / 2.4) : lerp(0.86, 0.56, (speed - 2.4) / 4.4);
     const before = this.phase;
     if (moving && gnd) this.phase += (dt / cyc) * back;
     if (moving && gnd && Math.floor(before * 2) !== Math.floor(this.phase * 2)) this.onStep?.();
 
-    const cr = s.crouch, amp = moving * this.ground * clamp(speed / 2, 0, 1), duty = lerp(0.62, 0.42, clamp((speed - 1.5) / 4.5, 0, 1));
+    const cr = Math.max(Math.min(1, s.stance) * up, this.vault * 0.85), amp = moving * this.ground * clamp(speed / 2, 0, 1), duty = lerp(0.62, 0.42, clamp((speed - 1.5) / 4.5, 0, 1));
     const stride = Math.min(speed * cyc * duty, lerp(1.0, 0.78, cr));
     const breathe = Math.sin(this.clock * 1.7) * 0.006;
     const bob = amp * (0.022 + 0.022 * this.run) * -Math.cos(this.phase * Math.PI * 4);
     const hips = new V(this.strafe * 0.12, 0.925 - cr * 0.36 - this.run * 0.03 + bob - (1 - this.ground) * 0.03, cr * 0.1);
 
-    this.body.position.set(0, 0, 0); this.body.rotation.set(0, 0, 0);
-    if (falling || (!s.alive && this.dead > 0)) { /* handled below */ }
+    // Lying down turns the whole figure face down: its own "up" then points ahead and its front at the ground.
+    const slope = (s.tilt ?? 0) * pr;
+    this.body.rotation.set(-Math.PI / 2 * pr + slope, 0, 0);
+    this.body.position.set(0, 0.19 * pr, 1.15 * pr).applyAxisAngle(AXIS, slope);
+    if (this.dead > 0) { const k = this.dead, fall = k * k * (3 - 2 * k) * up; this.body.rotation.x += fall * 1.5; this.body.rotation.y = fall * 0.35; this.body.position.y += 0.13 * fall; }
+    const inv = q3.copy(this.body.quaternion).invert();
+    /** a point given relative to the feet, in the turned frame of the body */
+    const flat = (x: number, y: number, z: number) => new V(x, y, z).sub(this.body.position).applyQuaternion(inv);
 
     // torso
     const stance = armed ? -0.42 * Math.max(this.aim, 0.55) * (1 - this.run * 0.6) : 0;
     const hipsQ = new Q().copy(E(-this.lean * 0.4, this.legYaw * 0.72, -this.strafe * 0.3));
     const tw = amp * Math.sin(this.phase * Math.PI * 2) * lerp(0.06, 0.16, this.run);
-    const spineQ = new Q().copy(E(-this.lean * 0.9 - cr * 0.38 - this.run * 0.07, this.legYaw * 0.3 + stance * 0.5 + tw * 0.4, -this.strafe));
-    const pit = s.pitch * lerp(0.25, 0.55, this.aim);
-    const chestQ = new Q().copy(E(-this.lean * 1.05 - cr * 0.34 - this.run * 0.1 + pit + breathe - this.heal * 0.12, stance + tw, -this.strafe * 1.1));
+    const spineQ = new Q().copy(E(-this.lean * 0.9 - cr * 0.38 - this.run * 0.07 + pr * 0.14, this.legYaw * 0.3 + stance * 0.5 * up + tw * 0.4, -this.strafe + tw * pr));
+    const pit = s.pitch * lerp(0.25, 0.55, this.aim) * lerp(1, 0.2, pr);
+    const chestQ = new Q().copy(E(-this.lean * 1.05 - cr * 0.34 - this.run * 0.1 + pit + breathe - this.heal * 0.12 + pr * 0.24, stance * up + tw, -this.strafe * 1.1));
     const spine = new V(0, 0.14, 0).applyQuaternion(hipsQ).add(hips);
     const chest = new V(0, 0.18, 0).applyQuaternion(spineQ).add(spine);
     const at = (x: number, y: number, z: number) => new V(x, y - 1.28, z).applyQuaternion(chestQ).add(chest);
     this.set(B.hips, hips, hipsQ); this.set(B.spine, spine, spineQ); this.set(B.chest, chest, chestQ);
-    const headP = at(0, 1.525, 0), headQ = new Q().copy(E(s.pitch * 0.75 - this.heal * 0.35, stance * 0.12, -this.strafe * 0.3 + (armed ? -0.09 * this.aim : 0)));
+    const headP = at(0, 1.525, 0), headQ = new Q().copy(E(s.pitch * 0.75 - this.heal * 0.35 + pr * 1.25, stance * 0.12, -this.strafe * 0.3 + (armed ? -0.09 * this.aim : 0)));
     this.set(B.head, headP, headQ);
 
     // legs
@@ -331,9 +344,14 @@ export class Soldier {
       const wide = lerp(0.025, 0.055, cr), stag = (1 - amp) * (side > 0 ? 0.11 : -0.09) * (0.6 + cr);
       const foot = new V(side * (0.1 + wide * (1 - amp * 0.6)) - sy * d, 0.095 + lift * amp, -cy * d + stag + 0.02);
       if (this.ground < 0.98) foot.lerp(new V(side * 0.12, hips.y - 0.68 - side * 0.06, side * 0.16 + 0.04), (1 - this.ground) * 0.9);
-      const pole = new V(-sy + side * (0.12 + cr * 0.35), 0, -cy);
+      if (pr > 0) {
+        // crawling: one knee at a time is drawn up to the side
+        const pull = amp * Math.max(0, Math.sin((this.phase + (side > 0 ? 0 : 0.5)) * Math.PI * 2));
+        foot.lerp(new V(side * (0.17 + pull * 0.1), 0.1 + pull * 0.26, 0.04), pr); toe = lerp(toe, -0.95, pr);
+      }
+      const pole = new V(-sy + side * (0.12 + cr * 0.35 + pr * 1.6), 0, -cy);
       this.limb(th, sh, root, foot, TH, SH, pole, -1);
-      this.set(ft, foot, q2.setFromEuler(eul.set(toe * amp + (1 - this.ground) * -0.5, this.legYaw - side * 0.14 * (1 - amp), 0, "YXZ")));
+      this.set(ft, foot, q2.setFromEuler(eul.set(toe * Math.max(amp, pr) + (1 - this.ground) * -0.5, this.legYaw - side * 0.14 * (1 - amp), 0, "YXZ")));
     }
 
     // weapon and arms
@@ -349,6 +367,12 @@ export class Soldier {
       const k = smoothstep(0, 1, this.aim * (1 - this.heal) * (1 - this.reload * 0.45));
       const gp = lowP.lerp(aimP, k), gq = lowQ.slerp(aimQ, k);
       if (this.reload > 0.01) gq.multiply(q2.setFromEuler(eul.set(0.3 * this.reload, 0, -0.35 * this.reload)));
+      if (pr > 0) {
+        const lie = smoothstep(0.15, 1, pr), aimed = Math.max(this.aim, 0.6) * (1 - moving * 0.5);
+        gp.lerp(flat(lerp(0.2, 0.06, aimed) + sw * 0.05, lerp(0.16, 0.32, aimed) + clamp(s.pitch, -0.3, 0.5) * 0.12, (pistol ? -0.92 : -0.72) + this.kick * 0.04), lie);
+        gq.slerp(new Q().copy(inv).multiply(E(clamp(s.pitch, -0.5, 0.7) * aimed + this.kick * 0.05, (1 - aimed) * 0.5, 0)), lie);
+        if (this.reload > 0.01) gq.multiply(q2.setFromEuler(eul.set(0, 0, -0.4 * this.reload * lie)));
+      }
       this.gun.position.copy(gp); this.gun.quaternion.copy(gq);
       this.muzzle.copy(model.muzzle).applyQuaternion(gq).add(gp);
       handR.set(0.012, -0.035, 0.035).applyQuaternion(gq).add(gp);
@@ -366,6 +390,7 @@ export class Soldier {
         const run = clamp(speed / 6, 0, 1), relax = at(side * (0.27 - run * 0.05), lerp(0.94, 1.12, run) + Math.abs(sgn) * run * 0.09 + idle * 0.3, -0.04 - run * 0.14 - sgn * lerp(0.16, 0.3, run));
         const up = at(side * 0.12, 1.42, side > 0 ? -0.26 - Math.sin(this.kick * Math.PI) * 0.32 : -0.34);
         h.copy(relax).lerp(up, guard);
+        if (pr > 0) h.lerp(flat(side * 0.24, 0.07, -0.72 + sw * side * 0.16), pr);
         if (this.heal > 0.01) h.lerp(at(side * 0.06, 1.25 + side * Math.sin(this.clock * 5) * 0.04, -0.28), this.heal);
       }
     }
@@ -374,9 +399,9 @@ export class Soldier {
     if (this.dead > 0) { const k = smoothstep(0.1, 0.8, this.dead); handR.lerp(at(0.55, 1.32, 0.12), k); handL.lerp(at(-0.42, 1.62, 0.1), k); }
     if (falling || chute || this.dead > 0.25) this.gun.visible = armed && this.dead > 0 && this.dead < 0.3;
     else this.gun.visible = armed;
-    this.limb(B.uaR, B.faR, shR, handR, UA, FA, new V(0.55, -0.8, 0.35), 1);
+    this.limb(B.uaR, B.faR, shR, handR, UA, FA, new V(lerp(0.55, 0.9, pr), lerp(-0.8, -0.35, pr), lerp(0.35, -0.5, pr)), 1);
     this.set(B.hR, handR, armed && !chute && !falling ? q2.copy(this.gun.quaternion).multiply(q1.setFromEuler(eul.set(-1.15, 0, 0))) : this.bones[B.faR].quaternion);
-    this.limb(B.uaL, B.faL, shL, handL, UA, FA, new V(-0.6, -0.8, 0.15), 1);
+    this.limb(B.uaL, B.faL, shL, handL, UA, FA, new V(lerp(-0.6, -0.9, pr), lerp(-0.8, -0.35, pr), lerp(0.15, -0.5, pr)), 1);
     this.set(B.hL, handL, this.bones[B.faL].quaternion);
 
     if (falling) { this.body.rotation.x = -1.25; this.body.position.set(0, 0.75, 0.75); }
@@ -388,11 +413,6 @@ export class Soldier {
       if (chute) { this.chute.scale.set(0.25 + 0.75 * o, 0.5 + 0.5 * o, 0.3 + 0.7 * o); this.chute.rotation.set(this.lean * 0.5 + Math.sin(this.clock * 1.3) * 0.03, 0, this.strafe * -1.5 + Math.sin(this.clock) * 0.04); this.chute.position.y = 1.75; }
       else { this.chute.scale.set(o, o * 0.5, o); this.chute.rotation.x = 1.2 * (1 - o); this.chute.position.y = 1.75 * o; }
     } else if (this.chute) this.chute.visible = false;
-    if (this.dead > 0) {
-      const k = this.dead, fall = k * k * (3 - 2 * k);
-      this.body.rotation.set(fall * 1.5, fall * 0.35, 0);
-      this.body.position.set(0, 0.13 * fall, 0);
-    }
   }
   /** World position of the muzzle after update(). */
   muzzleWorld(out: THREE.Vector3) { this.group.updateMatrixWorld(true); return this.body.localToWorld(out.copy(this.muzzle)); }

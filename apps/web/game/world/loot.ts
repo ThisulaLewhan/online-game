@@ -3,15 +3,15 @@ import { GUNS, isWeapon } from "@dropzone/shared";
 import type { NetLoot, NetState } from "@/lib/net";
 import { gunMaterial, guns, itemGeo } from "../weapons/models";
 
-const KINDS = [...GUNS, "ammo556", "ammo762", "ammo9", "shells", "medkit", "vest1", "vest2"];
-const MAX = 320;
+const KINDS = [...GUNS, "ammo556", "ammo762", "ammo9", "shells", "medkit", "vest1", "vest2", "helmet1", "helmet2"];
+const MAX = 320, GLINTS = 900;
 
 /** One instanced mesh per item kind, plus a soft glint so small items read in tall grass. */
 export class LootView {
   group = new THREE.Group();
   private meshes = new Map<string, THREE.InstancedMesh>();
   private glint: THREE.Points;
-  private pos = new Float32Array(MAX * 3);
+  private pos = new Float32Array(GLINTS * 3);
   private sig = "";
   constructor() {
     const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, metalness: 0.1 });
@@ -30,18 +30,40 @@ export class LootView {
     this.glint.frustumCulled = false; this.glint.renderOrder = 9;
     this.group.add(this.glint);
   }
-  sync(loot: NetState["loot"] | undefined) {
+  /** items on their way into the player's hands */
+  private flying: { mesh: THREE.Mesh; from: THREE.Vector3; t: number }[] = [];
+  private had = new Map<string, { kind: string; x: number; y: number; z: number }>();
+  update(dt: number, to: THREE.Vector3) {
+    this.flying = this.flying.filter((f) => {
+      f.t += dt / 0.28;
+      if (f.t >= 1) { this.group.remove(f.mesh); return false; }
+      const k = f.t * f.t;
+      f.mesh.position.lerpVectors(f.from, to, k); f.mesh.position.y += Math.sin(f.t * Math.PI) * 0.35;
+      f.mesh.rotation.y += dt * 9; f.mesh.scale.setScalar(1.1 - k * 0.7);
+      return true;
+    });
+  }
+  /** `self` is where the local player is, or null when nobody is collecting. `round` changes with every match. */
+  sync(loot: NetState["loot"] | undefined, self: THREE.Vector3 | null, round: string) {
     let last = "";
     if (loot) for (const k of loot.keys()) last = k;
-    const sig = `${loot?.size ?? 0}:${last}`;
+    const sig = `${round}:${loot?.size ?? 0}:${last}`;
     if (sig === this.sig) return;
+    if (self && this.sig.startsWith(`${round}:`)) for (const [id, l] of this.had) {
+      if (loot?.has(id) || Math.hypot(l.x - self.x, l.y - self.y, l.z - self.z) > 3.4) continue;
+      const src = this.meshes.get(l.kind); if (!src) continue;
+      const mesh = new THREE.Mesh(src.geometry, src.material); mesh.position.set(l.x, l.y, l.z);
+      this.group.add(mesh); this.flying.push({ mesh, from: mesh.position.clone(), t: 0 });
+    }
+    this.had.clear();
     this.sig = sig;
     for (const m of this.meshes.values()) m.count = 0;
     let n = 0;
     const M = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
     loot?.forEach((l: NetLoot, id: string) => {
       const m = this.meshes.get(l.kind);
-      if (!m || m.count >= MAX || n >= MAX) return;
+      if (!m || m.count >= MAX || n >= GLINTS) return;
+      this.had.set(id, { kind: l.kind, x: l.x, y: l.y, z: l.z });
       const w = isWeapon(l.kind), a = Number(id) * 2.4;
       M.compose(new THREE.Vector3(l.x, l.y + (w ? 0.035 : 0), l.z), q.setFromEuler(e.set(0, a, w ? Math.PI / 2 : 0, "YXZ")), new THREE.Vector3(1, 1, 1).multiplyScalar(w ? 1.12 : 1));
       m.setMatrixAt(m.count++, M);

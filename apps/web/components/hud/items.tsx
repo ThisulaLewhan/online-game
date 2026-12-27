@@ -1,0 +1,59 @@
+import { AMMO, ARMOR_VALUE, HEAL_AMOUNT, MAX_MEDKITS, WEAPONS, isAmmo, isHelmet, isWeapon, lootLabel, type InvMsg } from "@dropzone/shared";
+import { useGame } from "@/stores/game";
+
+/** Pictures of the real in-game models, made by scripts/render-previews.mjs. */
+export function ItemImage({ kind, className = "" }: { kind: string; className?: string }) {
+  // eslint-disable-next-line @next/next/no-img-element -- tiny fixed-size files; the image optimiser would only add a round trip
+  return <img src={`/items/${kind}.webp`} alt="" draggable={false} className={`object-contain ${className}`} />;
+}
+
+/** What someone needs to decide whether to take an item. */
+export function itemInfo(kind: string, n: number, inv: InvMsg | null, worn: { armor: number; helmet: number }): { facts: string; note: string } {
+  if (isWeapon(kind)) {
+    const w = WEAPONS[kind], full = inv && inv.slots[0] && inv.slots[1], old = inv?.slots[inv.active];
+    const dmg = w.pellets > 1 ? `${w.pellets} x ${w.damage}` : String(w.damage);
+    return {
+      facts: `${dmg} damage, ${Math.round(60000 / w.interval)} rounds a minute`,
+      note: full && old ? `${n}/${w.mag} loaded. Replaces ${WEAPONS[old.w].name}` : `${n}/${w.mag} loaded${w.ammo ? `, uses ${AMMO[w.ammo].name}` : ""}`,
+    };
+  }
+  if (isAmmo(kind)) {
+    const users = Object.values(WEAPONS).filter((w) => w.ammo === kind), mine = inv?.slots.find((s) => s && WEAPONS[s.w].ammo === kind);
+    return { facts: `${n} rounds. You carry ${inv?.ammo[kind] ?? 0} of ${AMMO[kind].max}`, note: mine ? `Fits your ${WEAPONS[mine.w].name}` : `Fits ${users.slice(0, 2).map((w) => w.name).join(" and ")}` };
+  }
+  if (kind === "medkit") return { facts: `Restores ${HEAL_AMOUNT} health in 4 seconds`, note: `You carry ${inv?.medkits ?? 0} of ${MAX_MEDKITS}` };
+  const v = ARMOR_VALUE[kind as "vest1"], have = isHelmet(kind) ? worn.helmet : worn.armor;
+  return { facts: `${v} durability, protects the ${isHelmet(kind) ? "head" : "body"}`, note: have >= v ? "The one you wear is better" : have ? `Yours has ${have} left` : `You have no ${isHelmet(kind) ? "helmet" : "vest"}` };
+}
+
+export function PickupCard({ touch }: { touch?: boolean }) {
+  const loot = useGame((s) => s.hud.loot), inv = useGame((s) => s.inv), armor = useGame((s) => s.hud.armor), helmet = useGame((s) => s.hud.helmet);
+  if (!loot) return null;
+  const { facts, note } = itemInfo(loot.kind, loot.n, inv, { armor, helmet });
+  return (
+    <>
+      {!touch && <kbd className="flex w-10 shrink-0 items-center justify-center self-stretch bg-bone text-2xl font-bold text-ink [text-shadow:none]">E</kbd>}
+      <ItemImage kind={loot.kind} className={touch ? "h-11 w-18 shrink-0" : "h-16 w-28 shrink-0"} />
+      <span className="min-w-0 text-left">
+        <span className={`block font-semibold leading-tight ${touch ? "text-base" : "text-xl"}`} data-testid="loot-name">{touch && "Take "}{lootLabel(loot.kind)}{isAmmo(loot.kind) && ` x${loot.n}`}</span>
+        {!touch && <span className="block text-base leading-snug">{facts}</span>}
+        <span className={`block leading-snug ${touch ? "text-sm" : "text-base text-ash"}`}>{note}</span>
+      </span>
+    </>
+  );
+}
+
+/** Confirms what just went into the bag, with its picture. */
+export function Taken() {
+  const taken = useGame((s) => s.taken);
+  return (
+    <ul className="absolute left-[calc(50%+17rem)] bottom-8 flex flex-col gap-1.5 touch:bottom-auto touch:left-[calc(var(--sl)+126px)] touch:top-[calc(var(--st)+64px)] tall:left-[calc(var(--sl)+8px)] tall:top-[calc(var(--st)+230px)]" aria-live="polite" data-testid="taken">
+      {taken.map((t) => (
+        <li key={t.key} className="taken-in flex items-center gap-3 bg-ink/75 py-1 pl-2 pr-4 text-lg font-semibold touch:gap-2 touch:py-0.5 touch:pr-3 touch:text-sm">
+          <ItemImage kind={t.kind} className="h-9 w-14 touch:h-6 touch:w-9" />
+          <span>{isAmmo(t.kind) ? `+${t.n} ` : t.n > 1 && t.kind === "medkit" ? `+${t.n} ` : ""}{lootLabel(t.kind)}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}

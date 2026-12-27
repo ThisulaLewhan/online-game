@@ -1,4 +1,4 @@
-import { AMMO, ARMOR_VALUE, MAX_MEDKITS, WEAPONS, isAmmo, isWeapon, type GunId, type LootKind, type Rng, type ZoneCircle, type World } from "@dropzone/shared";
+import { AMMO, ARMOR_VALUE, MAX_MEDKITS, WEAPONS, isAmmo, isHelmet, isWeapon, type GunId, type LootKind, type PickedMsg, type Rng, type ZoneCircle, type World } from "@dropzone/shared";
 import { LootState, type RoomState } from "../schemas/state";
 import type { Combatant } from "./player";
 
@@ -15,9 +15,9 @@ export function dropLoot(state: RoomState, world: World, kind: LootKind, n: numb
 
 const TABLE: [LootKind, number][] = [
   ["rifle", 8], ["ak", 6], ["smg", 7], ["pdw", 6], ["shotgun", 6], ["auto12", 3], ["pistol", 7], ["magnum", 4], ["lmg", 4], ["dmr", 4], ["scout", 3], ["sniper", 2],
-  ["ammo556", 8], ["ammo762", 6], ["ammo9", 8], ["shells", 5], ["medkit", 15], ["vest1", 9], ["vest2", 5],
+  ["ammo556", 8], ["ammo762", 6], ["ammo9", 8], ["shells", 5], ["medkit", 15], ["vest1", 9], ["vest2", 5], ["helmet1", 8], ["helmet2", 4],
 ];
-const ARENA_TABLE: [LootKind, number][] = [...TABLE.filter(([k]) => isWeapon(k)), ["medkit", 20], ["vest1", 10], ["vest2", 6]];
+const ARENA_TABLE: [LootKind, number][] = [...TABLE.filter(([k]) => isWeapon(k)), ["medkit", 20], ["vest1", 10], ["vest2", 6], ["helmet1", 9], ["helmet2", 5]];
 const draw = (rng: Rng, table: [LootKind, number][]) => {
   let r = rng.next() * table.reduce((a, [, w]) => a + w, 0);
   for (const [k, w] of table) if ((r -= w) <= 0) return k;
@@ -51,11 +51,12 @@ export function stockArena(state: RoomState, world: World, rng: Rng, fill: numbe
   }
 }
 
-/** Applies a pickup. Returns a refusal reason, or null when the item was taken. */
-export function takeLoot(state: RoomState, world: World, p: Combatant, id: string): string | null {
+/** Applies a pickup. Says what was taken and how much, or why nothing was. */
+export function takeLoot(state: RoomState, world: World, p: Combatant, id: string): PickedMsg {
   const l = state.loot.get(id);
-  if (!l) return "Already taken";
+  if (!l) return { why: "Already taken" };
   const kind = l.kind as LootKind, inv = p.inv;
+  let n = l.n;
   if (isWeapon(kind)) {
     let slot: 0 | 1 = inv.active;
     if (inv.slots[slot]) {
@@ -68,19 +69,20 @@ export function takeLoot(state: RoomState, world: World, p: Combatant, id: strin
     if (wasEmpty || slot === inv.active) { inv.active = slot; p.cancelActions(); }
   } else if (isAmmo(kind)) {
     const took = p.addAmmo(kind, l.n);
-    if (!took) return `${AMMO[kind].name} is full`;
-    if (took < l.n) { l.n -= took; p.invDirty = true; return null; }
+    if (!took) return { why: `${AMMO[kind].name} is full` };
+    n = took;
+    if (took < l.n) { l.n -= took; p.invDirty = true; return { kind, n }; }
   } else if (kind === "medkit") {
-    if (inv.medkits >= MAX_MEDKITS) return "Med kits are full";
+    if (inv.medkits >= MAX_MEDKITS) return { why: "Med kits are full" };
     inv.medkits++;
   } else {
-    const v = ARMOR_VALUE[kind];
-    if (p.state.armor >= v) return "Your vest is better";
-    p.state.armor = v;
+    const slot = isHelmet(kind) ? "helmet" : "armor", v = n = ARMOR_VALUE[kind];
+    if (p.state[slot] >= v) return { why: `Your ${slot === "helmet" ? "helmet" : "vest"} is better` };
+    p.state[slot] = v;
   }
   state.loot.delete(id);
   p.invDirty = true;
-  return null;
+  return { kind, n };
 }
 
 export function spillInventory(state: RoomState, world: World, p: Combatant) {
@@ -88,7 +90,8 @@ export function spillInventory(state: RoomState, world: World, p: Combatant) {
   for (const s of p.inv.slots) if (s && s.w !== "fists") out.push([s.w, s.mag]);
   for (const k of Object.keys(AMMO) as (keyof typeof AMMO)[]) if (p.inv.ammo[k] > 0) out.push([k, p.inv.ammo[k]]);
   for (let i = 0; i < p.inv.medkits; i++) out.push(["medkit", 1]);
-  if (p.state.armor > 50) out.push(["vest2", 1]);
+  if (p.state.armor > ARMOR_VALUE.vest1) out.push(["vest2", 1]);
+  if (p.state.helmet > ARMOR_VALUE.helmet1) out.push(["helmet2", 1]);
   out.forEach(([k, n], i) => {
     const a = (i / out.length) * 6.28;
     dropLoot(state, world, k, n, p.move.x + Math.cos(a) * 0.8, p.move.y, p.move.z + Math.sin(a) * 0.8);
