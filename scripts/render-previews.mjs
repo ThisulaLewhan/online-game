@@ -36,6 +36,7 @@ const MODES = {
   chamber: { map: "urban", eye: [0.55, 1.6, 2.3], look: [-0.15, 1.35, 0], cast: [[0, 0, 12, "pistol", 1, 1, { f: AIM }]] },
   survival: { map: "mountain", eye: [-0.9, 1.5, 4.2], look: [0.3, 0.7, -0.6], cast: [[-0.4, 0.3, 40, "ak", 2, 2, { f: AIM }], [1.9, -1.1, 110, "fists", 5, 5, { dead: 1 }]] },
   classic: { map: "island", at: [16, 80], yaw: 0.35, eye: [0, 36, 12], look: [1, 33, 0], cast: [[-2.8, 0, 200, "fists", 0, 0, { f: CHUTE, y: 33.4 }], [4.4, -9, 190, "fists", 1, 1, { f: CHUTE, y: 32.4 }], [10, -26, 185, "fists", 2, 0, { f: CHUTE, y: 30.5 }]] },
+  duo: { map: "valley", eye: [0.2, 1.5, 4.6], look: [0, 0.95, -0.6], cast: [[-0.75, 0.3, 28, "scar", 2, 2, { f: AIM }], [0.8, -0.2, -32, "rifle", 5, 2, { f: AIM | CROUCH }]] },
   blitz: { map: "desert", eye: [0.5, 1.3, 4.6], look: [0, 1.7, -2], cast: [[-0.8, 0.8, 12, "pistol", 3, 3, { f: SPRINT, v: 6.7 }], [2.8, -5, -10, "fists", 0, 0, { f: CHUTE, y: 1.4 }]] },
 };
 
@@ -119,7 +120,7 @@ if (!what || what === "modes") {
 
 if (!what || what === "items") {
   await mkdir(file("items"), { recursive: true });
-  for (const kind of await page.evaluate(() => [...window.__dz.guns, "ammo556", "ammo762", "ammo9", "ammo50", "shells", "frag", "smoke", "fuelcan", "medkit", "vest1", "vest2", "helmet1", "helmet2"])) {
+  for (const kind of await page.evaluate(() => [...window.__dz.guns, "ammo556", "ammo762", "ammo9", "ammo50", "shells", "frag", "smoke", "fuelcan", "medkit", "vest1", "vest2", "vest3", "helmet1", "helmet2", "helmet3", "ghillie"])) {
     const data = await page.evaluate((kind) => {
       const d = window.__dz, T = d.three, gun = d.guns.includes(kind), geo = d.item(kind);
       d.engine.update = () => {};

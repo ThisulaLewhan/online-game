@@ -1,0 +1,91 @@
+import * as THREE from "three";
+import { CRATE, cargoFlight, crateY, type AirDrop } from "@dropzone/shared";
+import { parachute } from "../characters/soldier";
+import { Geo } from "../world/geo";
+import { PlaneView } from "./plane";
+
+/** The smoke stands taller than any building, so the crate can be found from across the map. */
+const PUFFS = 150, RISE = 200, BURN_MS = 180000;
+
+function crateGeo() {
+  const g = new Geo(), w = CRATE.half * 2, h = CRATE.h, r = CRATE.half;
+  g.soft(w - 0.06, h - 0.1, w - 0.06, "#a8231a", 0, h / 2, 0, 0, 0, 0, 0.04);
+  for (const y of [0.07, h - 0.07]) for (const s of [-1, 1]) { g.box(w, 0.14, 0.1, "#6d150f", 0, y, s * (r - 0.05)); g.box(0.1, 0.14, w, "#6d150f", s * (r - 0.05), y, 0); }
+  for (const x of [-1, 1]) for (const z of [-1, 1]) g.box(0.12, h, 0.12, "#6d150f", x * (r - 0.06), h / 2, z * (r - 0.06));
+  // webbing over the lid and a painted band on every side
+  for (const o of [-0.34, 0.34]) { g.box(0.09, 0.03, w + 0.02, "#e6dfcd", o, h + 0.005, 0); for (const s of [-1, 1]) g.box(0.09, h, 0.025, "#e6dfcd", o, h / 2, s * (r + 0.003)); }
+  for (const s of [-1, 1]) g.box(0.03, 0.26, w - 0.3, "#f1eee2", s * (r - 0.022), h * 0.52, 0);
+  return g.build();
+}
+
+/** One crate: its plane, its fall and the red smoke that marks where it lies. */
+class One {
+  readonly group = new THREE.Group();
+  readonly plane = new PlaneView();
+  readonly smoke: THREE.Points;
+  private canopy = parachute(3);
+  private gone = 1;
+  constructor(readonly d: AirDrop, crate: THREE.Mesh, smoke: THREE.ShaderMaterial) {
+    ((this.canopy.children[0] as THREE.Mesh).material as THREE.MeshStandardMaterial).color.set("#b3261c");
+    this.canopy.scale.setScalar(1.35); this.canopy.position.y = CRATE.h + 0.9;
+    const g = new THREE.BufferGeometry(), p = new Float32Array(PUFFS * 3);
+    for (let i = 0; i < PUFFS; i++) p[i * 3] = i / PUFFS;
+    g.setAttribute("position", new THREE.BufferAttribute(p, 3));
+    this.smoke = new THREE.Points(g, smoke); this.smoke.frustumCulled = false; this.smoke.renderOrder = 8; this.smoke.visible = false;
+    this.group.add(crate, this.canopy); this.group.visible = false; this.group.rotation.y = d.yaw;
+  }
+  update(dt: number, now: number, ear: THREE.Vector3, id: string) {
+    const { d } = this, y = crateY(d, now), down = now >= d.land;
+    this.plane.update(dt, cargoFlight(d), now, ear, false, `cargo${id}`);
+    this.group.visible = y !== null; this.smoke.visible = y !== null && now < d.land + BURN_MS;
+    if (y === null) return;
+    const s = now / 1000, k = Math.min(1, (now - d.at) / 1500);
+    this.group.position.set(d.x, y, d.z);
+    this.group.rotation.set(down ? 0 : Math.sin(s * 1.3) * 0.05, d.yaw, down ? 0 : Math.cos(s * 1.1) * 0.05);
+    this.gone = down ? Math.max(0, this.gone - dt / 1.6) : 1;
+    this.canopy.visible = this.gone > 0;
+    this.canopy.scale.set(1.35 * (0.3 + 0.7 * k), 1.35 * k * (0.15 + 0.85 * this.gone), 1.35 * (0.3 + 0.7 * k));
+    this.canopy.rotation.x = (1 - this.gone) * 1.2;
+    // apart from the crate, which sways on its lines: the smoke always stands upright
+    this.smoke.position.set(d.x, y + CRATE.h, d.z);
+  }
+  dispose() { this.group.removeFromParent(); this.plane.group.removeFromParent(); this.smoke.removeFromParent(); this.smoke.geometry.dispose(); }
+}
+
+export class DropView {
+  readonly group = new THREE.Group();
+  private list = new Map<string, One>();
+  private geo = crateGeo();
+  private mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 });
+  private smoke = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, uniforms: { uT: { value: 0 }, uH: { value: 800 } },
+    // A thin foot that opens into a broad head and leans with the wind. Never smaller than a few pixels, never fogged, and kept in front of the
+    // far plane, so it is seen as far as the map goes on every graphics setting.
+    vertexShader: `uniform float uT, uH; varying float vK;
+      void main(){ float k = fract(position.x + uT*0.02), a = position.x*40.0, w = 0.15 + k*7.0; vK = k;
+        vec3 p = vec3(sin(a+k*5.0)*w + k*k*34.0, pow(k, 1.25)*${RISE.toFixed(1)}, cos(a*1.7+k*4.0)*w + k*k*12.0);
+        vec4 m = modelViewMatrix*vec4(p, 1.0); gl_Position = projectionMatrix*m; gl_Position.z = min(gl_Position.z, gl_Position.w*0.99999);
+        gl_PointSize = clamp(uH*projectionMatrix[1][1]*0.5*(1.3+k*30.0)/max(0.5, -m.z), 5.0, 300.0); }`,
+    fragmentShader: `varying float vK;
+      void main(){ float r = length(gl_PointCoord-0.5)*2.0; float a = smoothstep(1.0, 0.15, r)*0.7*smoothstep(0.0, 0.01, vK)*(1.0-smoothstep(0.75, 1.0, vK));
+        gl_FragColor = vec4(mix(vec3(0.62,0.012,0.008), vec3(0.5,0.035,0.028), vK), a);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  });
+  constructor(private shadows: boolean) {}
+  /** Call before the vehicles, like the plane: they close the list of running engines. */
+  update(dt: number, drops: Map<string, AirDrop> | undefined, now: number, ear: THREE.Vector3, height: number) {
+    this.smoke.uniforms.uT.value += dt; this.smoke.uniforms.uH.value = height;
+    for (const [id, o] of this.list) if (!drops?.has(id) || drops.get(id)!.at !== o.d.at) { o.dispose(); this.list.delete(id); }
+    drops?.forEach((d, id) => {
+      let o = this.list.get(id);
+      if (!o) {
+        const m = new THREE.Mesh(this.geo, this.mat); m.castShadow = this.shadows; m.receiveShadow = true;
+        o = new One({ x: d.x, y: d.y, z: d.z, top: d.top, yaw: d.yaw, at: d.at, land: d.land }, m, this.smoke);
+        this.list.set(id, o); this.group.add(o.group, o.plane.group, o.smoke);
+      }
+      o.update(dt, now, ear, id);
+    });
+  }
+}

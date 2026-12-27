@@ -240,7 +240,7 @@ function sniper(): Bare {
 }
 
 /** Height of each sight's glass above the rail. */
-const RISE: Record<SightId, number> = { iron: 0.034, reddot: 0.042, holo: 0.038, x2: 0.045, x4: 0.045, x6: 0.05, x8: 0.054 };
+const RISE: Record<SightId, number> = { iron: 0.034, reddot: 0.042, holo: 0.038, x2: 0.045, x4: 0.045, vario: 0.054 };
 const LENS = "#33434d";
 /** Open ring facing along the barrel: inside and outside walls and both rims. */
 function ring(g: Geo, r0: number, r1: number, len: number, color: string, y: number, z: number, seg = 22) {
@@ -267,7 +267,7 @@ function mount(g: Geo, id: SightId, rail: number, z: number, front?: [number, nu
     g.box(0.034, 0.008, 0.03, DRK, 0, rail + 0.003, z); for (const s of [-1, 1]) g.box(0.007, top - rail + 0.002, 0.012, DRK, s * 0.0105, (top + rail) / 2, z);
     g.box(0.003, top - foot, 0.005, BLK, 0, (top + foot) / 2, fz); g.box(0.018, 0.012, 0.018, DRK, 0, foot + 0.004, fz); for (const s of [-1, 1]) g.box(0.003, top - foot + 0.006, 0.012, BLK, s * 0.0135, (top + foot) / 2 + 0.003, fz);
   } else {
-    const [len, r] = id === "x4" ? [0.2, 0.0165] : id === "x6" ? [0.25, 0.0185] : [0.3, 0.0205];
+    const [len, r] = id === "x4" ? [0.2, 0.0165] : [0.3, 0.0205];
     g.cyl(r, r, len * 0.7, BLK, 0, y, z, Math.PI / 2, 0, 0, 16);
     // objective bell, eyepiece with its rubber lip, turrets, zoom ring, two clamps
     g.cyl(r, r * 1.5, len * 0.2, BLK, 0, y, z - len * 0.42, Math.PI / 2, 0, 0, 18); ring(g, r * 1.36, r * 1.5, len * 0.14, BLK, y, z - len * 0.58, 18); g.cyl(r * 1.38, r * 1.38, 0.004, LENS, 0, y, z - len * 0.56, Math.PI / 2, 0, 0, 18);
@@ -300,18 +300,28 @@ export function itemGeo(kind: string): THREE.BufferGeometry {
   if (kind === "medkit") {
     g.soft(0.36, 0.15, 0.25, "#5d6a42", 0, 0.075, 0, 0, 0, 0, 0.12); g.box(0.365, 0.012, 0.255, "#3f492c", 0, 0.085, 0);
     g.box(0.03, 0.006, 0.12, "#eeeadb", 0, 0.153, 0); g.box(0.12, 0.006, 0.03, "#eeeadb", 0, 0.153, 0); g.box(0.1, 0.02, 0.02, DRK, 0, 0.09, 0.14);
-  } else if (kind === "vest1" || kind === "vest2") {
-    const c = kind === "vest1" ? "#857c55" : "#3a443c";
+  } else if (kind.startsWith("vest")) {
+    const c = kind === "vest1" ? "#857c55" : kind === "vest2" ? "#3a443c" : "#23292d";
     g.soft(0.46, 0.09, 0.5, c, 0, 0.06, 0, 0, 0, 0, 0.25); g.soft(0.36, 0.05, 0.32, "#2c2f28", 0, 0.1, 0.02, 0, 0, 0, 0.2);
     for (const x of [-0.12, 0, 0.12]) g.soft(0.1, 0.06, 0.14, c, x, 0.125, 0.12, 0, 0, 0, 0.25);
     for (const x of [-0.15, 0.15]) g.box(0.07, 0.03, 0.16, c, x, 0.07, -0.3);
-    if (kind === "vest2") g.soft(0.3, 0.05, 0.12, "#4d5748", 0, 0.13, -0.08, 0, 0, 0, 0.2);
-  } else if (kind === "helmet1" || kind === "helmet2") {
-    const c = kind === "helmet1" ? "#857c55" : "#323a35";
+    if (kind !== "vest1") g.soft(0.3, 0.05, 0.12, kind === "vest3" ? "#b98a3c" : "#4d5748", 0, 0.13, -0.08, 0, 0, 0, 0.2);
+  } else if (kind.startsWith("helmet")) {
+    const c = kind === "helmet1" ? "#857c55" : kind === "helmet2" ? "#323a35" : "#1f2427";
     g.add(new THREE.SphereGeometry(0.15, 18, 9, 0, Math.PI * 2, 0, Math.PI * 0.54), c, 0, 0.05, 0, 0, 0, 0, new THREE.Vector3(1, 0.98, 1.16));
     g.add(new THREE.TorusGeometry(0.15, 0.01, 5, 22), "#2c2f28", 0, 0.036, 0, Math.PI / 2, 0, 0, new THREE.Vector3(1, 1.16, 1));
     g.soft(0.05, 0.05, 0.03, "#23251f", 0, 0.15, -0.16, -0.4, 0, 0, 0.3);
-    if (kind === "helmet2") { for (const x of [-1, 1]) g.soft(0.03, 0.09, 0.13, "#2f362f", x * 0.148, 0.075, 0.01, 0, 0, 0, 0.35); g.soft(0.13, 0.05, 0.03, "#4d5748", 0, 0.13, 0.155, 0.3, 0, 0, 0.3); }
+    if (kind === "helmet3") { g.soft(0.25, 0.13, 0.07, "#2a3034", 0, 0.03, -0.15, 0.08, 0, 0, 0.4); g.soft(0.22, 0.036, 0.03, "#0c0f11", 0, 0.078, -0.182, 0, 0, 0, 0.3); g.soft(0.018, 0.016, 0.28, "#b98a3c", 0, 0.196, 0, 0, 0, 0, 0.3); }
+    if (kind !== "helmet1") { for (const x of [-1, 1]) g.soft(0.03, 0.09, 0.13, "#2f362f", x * 0.148, 0.075, 0.01, 0, 0, 0, 0.35); g.soft(0.13, 0.05, 0.03, "#4d5748", 0, 0.13, 0.155, 0.3, 0, 0, 0.3); }
+  } else if (kind === "ghillie") {
+    // a rolled-up suit with strips of cloth and grass hanging off it
+    g.soft(0.5, 0.2, 0.3, "#5c5f38", 0, 0.1, 0, 0, 0, 0, 0.45);
+    let seed = 7; const r = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    for (let i = 0; i < 150; i++) {
+      const a = r() * Math.PI, x = (r() - 0.5) * 0.5, up = Math.sin(a), out = Math.cos(a), l = 0.07 + r() * 0.09;
+      g.box(0.016, l, 0.004, ["#7a7c42", "#969a55", "#5a6433", "#a08d57", "#6b5b38"][Math.floor(r() * 5)], x, 0.1 + up * 0.11, out * 0.17, out * 1.3 + (r() - 0.5), r() * 3, (r() - 0.5) * 1.4);
+    }
+    for (const x of [-0.14, 0.14]) g.box(0.03, 0.215, 0.315, "#3c3a26", x, 0.105, 0);
   } else if (kind === "frag") {
     g.add(new THREE.SphereGeometry(0.034, 14, 10), "#4c5636", 0, 0.036, 0, 0, 0, 0, new THREE.Vector3(1, 1.12, 1)); g.cyl(0.011, 0.013, 0.02, STL, 0, 0.08, 0); g.box(0.012, 0.004, 0.05, STL, 0, 0.088, 0.018, 0.25); g.box(0.012, 0.05, 0.004, STL, 0, 0.062, 0.043, -0.1);
     g.add(new THREE.TorusGeometry(0.012, 0.0018, 5, 14), CHROME, -0.018, 0.084, 0, 0, Math.PI / 2, 0); g.box(0.07, 0.006, 0.07, "#d1a63f", 0, 0.05, 0, 0, 0.78, 0);

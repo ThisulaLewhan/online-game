@@ -17,9 +17,11 @@ export const LOBBY_RECONNECT_S = 20;
 export const MATCH_RECONNECT_S = 45;
 
 /** Bumped whenever client and server must be deployed together. */
-export const PROTOCOL = 5;
+export const PROTOCOL = 7;
 
 export const MAX_HP = 150;
+/** Health and damage as players read them: full health is shown as 100, and anyone alive has at least 1. */
+export const shown = (hp: number) => (hp > 0 ? Math.max(1, Math.round((hp / MAX_HP) * 100)) : 0);
 /** Share of a body hit a vest takes, and of a head hit a helmet takes, until it is used up. */
 export const ARMOR_ABSORB = 0.4;
 export const HELMET_ABSORB = 0.45;
@@ -48,7 +50,6 @@ export const DROWN_DPS = 14;
 /** Royale modes: share of the first wait that passes before the next safe zone is shown. */
 export const ZONE_REVEAL = 0.5;
 
-export const DROP_HEIGHT = 230;
 export const COUNTDOWN_MS = 4000;
 
 /** Arena modes: radius around the chosen location, and what crossing it costs per second. */

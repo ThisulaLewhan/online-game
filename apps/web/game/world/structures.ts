@@ -4,10 +4,10 @@ import { Geo } from "./geo";
 import type { TexName, Textures } from "./textures";
 
 /** metres covered by one texture repeat */
-const SCALE: Record<MatId, number> = { plaster: 3.2, concrete: 3.4, planks: 1.9, corrugated: 1.7, roof: 2.4, brick: 1.7, metal: 2.2 };
+const SCALE: Record<MatId, number> = { plaster: 3.2, concrete: 3.4, planks: 1.9, corrugated: 1.7, roof: 2.4, brick: 1.7, metal: 2.2, stone: 1.7 };
 const LOOK: Record<MatId, { rough: number; metal: number; lift: number }> = {
   plaster: { rough: 0.95, metal: 0, lift: 1.25 }, concrete: { rough: 0.93, metal: 0, lift: 1.5 }, planks: { rough: 0.9, metal: 0, lift: 1.55 },
-  corrugated: { rough: 0.55, metal: 0.35, lift: 1.9 }, roof: { rough: 0.9, metal: 0, lift: 0.8 }, brick: { rough: 0.94, metal: 0, lift: 1.05 }, metal: { rough: 0.6, metal: 0.3, lift: 1.5 },
+  corrugated: { rough: 0.55, metal: 0.35, lift: 1.9 }, roof: { rough: 0.9, metal: 0, lift: 0.8 }, brick: { rough: 0.94, metal: 0, lift: 1.05 }, metal: { rough: 0.6, metal: 0.3, lift: 1.5 }, stone: { rough: 0.94, metal: 0, lift: 1 },
 };
 
 class Buf { p: number[] = []; n: number[] = []; u: number[] = []; c: number[] = []; i: number[] = []; }
@@ -37,8 +37,7 @@ function pushBox(buf: Buf, b: Box, ground: number) {
   const ou = (b.x + b.z) * 0.37, y0 = (b.y - hy) * k, y1 = (b.y + hy) * k;
   const side = (ax: number, az: number, bx: number, bz: number, nx: number, nz: number, w: number) => {
     const u1 = ou + w * 2 * k;
-    const uvs = b.mat === "corrugated" || b.mat === "planks" || b.mat === "brick" || b.mat === "plaster" || b.mat === "concrete" || b.mat === "metal" || b.mat === "roof"
-      ? [[ou, y0], [u1, y0], [u1, y1], [ou, y1]] : [];
+    const uvs = [[ou, y0], [u1, y0], [u1, y1], [ou, y1]];
     // a mid row lets the grime gradient stay near the bottom of tall walls
     const cut = ground + 1.4 - b.y;
     if (cut > -hy + 0.2 && cut < hy - 0.2) {
@@ -83,11 +82,14 @@ function pushGable(roof: Buf, wall: Buf, under: Buf, g: Gable) {
   }
 }
 
+/** Rough stone slabs look like the boulders beside them. */
+const skin = (m: MatId): TexName => (m === "stone" ? "boulder" : m);
+
 /** Which building textures a map needs. */
 export function surfacesOf(map: GameMap): Set<TexName> {
   const out = new Set<TexName>(["planks"]);
-  for (const b of map.boxes) if (b.vis) out.add(b.mat);
-  for (const g of map.gables) { out.add(g.mat); out.add(g.wall); }
+  for (const b of map.boxes) if (b.vis) out.add(skin(b.mat));
+  for (const g of map.gables) { out.add(skin(g.mat)); out.add(skin(g.wall)); }
   if (map.rocks.length) out.add("boulder");
   if (map.trees.length) out.add("bark");
   return out;
@@ -131,7 +133,7 @@ export function* makeStructures(map: GameMap, tex: Textures, detailRange: number
   const mat = (m: MatId) => {
     let x = mats.get(m);
     if (!x) {
-      mats.set(m, (x = new THREE.MeshStandardMaterial({ map: tex.d[m], normalMap: tex.n[m] ?? null, vertexColors: true, roughness: LOOK[m].rough, metalness: LOOK[m].metal })));
+      mats.set(m, (x = new THREE.MeshStandardMaterial({ map: tex.d[skin(m)], normalMap: tex.n[skin(m)] ?? null, vertexColors: true, roughness: LOOK[m].rough, metalness: LOOK[m].metal })));
       const clean = CLEAN[m];
       if (clean) { x.onBeforeCompile = (s) => { s.fragmentShader = s.fragmentShader.replace("#include <map_fragment>", `#include <map_fragment>\n${clean}`); }; x.customProgramCacheKey = () => `wall-${m}`; }
     }

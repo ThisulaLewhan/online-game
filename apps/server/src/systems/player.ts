@@ -31,6 +31,8 @@ export class Combatant {
   lastSeq = 0;
   inv: InvMsg = emptyInventory();
   nextFire = 0;
+  /** how far firing has opened up the weapon, and when it last did */
+  heat = 0; shotAt = 0;
   reloadUntil = 0;
   healUntil = 0;
   damage = 0;
@@ -38,6 +40,10 @@ export class Combatant {
   nextThrow = 0;
   /** earliest time to call the team again while knocked down */
   nextHelp = 0;
+  /** place marked on the map, and when the next change is allowed */
+  mark: [number, number] | null = null;
+  nextMark = 0;
+  nextEmote = 0;
   /** what they are holding the use button for */
   busy: { k: "revive" | "refuel"; id: string; until: number; x: number; z: number } | null = null;
   /** knocked down: by whom, with what, and the health still owed to bleeding */
@@ -73,13 +79,13 @@ export class Combatant {
     this.inv = emptyInventory();
     this.queue = [];
     this.past = [];
-    this.buttons = this.nextFire = this.reloadUntil = this.healUntil = this.safeUntil = this.budget = this.nextThrow = this.nextHelp = this.bleed = this.bumped = this.drown = 0;
+    this.buttons = this.heat = this.shotAt = this.nextFire = this.reloadUntil = this.healUntil = this.safeUntil = this.budget = this.nextThrow = this.nextHelp = this.bleed = this.bumped = this.drown = 0;
     this.busy = this.downBy = null;
     this.shun.clear();
     if (!back) { this.damage = 0; this.state.kills = this.state.deaths = this.state.score = 0; }
     this.invDirty = true;
     const s = this.state;
-    s.yaw = yaw; s.pitch = 0; s.hp = MAX_HP; s.armor = s.helmet = s.vest = s.lid = 0; s.ride = ""; s.seat = 0; s.help = 0; s.backAt = 0; s.safe = false; s.alive = true; s.inMatch = true; s.weapon = "fists";
+    s.yaw = yaw; s.pitch = 0; s.hp = MAX_HP; s.armor = s.helmet = s.vest = s.lid = 0; s.suit = false; s.ride = ""; s.seat = 0; s.help = 0; s.backAt = 0; s.safe = false; s.alive = true; s.inMatch = true; s.weapon = "fists";
     this.publish();
   }
 
@@ -140,6 +146,7 @@ export class Combatant {
     if (this.healUntil) f |= FLAG.HEAL;
     if (m.mode === MODE.FREEFALL) f |= FLAG.FREEFALL;
     if (m.mode === MODE.CHUTE) f |= FLAG.CHUTE;
+    if (m.mode === MODE.PLANE) f |= FLAG.PLANE;
     s.flags = f;
     s.weapon = this.weapon.id;
   }

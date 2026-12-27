@@ -1,7 +1,8 @@
 import * as THREE from "three";
-import { FLAG, clamp, lerp, smoothstep, wrapAngle, type GunId, type SightId, type WeaponId } from "@dropzone/shared";
+import { FLAG, GRAVITY, clamp, lerp, smoothstep, wrapAngle, type GunId, type SightId, type WeaponId, EMOTE_S, type EmoteId } from "@dropzone/shared";
 import { gunMaterial, gunWith, guns } from "../weapons/models";
 import { B, BANDS, REST, bodyGeo, material } from "./parts";
+import { coatOf, shagMaterial, type Shag } from "./ghillie";
 
 /**
  * The rig is flat: every bone is posed directly in model space (facing -z), with two-bone IK for limbs.
@@ -12,7 +13,7 @@ const UA = 0.285, FA = 0.26, TH = 0.42, SH = 0.405;
 const V = THREE.Vector3, Q = THREE.Quaternion;
 
 let chuteGeo: THREE.BufferGeometry | null = null;
-function parachute(band: number) {
+export function parachute(band: number) {
   if (!chuteGeo) {
     const cells = 14, rows = 6, w = 6.4, d = 2.5, p: number[] = [], c: number[] = [], idx: number[] = [];
     for (let j = 0; j <= rows; j++) for (let i = 0; i <= cells * 4; i++) {
@@ -67,6 +68,8 @@ export interface Pose {
   ride?: Seat | null;
   /** a grenade is held ready */
   cook?: boolean;
+  /** on the winners' stage: what they do, and for how many seconds already */
+  emote?: { k: EmoteId; t: number } | null;
 }
 /** A seat, as the body needs to know it. Heights and places are relative to the point the server puts the player at. */
 export interface Seat { yaw: number; pitch: number; roll: number; /** height of the hips */ hip: number; foot: [number, number, number]; /** how far the knees point out */ wide: number; lean: number; /** where a driver's hands go: right, left */ grips?: [[number, number, number], [number, number, number]] }
@@ -86,6 +89,40 @@ const ACTION: Partial<Record<WeaponId, number>> = { scout: 0.62, sniper: 0.85, s
 /** First person: where the eye is and how far the move from the shoulder to the sight has come. */
 export interface View { pos: THREE.Vector3; quat: THREE.Quaternion; t: number; sight: SightId; /** the gun trails a turn by this much, in radians */ lagX: number; lagY: number }
 
+/**
+ * The outline of your own soldier where leaves, grass or anything else covers it. Only your own body is drawn this
+ * way and what covers it stays solid, so it never shows more of the world or of other players.
+ * It is drawn after the world and before the body itself: whatever is not covered is simply painted over.
+ */
+let traceMat: THREE.ShaderMaterial | null = null;
+const traced = () => (traceMat ??= new THREE.ShaderMaterial({
+  depthFunc: THREE.GreaterDepth, depthWrite: false, fog: false,
+  // The lighter of the two colours wins, so limbs that overlap do not add up.
+  blending: THREE.CustomBlending, blendEquation: THREE.MaxEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
+  vertexShader: `#include <common>
+    #include <skinning_pars_vertex>
+    varying vec3 vN, vP;
+    void main(){
+      #include <beginnormal_vertex>
+      #include <skinbase_vertex>
+      #include <skinnormal_vertex>
+      #include <defaultnormal_vertex>
+      #include <begin_vertex>
+      #include <skinning_vertex>
+      #include <project_vertex>
+      vN = transformedNormal; vP = -mvPosition.xyz;
+      // Pulled towards the eye: ground and blades touching the body do not count as cover.
+      float d = length(mvPosition.xyz); gl_Position = projectionMatrix*vec4(mvPosition.xyz*max(d - 0.4, 0.1)/d, 1.0);
+    }`,
+  fragmentShader: `varying vec3 vN, vP;
+    void main(){
+      float rim = 1.0 - abs(dot(normalize(vN), normalize(vP)));
+      gl_FragColor = vec4(vec3(0.55, 0.74, 0.82)*(0.2 + 0.75*rim*rim), 1.0);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }`,
+}));
+
 export class Soldier {
   readonly group = new THREE.Group();
   /** tilts the whole body for lying down, falling and dying */
@@ -96,7 +133,9 @@ export class Soldier {
   private chute: THREE.Group | null = null;
   private weapon: WeaponId = "fists"; private sight: SightId | null = null;
   private phase = 0; private aim = 0; private run = 0; private ground = 1; private legYaw = 0; private dead = 0; private kick = 0; private clock = Math.random() * 10;
-  private reload = 0; private heal = 0; private lean = 0; private strafe = 0; private busyAim = 0; private chuteOpen = 0; private vault = 0;
+  private reload = 0; private heal = 0; private lean = 0; private strafe = 0; private busyAim = 0; private chuteOpen = 0;
+  /** climbing over something: how much of the pose, whether it is under way, and the edge under the hands: height above the feet, distance gone past it, height at the start */
+  private vault = 0; private over = false; private edge = 0; private gone = 0; private high = 0;
   /** 1 right after changing weapon, 0 once the new one is up */
   private swap = 0;
   /** seconds since the last shot of a gun worked by hand */
@@ -112,6 +151,8 @@ export class Soldier {
   onStep: (() => void) | null = null;
   readonly muzzle = new THREE.Vector3();
   private spot: THREE.Mesh | null = null;
+  private trace: THREE.SkinnedMesh | null = null;
+  private suit: Shag | null = null; private shag: THREE.SkinnedMesh | null = null;
 
   /** `look` picks the outfit, `band` the colour of the armbands, helmet stripe and parachute. */
   constructor(readonly look: number, readonly band = look, shadows = true, spot = false) {
@@ -135,14 +176,32 @@ export class Soldier {
 
   /** Call when this character lets go of a grenade. */
   toss() { this.tossed = 0; }
-  /** Puts on what the server says this player wears: 0 nothing, 1 light, 2 heavy, 3 the outfit from the lobby. */
-  wear(armor: number, lid: number) {
-    if (armor === this.armor && lid === this.lid) return;
-    this.armor = armor; this.lid = lid;
-    const made = bodyGeo(this.look, this.band, armor, lid), close = !!this.arms && this.mesh.geometry === this.arms;
-    this.whole = made.geo; this.armCount = made.arms; this.mesh.geometry = made.geo;
+  /** Puts on what the server says this player wears: 0 nothing, 1 light, 2 heavy, 3 elite. */
+  wear(armor: number, lid: number, suit: Shag | null = null) {
+    if (armor === this.armor && lid === this.lid && suit === this.suit) return;
+    this.armor = armor; this.lid = lid; this.suit = suit;
+    const made = bodyGeo(this.look, this.band, armor === 3 ? 4 : armor, lid === 3 ? 4 : lid), close = !!this.arms && this.mesh.geometry === this.arms;
+    const coat = suit ? coatOf(made.geo, suit) : null;
+    this.whole = coat?.whole ?? made.geo; this.armCount = made.arms; this.mesh.geometry = this.whole;
     this.arms?.dispose(); this.arms = null;
+    if (coat) {
+      if (!this.shag) { this.shag = new THREE.SkinnedMesh(coat.shag, shagMaterial()); this.shag.bind(this.mesh.skeleton, this.mesh.bindMatrix); this.shag.frustumCulled = false; this.shag.castShadow = this.shadows; this.shag.receiveShadow = true; this.shag.renderOrder = this.mesh.renderOrder; this.body.add(this.shag); }
+      this.shag.geometry = coat.shag;
+    }
+    if (this.shag) this.shag.visible = !!coat;
     if (close) this.firstPerson(true);
+  }
+
+  /** Outlines the covered parts of this body. For the player's own soldier only. */
+  outline(on: boolean) {
+    if (on && !this.trace) {
+      this.trace = new THREE.SkinnedMesh(this.mesh.geometry, traced());
+      this.trace.bind(this.mesh.skeleton, this.mesh.bindMatrix);
+      this.trace.frustumCulled = false; this.trace.renderOrder = 1; this.body.add(this.trace);
+    }
+    if (!this.trace) return;
+    this.trace.visible = on; this.trace.geometry = this.mesh.geometry;
+    if (on) { this.mesh.renderOrder = this.gun.renderOrder = 2; if (this.shag) this.shag.renderOrder = 2; }
   }
 
   /** Shows only arms and weapon, drawn in front of everything so a wall close by cannot cut through them. */
@@ -154,6 +213,7 @@ export class Soldier {
       g.setDrawRange(0, this.armCount);
     }
     this.mesh.geometry = on ? this.arms! : this.whole;
+    if (this.shag) this.shag.visible = !on && !!this.suit;
     for (const m of [this.mesh, this.gun]) {
       m.castShadow = on ? false : this.shadows; m.renderOrder = on ? -5 : 0;
       m.onBeforeRender = on ? (r) => r.getContext().depthRange(0, 0.12) : () => {};
@@ -193,12 +253,13 @@ export class Soldier {
       this.weapon = s.weapon; this.sight = sight;
       if (s.weapon !== "fists") this.gun.geometry = (sight ? gunWith(s.weapon, sight) : guns()[s.weapon]).geo;
     }
+    const over = !!(f & FLAG.VAULT) && s.alive;
     const climbing = !!(f & FLAG.CLIMB) && s.alive, swims = !!(f & FLAG.SWIM) && s.alive, down = !!(f & FLAG.DOWN) && s.alive && !swims, busy = !!(f & FLAG.BUSY) && s.alive, ride = s.alive ? s.ride ?? null : null;
     this.climb = ease(this.climb, climbing ? 1 : 0, 12); this.kneel = ease(this.kneel, busy ? 1 : 0, 9); this.hurt = ease(this.hurt, down ? 1 : 0, 7); this.wind = ease(this.wind, s.cook ? 1 : 0, 12); this.seated = ride ? 1 : 0;
     this.wet = ease(this.wet, swims ? 1 : 0, 7);
     this.tossed += dt;
     // Some things need both hands; the weapon is away while they last.
-    const armed = this.weapon !== "fists" && !climbing && !swims && !down && !busy && !ride?.grips, model = armed ? (sight ? gunWith(this.weapon as GunId, sight) : guns()[this.weapon as GunId]) : null;
+    const armed = this.weapon !== "fists" && !climbing && !swims && !down && !busy && !over && !ride?.grips, model = armed ? (sight ? gunWith(this.weapon as GunId, sight) : guns()[this.weapon as GunId]) : null;
     const speed = Math.hypot(s.vx, s.vz), sprint = f & FLAG.SPRINT && speed > 4.8 ? 1 : 0;
     this.busyAim = Math.max(0, this.busyAim - dt);
     this.aim = ease(this.aim, f & FLAG.AIM || this.busyAim > 0 ? 1 : 0, 13);
@@ -230,23 +291,46 @@ export class Soldier {
     if (pr > 0.4) dir = 0;
     if (ride) this.legYaw = clamp(wrapAngle(ride.yaw - s.yaw), -1.7, 1.7); else this.legYaw += wrapAngle(dir - this.legYaw) * (1 - Math.exp(-10 * dt));
     this.lean = ease(this.lean, (-rz / 7) * 0.24 * up, 7); this.strafe = ease(this.strafe, (rx / 7) * 0.12 * up, 7);
-    this.vault = ease(this.vault, f & FLAG.VAULT ? 1 : 0, 12);
+    // The first push says how high the edge is: the body is thrown just far enough to clear it.
+    if (over && !this.over) { this.edge = this.high = clamp((s.vy * s.vy) / (2 * GRAVITY) - 0.07, 0.3, 2.1); this.gone = 0; }
+    if (!over && this.over) this.swap = Math.max(this.swap, 0.7);
+    this.over = over;
+    if (over) { this.edge -= s.vy * dt; if (this.edge < 0.25) this.gone += speed * dt; }
+    this.vault = ease(this.vault, over ? 1 : 0, over ? 16 : 9);
+    /** 1 hanging from the edge at arm's length, 0 with the body level with it */
+    const hang = smoothstep(0.35, 1.25, this.edge), vault = this.vault;
 
-    const cyc = speed < 2.4 ? lerp(1.15, 0.86, speed / 2.4) : lerp(0.86, 0.56, (speed - 2.4) / 4.4);
+    // Feet on the ground stay where they are: the step can only be as long as the legs allow, so past that the steps come faster.
+    // Walking always has a foot down, running has moments with none.
+    const gait = clamp((speed - 2.4) / 2, 0, 1), low1 = Math.min(1, st) * up;
+    const duty = speed < 2.3 ? lerp(0.62, 0.55, clamp((speed - 1.2) / 1.1, 0, 1)) : lerp(0.55, 0.27, clamp((speed - 2.3) / 4.4, 0, 1) ** 0.7);
+    const reach = lerp(lerp(0.86, 1.04, gait), 0.72, low1), cyc = Math.min(speed < 2.4 ? lerp(1.15, 0.86, speed / 2.4) : 0.76, reach / Math.max(0.1, speed * duty));
     const before = this.phase;
     if (moving && gnd) this.phase += (dt / cyc) * back;
     if (moving && gnd && Math.floor(before * 2) !== Math.floor(this.phase * 2)) this.onStep?.();
 
-    const cr = Math.max(Math.min(1, st) * up, this.vault * 0.85), amp = moving * this.ground * clamp(speed / 2, 0, 1), duty = lerp(0.62, 0.42, clamp((speed - 1.5) / 4.5, 0, 1));
-    const stride = Math.min(speed * cyc * duty, lerp(1.0, 0.78, cr));
+    const cr = lerp(low1, 1 - hang, vault), amp = moving * this.ground * clamp(speed / 1.6, 0, 1) * (1 - vault);
+    const stride = Math.min(speed * cyc * duty, reach);
+    // Still and low: down on the right knee.
+    const knee = cr * (1 - amp) * this.ground * (1 - vault) * (1 - this.kneel * 0.4);
+    const air = (1 - this.ground) * (1 - vault) * (ride || swims || climbing ? 0 : 1);
+    const beat = this.phase * Math.PI * 2, cosb = Math.cos(beat), sinb = Math.sin(beat);
     // Standing around: breathing, weight moving from one leg to the other, a look to the side now and then.
     const idle = (1 - amp) * up * this.ground * (s.alive ? 1 : 0), breathe = Math.sin(this.clock * 1.7) * 0.007, shift = Math.sin(this.clock * 0.53) * 0.017 * idle * (1 - this.aim * 0.7);
     const glance = Math.sin(this.clock * 0.41) * Math.max(0, Math.sin(this.clock * 0.17)) * 0.5 * idle * (1 - this.aim);
-    const bob = amp * (0.022 + 0.022 * this.run) * -Math.cos(this.phase * Math.PI * 4);
+    // Walking is lowest with both feet down, running in the middle of each step.
+    const bob = amp * lerp(0.017, 0.034, gait) * -Math.cos((this.phase - 0.17 * gait) * Math.PI * 4);
     const sag = Math.max(this.dip, buckle * (1 - topple) * 0.34 * up);
-    const hips = new V(this.strafe * 0.12 + shift + Math.sin(this.phase * Math.PI * 2) * 0.012 * amp * up, 0.925 - cr * 0.36 - this.run * 0.03 + bob - (1 - this.ground) * 0.03 - sag - Math.abs(shift) * 0.4, cr * 0.1 + sag * 0.3);
+    const hips = new V(this.strafe * 0.12 + shift + sinb * lerp(0.022, 0.012, gait) * amp * up + Math.sin(this.rung * Math.PI * 2) * 0.035 * this.climb, 0.925 - cr * 0.36 - knee * 0.075 - lerp(0.018, 0.05, gait) * amp * (1 - cr) + bob - air * 0.03 - sag - Math.abs(shift) * 0.4, cr * 0.1 - knee * 0.04 + sag * 0.3 - vault * (1 - hang) * 0.12);
 
     if (ride) hips.set(0, ride.hip, 0.04);
+    // On the winners' stage: how far into it, and the beat of the dance, two steps a second.
+    const em = s.emote?.k, et = s.emote?.t ?? 0, act = em ? smoothstep(0, 0.22, et) * (1 - smoothstep(EMOTE_S[em] - 0.25, EMOTE_S[em], em === "dance" ? 0 : et)) : 0;
+    const step2 = et * Math.PI * 2, bar = et % 8, spin = em === "dance" ? smoothstep(6, 7.6, bar) : 0, jump = em === "flip" ? clamp((et - 0.32) / 0.78, 0, 1) : 0;
+    if (em === "dance") { hips.x += Math.sin(step2) * 0.075 * act; hips.y -= (0.045 + Math.abs(Math.sin(step2)) * 0.045) * act; }
+    else if (em === "cheer") hips.y -= Math.max(0, -Math.sin(step2 * 1.4)) * 0.12 * act;
+    else if (em === "flip") hips.y -= (Math.sin(clamp(et / 0.32, 0, 1) * Math.PI) * 0.24 + Math.sin(clamp((et - 1.06) / 0.34, 0, 1) * Math.PI) * 0.2);
+    else if (em === "flex") hips.y -= 0.03 * act;
     if (this.climb > 0.01) this.rung += (s.vy * dt) / 0.6;
     // Swimming: upright and paddling on the spot, stretched out when moving. The shoulders stay where they are.
     const glide = clamp(speed / 2.2, 0, 1), wet = this.wet;
@@ -267,6 +351,13 @@ export class Soldier {
       this.body.position.y += (this.forward ? 0.17 : 0.2) * fall + Math.sin(clamp((this.dead - 0.8) / 0.2, 0, 1) * Math.PI) * 0.03 * up;
       this.body.position.z += fall * 0.35 * way;
     }
+    if (spin) this.body.rotation.y = spin * Math.PI * 2;
+    if (em === "cheer") this.body.position.y += Math.max(0, Math.sin(step2 * 1.4)) * 0.26 * act;
+    if (jump > 0 && jump < 1) {
+      // over backwards, turning about the middle of the body
+      const a = smoothstep(0.04, 0.96, jump) * Math.PI * 2;
+      this.body.rotation.x += a; this.body.position.y += 3.4 * jump * (1 - jump) + 0.95 * (1 - Math.cos(a)); this.body.position.z -= 0.95 * Math.sin(a);
+    }
     const inv = q3.copy(this.body.quaternion).invert();
     /** a point given relative to the feet, in the turned frame of the body */
     const flat = (x: number, y: number, z: number) => new V(x, y, z).sub(this.body.position).applyQuaternion(inv);
@@ -274,13 +365,16 @@ export class Soldier {
     // torso
     const long = armed && model!.hold !== "cup", blade = armed ? -(long ? 0.46 : 0.12) * Math.max(this.aim, 0.5) * (1 - this.run * 0.6) * (1 - topple) : 0;
     const curl = sag * 1.1 + buckle * (1 - topple) * 0.3, limp = topple * this.side;
-    const hipsQ = new Q().copy(E(-this.lean * 0.4 - sag * 0.6, this.legYaw * 0.72 + blade * 0.25 * idle, -this.strafe * 0.3 + shift * 2.2));
-    const tw = amp * Math.sin(this.phase * Math.PI * 2) * lerp(0.06, 0.16, this.run);
-    const spineQ = new Q().copy(E(-this.lean * 0.9 - cr * 0.38 - this.run * 0.07 - curl + pr * 0.14, this.legYaw * 0.3 + blade * 0.5 * up + tw * 0.4 + limp * 0.15, -this.strafe + tw * pr - shift * 1.4));
+    // The hips turn with the leading leg and drop on the side of the free one; the shoulders turn against them.
+    const face = this.legYaw * (ride ? 1 : 0.62), tuck = air * (1 - Math.min(1, Math.abs(s.vy) / 4));
+    const hipsQ = new Q().copy(E(-this.lean * 0.4 - sag * 0.6 - vault * (1 - hang) * 0.35 - tuck * 0.12, face * 0.9 + blade * 0.25 * idle + amp * up * cosb * lerp(0.1, 0.17, gait), -this.strafe * 0.3 + shift * 2.2 + amp * up * sinb * lerp(0.05, 0.035, gait) + Math.sin(this.rung * Math.PI * 2) * 0.07 * this.climb));
+    const tw = -amp * cosb * lerp(0.07, 0.17, gait) * (armed ? 0.6 : 1);
+    const bend = cr * (1 - knee * 0.55) * (1 - vault) + vault * (1 - hang) * 1.5;
+    const spineQ = new Q().copy(E(-this.lean * 0.9 - bend * 0.38 - this.run * 0.09 - air * 0.1 - tuck * 0.14 - curl + pr * 0.14, this.legYaw * 0.3 + blade * 0.5 * up + tw * 0.4 + limp * 0.15, -this.strafe + tw * pr - shift * 1.4));
     if (ride) spineQ.multiply(q2.setFromEuler(eul.set(-ride.lean, 0, 0)));
     const pit = s.pitch * lerp(0.25, 0.55, this.aim) * lerp(1, 0.2, pr);
     // leaning into the gun, and pushed back a little by each shot
-    const chestQ = new Q().copy(E(-this.lean * 1.05 - cr * 0.34 - this.run * 0.1 - this.aim * 0.07 * up + this.kick * 0.045 + pit + breathe - this.heal * 0.12 - curl * 0.8 + pr * 0.24, blade * up + tw + limp * 0.25, -this.strafe * 1.1));
+    const chestQ = new Q().copy(E(-this.lean * 1.05 - bend * 0.34 - this.run * 0.13 - air * 0.12 - tuck * 0.14 - this.aim * 0.07 * up + this.kick * 0.045 + pit + breathe - this.heal * 0.12 - curl * 0.8 + pr * 0.24, blade * up + tw + limp * 0.25, -this.strafe * 1.1));
     const spine = new V(0, 0.14, 0).applyQuaternion(hipsQ).add(hips);
     const chest = new V(0, 0.18, 0).applyQuaternion(spineQ).add(spine);
     const at = (x: number, y: number, z: number) => new V(x, y - 1.28, z).applyQuaternion(chestQ).add(chest);
@@ -295,14 +389,32 @@ export class Soldier {
     for (const [side, th, sh, ft] of [[1, B.thR, B.shR, B.fR], [-1, B.thL, B.shL, B.fL]] as const) {
       const root = new V(side * 0.1, -0.04, 0).applyQuaternion(hipsQ).add(hips);
       let ph = (this.phase + (side > 0 ? 0 : 0.5)) % 1; if (ph < 0) ph += 1;
-      let along: number, lift: number, toe = 0;
-      if (ph < duty) { along = lerp(0.5, -0.5, ph / duty); lift = 0; toe = ph > duty * 0.7 ? (-(ph / duty - 0.7) / 0.3) * 0.5 : 0; }
-      else { const u = (ph - duty) / (1 - duty); along = lerp(-0.5, 0.5, smoothstep(0, 1, u)); lift = Math.sin(u * Math.PI) * lerp(0.1, 0.34, clamp((speed - 1.5) / 5, 0, 1)); toe = lerp(-0.75, 0.22, u); }
-      const d = along * stride * amp, sy = Math.sin(this.legYaw), cy = Math.cos(this.legYaw);
+      const front = 0.5 - 0.13 * gait, off = lerp(0.75, 0.95, gait);
+      let along: number, lift = 0, toe: number, roll = 1;
+      if (ph < duty) {
+        // down on the heel, flat, then rolling off over the ball of the foot
+        const u = ph / duty; along = front - u; toe = lerp(0.34, 0.1, gait) * Math.max(0, 1 - u / 0.2) - off * smoothstep(0.52, 1, u);
+      } else {
+        // The heel comes up behind first, higher the faster it goes, and the leg swings through straightening.
+        const u = (ph - duty) / (1 - duty); along = lerp(front - 1, front, smoothstep(0, 1, u)); roll = 1 - u;
+        lift = Math.sin(Math.PI * u ** 0.78) * lerp(lerp(0.075, 0.33, gait), 0.42, this.run) * (1 - cr * 0.35); toe = lerp(-off, lerp(0.34, 0.1, gait), smoothstep(0.05, 0.9, u));
+      }
+      const d = along * stride * amp, sy = Math.sin(this.legYaw), cy = Math.cos(this.legYaw), py = Math.sin(face), pc = Math.cos(face), right = side > 0 ? 1 : 0;
       const wide = lerp(0.03, 0.055, cr), stag = (1 - amp) * (side > 0 ? 0.13 : -0.1) * (0.6 + cr);
-      const foot = new V(side * (0.1 + wide * (1 - amp * 0.6)) - sy * d, 0.095 + lift * amp, -cy * d + stag + 0.02);
-      // In the air: one knee drives up on the way up, both feet reach for the ground on the way down.
-      if (this.ground < 0.98) foot.lerp(new V(side * 0.12, hips.y - lerp(0.76, side > 0 ? 0.68 : 0.5, rise * 0.5 + 0.5), lerp(-0.06 + side * 0.08, side * 0.24, rise * 0.5 + 0.5)), (1 - this.ground) * 0.95);
+      toe = lerp(toe * amp, right * -1.05, knee);
+      const foot = new V(side * (0.1 + wide * (1 - amp * 0.6)) - sy * d, 0.095 + lift * amp + 0.13 * Math.sin(Math.max(0, -toe)) * lerp(roll, 1, knee), -cy * d + lerp(stag + 0.02, right ? 0.36 : -0.2, knee));
+      if (air > 0.02) {
+        // Off the ground: one knee drives up with the other leg stretched behind, both tuck at the top, then reach for the ground.
+        const r = rise * 0.5 + 0.5, split = lerp(0.45, 1, clamp(Math.abs(this.pace) / 4, 0, 1)), sway = chute ? Math.sin(this.clock * 1.3 + side) * 0.05 : 0;
+        foot.lerp(right ? t1.set(0.12, hips.y - lerp(0.78, 0.5, r) + tuck * 0.06, lerp(-0.2, -0.32, r) * split + sway) : t1.set(-0.12, hips.y - lerp(0.74, 0.78, r) + tuck * 0.24, lerp(0.02, 0.36, r) * split + 0.1 * tuck + sway), air * 0.96);
+        toe = lerp(toe, right ? lerp(0.12, -0.3, r) : lerp(-0.1, -1, r), air);
+      }
+      if (vault > 0.01) {
+        // Hanging: one foot pushes off the wall. Level with the edge: knees come up, the right leg goes over first, then both reach down.
+        const down = smoothstep(0.45, 1.3, this.gone);
+        const x = side * lerp(0.13, 0.17, 1 - hang), y = lerp(lerp(right ? 0.36 : 0.3, 0.12, down), right ? 0.42 : 0.12, hang), z = lerp(lerp(right ? -0.42 : 0.2, right ? -0.22 : 0.12, down), right ? -0.3 : 0.08, hang);
+        foot.lerp(t1.set(x, y, z), vault); toe = lerp(toe, lerp(right ? 0.1 : -0.8, right ? 0.5 : -0.6, hang), vault);
+      }
       if (pr > 0) {
         // crawling: one knee at a time is drawn up to the side
         const pull = amp * Math.max(0, Math.sin((this.phase + (side > 0 ? 0 : 0.5)) * Math.PI * 2));
@@ -315,19 +427,21 @@ export class Soldier {
         const u = this.rung + (side > 0 ? 0 : 0.5), v = u - Math.floor(u);
         foot.lerp(new V(side * 0.13, 0.2 + (1 - v) * 0.42, -0.3), this.climb); toe = lerp(toe, 0.25, this.climb);
       }
+      if (em === "dance") foot.y += Math.max(0, side * Math.sin(step2)) * 0.1 * act;
+      if (jump > 0 && jump < 1) { const k = Math.sin(jump * Math.PI); foot.lerp(t1.set(side * 0.12, hips.y - 0.5, -0.22), k * 0.9); }
       if (wet > 0.01) {
         // a slow kick, both legs almost straight
         const kick = Math.sin((this.stroke * 2 + (side > 0 ? 0 : 0.5)) * Math.PI * 2);
         foot.lerp(new V(side * 0.13, hips.y - lerp(0.68, 0.78, glide) + Math.abs(kick) * 0.05, 0.1 + kick * lerp(0.16, 0.2, glide)), wet); toe = lerp(toe, -0.9, wet);
       }
-      const pole = new V(-sy + side * (ride ? ride.wide : 0) + side * (0.12 + cr * 0.35 + pr * 1.6 + topple * 1.4 + sag * 1.2), 0, -cy);
+      const pole = new V(-py + side * (ride ? ride.wide : 0) + side * (0.12 + cr * 0.35 + pr * 1.6 + topple * 1.4 + sag * 1.2 - knee * 0.25), 0, -pc);
       this.limb(th, sh, root, foot, TH, SH, pole, -1);
-      this.set(ft, foot, q2.setFromEuler(eul.set(toe * Math.max(amp, pr, topple) + (1 - this.ground) * lerp(-0.25, -0.6, rise * 0.5 + 0.5), this.legYaw - side * 0.16 * (1 - amp), 0, "YXZ")));
+      this.set(ft, foot, q2.setFromEuler(eul.set(toe, face - side * 0.16 * (1 - amp), 0, "YXZ")));
     }
 
     // weapon and arms
     const shR = at(0.19, 1.43, 0), shL = at(-0.19, 1.43, 0);
-    const handR = new V(), handL = new V(), sw = Math.sin(this.phase * Math.PI * 2) * amp;
+    const handR = new V(), handL = new V(), sw = cosb * amp;
     const wristR = qa.identity(), wristL = qb.identity();
     let held = false;
     if (armed && model) {
@@ -385,7 +499,13 @@ export class Soldier {
         if (pr > 0) h.lerp(flat(side * 0.24, 0.07, -0.72 + sw * side * 0.16), pr);
         if (this.heal > 0.01) h.lerp(at(side * 0.06, 1.25 + side * Math.sin(this.clock * 5) * 0.04, -0.28), this.heal);
       }
-      if (this.ground < 0.9) { handR.lerp(at(0.36, 1.25, -0.12), (1 - this.ground) * 0.7); handL.lerp(at(-0.36, 1.3, -0.1), (1 - this.ground) * 0.7); }
+      // Arms swing up with the jump and spread for balance on the way down.
+      if (air > 0.05) { const r = rise * 0.5 + 0.5; handR.lerp(at(lerp(0.46, 0.27, r), lerp(1.24, 1.42, r), lerp(-0.12, -0.36, r)), air * 0.85); handL.lerp(at(lerp(-0.48, -0.3, r), lerp(1.3, 1.16, r), lerp(-0.1, 0.12, r)), air * 0.85); }
+      if (vault > 0.01) {
+        // Hands stay on the edge while the body rises past it. Something low takes one hand, the other arm keeps the balance.
+        const grip = vault * (1 - smoothstep(0.4, 0.85, this.gone)), y = clamp(this.edge + 0.05, 0.05, 2), z = -0.4 + Math.min(0.75, this.gone);
+        handR.lerp(t1.set(0.21, y, z), grip); handL.lerp(this.high > 0.95 ? t1.set(-0.21, y, z) : at(-0.42, 1.28, -0.16), grip);
+      }
     }
     if (this.climb > 0.01) for (const [h, side] of [[handR, 1], [handL, -1]] as const) {
       const u = this.rung + (side > 0 ? 0.5 : 0), v = u - Math.floor(u);
@@ -398,6 +518,22 @@ export class Soldier {
     }
     if (ride?.grips) { handR.set(...ride.grips[0]); handL.set(...ride.grips[1]); }
     if (this.kneel > 0.01) { const w = Math.sin(this.clock * 5.5) * 0.045; handR.lerp(at(0.09, 1.0 + w, -0.42), this.kneel); handL.lerp(at(-0.09, 0.98 - w * 0.6, -0.4), this.kneel); }
+    if (act > 0) {
+      const b = Math.sin(step2), pump = Math.sin(step2 * 2);
+      if (em === "dance") {
+        // four beats of punches ahead, two of arms waving overhead, two turning round with the arms out
+        if (bar < 4) { handR.lerp(at(0.24, 1.42 + b * 0.16, -0.34), act); handL.lerp(at(-0.24, 1.42 - b * 0.16, -0.34), act); }
+        else if (bar < 6) { handR.lerp(at(0.24 + b * 0.16, 1.92, -0.06), act); handL.lerp(at(-0.24 + b * 0.16, 1.92, -0.06), act); }
+        else { handR.lerp(at(0.6, 1.5 + pump * 0.05, -0.05), act); handL.lerp(at(-0.6, 1.5 - pump * 0.05, -0.05), act); }
+      } else if (em === "cheer") { handR.lerp(at(0.3, 1.96 + pump * 0.03, -0.06), act); handL.lerp(at(-0.3, 1.96 - pump * 0.03, -0.06), act); }
+      else if (em === "flip") { const k = jump > 0 && jump < 1 ? 1 : 0; handR.lerp(at(0.22, k ? 1.15 : 1.6, -0.34), act); handL.lerp(at(-0.22, k ? 1.15 : 1.6, -0.34), act); }
+      else if (em === "flex") {
+        // both arms up, then pressed together in front
+        const low = smoothstep(1.5, 1.8, et), tight = pump * 0.012;
+        handR.lerp(at(lerp(0.36, 0.1, low), lerp(1.72, 1.14, low) + tight, lerp(-0.06, -0.33, low)), act); handL.lerp(at(lerp(-0.36, -0.1, low), lerp(1.72, 1.14, low) + tight, lerp(-0.06, -0.33, low)), act);
+      } else if (em === "salute") handR.lerp(at(0.13, 1.67, -0.13), act);
+      else if (em === "clap") { const o = 0.035 + Math.abs(Math.sin(et * 11)) * 0.12; handR.lerp(at(o, 1.3, -0.34), act); handL.lerp(at(-o, 1.3, -0.34), act); }
+    }
     // Hurt people hold their side with one hand and pull with the other.
     if (this.hurt > 0.01) handL.lerp(at(0.05, 1.1, -0.15), this.hurt);
     const thrown = clamp(this.tossed / 0.5, 0, 1), swing = Math.max(this.wind, 1 - thrown);
@@ -412,9 +548,9 @@ export class Soldier {
     const loose = falling || chute || this.dead > 0;
     this.gun.visible = armed && !falling && !chute && this.dead < 0.3;
     const near = view ? view.t : 0;
-    this.limb(B.uaR, B.faR, shR, handR, UA, FA, new V(lerp(0.5, 0.9, pr), lerp(-0.85, -0.35, pr), lerp(0.35, -0.5, pr)).lerp(t4.set(0.7, -0.7, 0.3), near), 1);
+    this.limb(B.uaR, B.faR, shR, handR, UA, FA, new V(lerp(0.5, 0.9, pr), lerp(-0.85, -0.35, pr), lerp(0.35, -0.5, pr)).lerp(t4.set(0.7, -0.7, 0.3), near).lerp(t4.set(1, -0.12, 0.05), em === "flex" || em === "salute" ? act : 0), 1);
     this.set(B.hR, handR, held && !loose ? wristR : this.bones[B.faR].quaternion);
-    this.limb(B.uaL, B.faL, shL, handL, UA, FA, new V(lerp(-0.4, -0.9, pr), lerp(-0.9, -0.35, pr), lerp(0.15, -0.5, pr)).lerp(t4.set(-0.6, -0.8, 0.2), near), 1);
+    this.limb(B.uaL, B.faL, shL, handL, UA, FA, new V(lerp(-0.4, -0.9, pr), lerp(-0.9, -0.35, pr), lerp(0.15, -0.5, pr)).lerp(t4.set(-0.6, -0.8, 0.2), near).lerp(t4.set(-1, -0.12, 0.05), em === "flex" ? act : 0), 1);
     const free = Math.max(this.reload, this.heal);
     this.set(B.hL, handL, held && !loose ? wristL.slerp(this.bones[B.faL].quaternion, free * 0.7) : this.bones[B.faL].quaternion);
 

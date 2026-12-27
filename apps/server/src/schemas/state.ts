@@ -24,6 +24,8 @@ export const PlayerState = schema({
   /** which vest and helmet is worn: 0 none, 1 light, 2 heavy */
   vest: t.uint8().default(0),
   lid: t.uint8().default(0),
+  /** wearing a ghillie suit */
+  suit: t.boolean().default(false),
   /** vehicle and seat, or "" on foot */
   ride: t.string().default(""),
   seat: t.uint8().default(0),
@@ -97,6 +99,18 @@ export const HoldState = schema({
   until: t.float64().default(0),
 }, "HoldState");
 
+/** Line of the plane that drops everyone in a royale. */
+export const FlightState = schema({
+  ax: t.float32().default(0), az: t.float32().default(0), bx: t.float32().default(0), bz: t.float32().default(0), y: t.float32().default(0),
+  from: t.float64().default(0),
+  /** 0 when there is no plane */
+  ms: t.float32().default(0),
+}, "FlightState");
+
+/** A crate from the air; see AirDrop in the shared package. */
+export const DropState = schema({ x: t.float32(), y: t.float32(), z: t.float32(), top: t.float32(), yaw: t.float32(), at: t.float64(), land: t.float64() }, "DropState");
+export type DropState = SchemaType<typeof DropState>;
+
 export const RoomState = schema({
   code: t.string(),
   phase: t.string().default("lobby"),
@@ -122,11 +136,13 @@ export const RoomState = schema({
   alive: t.uint8().default(0),
   zone: ZoneState,
   hold: HoldState,
+  flight: FlightState,
   players: t.map(PlayerState),
   loot: t.map(LootState),
   /** doors that are open (1) or gone (2), by index; every other one is shut */
   doors: t.map("uint8"),
   vehicles: t.map(VehicleState),
   smokes: t.map(SmokeState),
+  drops: t.map(DropState),
 }, "RoomState");
 export type RoomState = SchemaType<typeof RoomState>;

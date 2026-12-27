@@ -89,6 +89,13 @@ export function groundMask(map: import("@dropzone/shared").GameMap, size: number
   c.globalCompositeOperation = "source-over"; c.strokeStyle = "#000"; c.lineWidth = 13 * k;
   for (const b of map.bridges) { const l = Math.hypot(b.bx - b.ax, b.bz - b.az), t = Math.min(0.4, 7 / l); c.beginPath(); c.moveTo((lerp(b.ax, b.bx, t) + h) * k, (lerp(b.az, b.bz, t) + h) * k); c.lineTo((lerp(b.bx, b.ax, t) + h) * k, (lerp(b.bz, b.az, t) + h) * k); c.stroke(); }
   c.globalCompositeOperation = "lighter";
+  // Nothing grows on the floor of a cave.
+  c.strokeStyle = "rgb(0,0,255)"; c.lineWidth = 5.4 * k;
+  for (const s of map.sites) if (s.kind === "cave") {
+    c.beginPath();
+    for (const [i, [x, z]] of [[-7.6, 0], [4.4, 0], [4.4, -6.6], [4.4, 5.4], [-0.8, 5.4], [-0.8, 0]].entries()) { const q: [number, number] = [(s.x + x * Math.cos(s.yaw) + z * Math.sin(s.yaw) + h) * k, (s.z - x * Math.sin(s.yaw) + z * Math.cos(s.yaw) + h) * k]; if (i) c.lineTo(...q); else c.moveTo(...q); }
+    c.stroke();
+  }
   const blob = (x: number, z: number, r: number, a: number) => {
     const px = (x + h) * k, pz = (z + h) * k; if (r * k < 0.7) return;
     const g = c.createRadialGradient(px, pz, 0, px, pz, r * k);

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, type ReactNode } from "react";
 import { SIGHTS, type SightId } from "@dropzone/shared";
-import { glass } from "@/game/systems/glass";
+import { dial, glass } from "@/game/systems/glass";
 import { useGame } from "@/stores/game";
 
 const RED = "#ff4a2e";
@@ -17,10 +17,8 @@ const RETICLE: Partial<Record<SightId, { r: number; dark: ReactNode; lit: ReactN
   x2: { r: 47, dot: 0.9, dark: <>{posts(46)}<path strokeWidth="0.7" d="M-46 0H-16M16 0H46M0 46V16" /></>, lit: <path strokeWidth="1.5" d="M-6.4 7.7A10 10 0 1 1 6.4 7.7" /> },
   // chevron with holdover bars for longer shots
   x4: { r: 43, dot: 0, dark: <>{posts(62)}<path strokeWidth="0.6" d="M-62 0H-9M9 0H62M0 62V9M-7 16H7M-5.4 24H5.4M-4 33H4M-2.8 43H2.8" /></>, lit: <path strokeWidth="1.3" d="M-5 6L0 0L5 6" /> },
-  // mil dots
-  x6: { r: 42, dot: 0.55, dark: <>{posts(56)}<path strokeWidth="0.45" d="M-56 0H-1.6M1.6 0H56M0 -100V-1.6M0 1.6V56" /><g fill="#0b0d09" stroke="none">{[10, 20, 30, 40, 50].flatMap((a) => [[a, 0], [-a, 0], [0, a], [0, -a]]).map(([x, y]) => <circle key={`${x},${y}`} cx={x} cy={y} r="1.05" />)}</g></>, lit: null },
   // fine hash marks, with rows for wind and drop below the centre
-  x8: { r: 42, dot: 0.4, dark: <>{posts(76)}<path strokeWidth="0.32" d={`M-76 0H-1.4M1.4 0H76M0 -100V-1.4M0 1.4V76${ticks(17, 4, 2.6, 1.3, false)}${ticks(17, 4, 2.6, 1.3, true)}`} />
+  vario: { r: 42, dot: 0.4, dark: <>{posts(76)}<path strokeWidth="0.32" d={`M-76 0H-1.4M1.4 0H76M0 -100V-1.4M0 1.4V76${ticks(17, 4, 2.6, 1.3, false)}${ticks(17, 4, 2.6, 1.3, true)}`} />
     <g fill="#0b0d09" stroke="none">{[20, 40, 60].flatMap((y, i) => Array.from({ length: 2 + i * 2 }, (_, k) => k + 1).flatMap((k) => [k * 6, -k * 6]).map((x) => <circle key={`${x},${y}`} cx={x} cy={y} r="0.45" />))}</g>
     <g fill="#0b0d09" stroke="none" fontSize="4" fontWeight="600">{[20, 40, 60].map((a) => <text key={a} x="4.6" y={a + 1.4}>{a / 4}</text>)}</g></>, lit: null },
 };
@@ -32,11 +30,11 @@ const RETICLE: Partial<Record<SightId, { r: number; dark: ReactNode; lit: ReactN
 export function Scope() {
   const on = useGame((s) => s.hud.scoped), sight = useGame((s) => s.hud.sight), hot = useGame((s) => s.hud.onTarget);
   const breath = useGame((s) => Math.round(s.hud.breath * 20) / 20), holding = useGame((s) => s.hud.holding);
-  const rim = useRef<HTMLDivElement>(null);
+  const rim = useRef<HTMLDivElement>(null), mark = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     if (!on) return;
     let raf = 0;
-    const move = () => { raf = requestAnimationFrame(move); if (rim.current) rim.current.style.transform = `translate(${glass.x.toFixed(2)}vmin, ${glass.y.toFixed(2)}vmin) scale(${(1 + glass.kick).toFixed(3)})`; };
+    const move = () => { raf = requestAnimationFrame(move); if (rim.current) rim.current.style.transform = `translate(${glass.x.toFixed(2)}vmin, ${glass.y.toFixed(2)}vmin) scale(${(1 + glass.kick).toFixed(3)})`; if (mark.current) mark.current.textContent = `${+dial.at.toFixed(1)}x`; };
     move();
     return () => cancelAnimationFrame(raf);
   }, [on]);
@@ -60,8 +58,8 @@ export function Scope() {
         {hot && <Hot at={13} />}
       </svg>
       <div className="absolute flex flex-col items-start gap-1.5 text-2xl font-semibold leading-none text-bone/85 touch:text-base" style={{ left: `calc(50% + ${r * 0.8}vmin)`, top: `calc(50% + ${r * 0.72}vmin)` }}>
-        <span data-testid="zoom">{SIGHTS[id].short}</span>
-        {SIGHTS[id].zoom >= 4 && breath < 1 && <span className="h-1 w-16 bg-ink/70"><i className={`block h-full ${holding ? "bg-bone" : "bg-ember"}`} style={{ width: `${breath * 100}%` }} /></span>}
+        <span ref={SIGHTS[id].max ? mark : undefined} key={id} data-testid="zoom">{SIGHTS[id].max ? "" : SIGHTS[id].short}</span>
+        {breath < 1 && <span className="h-1 w-16 bg-ink/70"><i className={`block h-full ${holding ? "bg-bone" : "bg-ember"}`} style={{ width: `${breath * 100}%` }} /></span>}
       </div>
     </div>
   );

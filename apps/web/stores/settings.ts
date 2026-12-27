@@ -1,6 +1,5 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import type { SightId, WeaponId } from "@dropzone/shared";
 import { isTouch } from "@/lib/device";
 
 export type Quality = "low" | "medium" | "high";
@@ -14,8 +13,6 @@ export interface Settings {
   sightView: "sight" | "shoulder";
   /** what the mouse wheel does to the zoom while aiming */
   wheel: "up" | "down" | "off";
-  /** the sight last chosen for each weapon */
-  sights: Partial<Record<WeaponId, SightId>>;
   /** touch: one tap keeps aiming, or only while the finger is down */
   aimHold: boolean;
   /** short buzz on button presses, where the phone supports it */
@@ -32,14 +29,14 @@ export interface Settings {
   quality: Quality | null;
   /** lets the game lower render resolution when frames run long */
   adaptive: boolean;
-  volume: number;
+  volume: number; /** lobby and loading screens, as a part of the volume */ music: number;
   muted: boolean;
   showFps: boolean;
 }
 export const useSettings = create<Settings & { set: (p: Partial<Settings>) => void }>()(
   persist(
     (set) => ({
-      nickname: "", sensitivity: 1, aimSensitivity: 0.7, scopeSensitivity: 1, sightView: "sight", wheel: "up", sights: {}, aimHold: false, haptics: true, touchSensitivity: 1, mobileFps: 60, invertY: false, aimAssist: true, autoScope: false, quality: null, adaptive: true, volume: 0.7, muted: false, showFps: false,
+      nickname: "", sensitivity: 1, aimSensitivity: 0.7, scopeSensitivity: 1, sightView: "sight", wheel: "up", aimHold: false, haptics: true, touchSensitivity: 1, mobileFps: 60, invertY: false, aimAssist: true, autoScope: false, quality: null, adaptive: true, volume: 0.7, music: 0.6, muted: false, showFps: false,
       set: (p) => set(p),
     }),
     { name: "dropzone-settings" },

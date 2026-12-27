@@ -22,7 +22,7 @@ export function Sheet({ title, onBack, children, wide }: { title: string; onBack
     <section className={`slide-in panel absolute inset-y-0 left-0 flex w-full flex-col overflow-y-auto border-y-0 border-l-0 px-8 py-8 lg:px-12 touch:pb-[calc(var(--sb)+20px)] touch:pl-[calc(var(--sl)+20px)] touch:pr-5 touch:pt-[calc(var(--st)+18px)] touch:overscroll-contain ${wide ? "max-w-3xl" : "max-w-xl"}`}>
       <header className="mb-7 flex items-center justify-between touch:mb-5 short:mb-3">
         <h1 className="font-display text-5xl font-bold uppercase leading-none touch:text-4xl short:text-3xl">{title}</h1>
-        {onBack && <Btn onClick={onBack} className="h-10 text-base">Back</Btn>}
+        {onBack && <Btn onClick={onBack} className="h-10 text-base touch:h-11">Back</Btn>}
       </header>
       {children}
     </section>

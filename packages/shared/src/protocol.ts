@@ -11,7 +11,7 @@ export const BTN = {
 
 /** Bits of the public per-player animation state. */
 export const FLAG = {
-  CROUCH: 1, AIM: 2, SPRINT: 4, GROUND: 8, RELOAD: 16, HEAL: 32, FREEFALL: 64, CHUTE: 128, PRONE: 256, VAULT: 512, CLIMB: 1024, DOWN: 2048, RIDE: 4096, BUSY: 8192, SWIM: 16384,
+  CROUCH: 1, AIM: 2, SPRINT: 4, GROUND: 8, RELOAD: 16, HEAL: 32, FREEFALL: 64, CHUTE: 128, PRONE: 256, VAULT: 512, CLIMB: 1024, DOWN: 2048, RIDE: 4096, BUSY: 8192, SWIM: 16384, PLANE: 32768,
 } as const;
 
 /** [seq, buttons, yaw, pitch] */
@@ -36,6 +36,8 @@ export interface AckMsg {
   l: boolean; d: boolean;
   /** swimming, seconds of breath left */
   w: boolean; a: number;
+  /** how worn out from running, 0..1 */
+  e: number;
   /** the vehicle this player drives, as the server has it */
   r?: DriveState;
 }
@@ -67,7 +69,7 @@ export interface BoomMsg { k: BoomKind; x: number; y: number; z: number; r: numb
 /** What a player can use besides loot. */
 export type UseKind = "door" | "ride" | "seat" | "revive" | "refuel" | "help";
 export interface UseMsg { k: UseKind; id: string }
-export type DropWhat = "slot0" | "slot1" | "vest" | "helmet" | "medkit" | "frag" | "smoke" | "fuelcan" | AmmoId;
+export type DropWhat = "slot0" | "slot1" | "vest" | "helmet" | "ghillie" | "medkit" | "frag" | "smoke" | "fuelcan" | AmmoId;
 export type KillCause = WeaponId | "zone" | "fall" | "left" | "bleed" | "crash" | "water" | BoomKind;
 
 export interface ShotMsg {

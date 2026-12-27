@@ -6,9 +6,11 @@ import { useSettings } from "@/stores/settings";
 /** Radians per CSS pixel dragged. A swipe across half a phone turns roughly a third of a circle. */
 const TOUCH_LOOK = 0.0062;
 
-export type Action = "reload" | "slot0" | "slot1" | "pickup" | "heal" | "next" | "prev" | "sightUp" | "sightDown" | "sight" | "swap" | "use" | "also" | "seat" | `drop:${DropWhat}`;
+export type Action = "reload" | "slot0" | "slot1" | "pickup" | "heal" | "next" | "prev" | "sightUp" | "sightDown" | "sight" | "swap" | "use" | "also" | "seat" | "jump" | `drop:${DropWhat}`;
 /** Rows of the bag, in the order it lists them. The number keys drop them while it is open. */
-export const BAG: DropWhat[] = ["slot0", "slot1", "vest", "helmet", "medkit", "frag", "smoke", "fuelcan"];
+export const BAG: DropWhat[] = ["slot0", "slot1", "vest", "helmet", "medkit", "frag", "smoke", "fuelcan", "ghillie", "ammo556", "ammo762", "ammo9", "ammo50", "shells"];
+/** The key that drops each line of the bag: the whole number row, then the two brackets. A kind of thing always keeps its key. */
+export const BAG_KEYS: [code: string, label: string][] = [...[1, 2, 3, 4, 5, 6, 7, 8, 9, 0].map((n): [string, string] => [`Digit${n}`, String(n)]), ["Minus", "-"], ["Equal", "="], ["BracketLeft", "["], ["BracketRight", "]"]];
 
 /**
  * Player input. On desktop it is live while the pointer is locked to the game. On touch devices there is no
@@ -28,6 +30,10 @@ class Input {
   private rising = false;
   /** movement bits held on the on-screen controls */
   touchButtons = 0;
+  /** the on-screen stick keeps running with nobody touching it */
+  auto = false;
+  /** puts the on-screen stick back to rest */
+  onRest: (() => void) | null = null;
   /** crosshair is on an opponent: touch look slows down slightly so small corrections are possible with a thumb */
   onTarget = false;
   /** look speed multiplier while looking through a scope */
@@ -92,8 +98,8 @@ class Input {
       if (e.code === "Tab") useGame.getState().set({ board: true });
       this.keys.add(e.code);
       const a = ({ KeyR: "reload", Digit1: "slot0", Digit2: "slot1", KeyE: "pickup", KeyF: "use", KeyB: "also", KeyX: "seat", KeyH: "heal", KeyQ: "sight", KeyD: "next", KeyA: "prev" } as const)[e.code as "KeyR"];
-      const g = useGame.getState(), n = /^Digit([1-9])$/.exec(e.code);
-      if (g.bag && n) { const what = BAG[Number(n[1]) - 1]; if (what) this.onAction?.(`drop:${what}`); return; }
+      const g = useGame.getState(), row = g.bag ? BAG_KEYS.findIndex(([code]) => code === e.code) : -1;
+      if (row >= 0) { e.preventDefault(); this.onAction?.(`drop:${BAG[row]}`); return; }
       if (a) this.onAction?.(a);
       if (e.code === "KeyG") this.ready("frag");
       if (e.code === "KeyT") this.ready("smoke");
@@ -161,15 +167,25 @@ class Input {
   /** Holding takes aim, letting go throws. */
   ready(k: ThrowKind) { if (this.locked) this.cook = k; }
   letGo(k: ThrowKind) { if (this.cook === k) { this.cook = null; this.hurl = k; } }
-  toggle(to: 1 | 2) { this.stance = this.stance === to ? 0 : to; }
+  toggle(to: 1 | 2) { this.stopRun(); this.stance = this.stance === to ? 0 : to; }
   /** From a crouch or lying down, the first press gets the player up. The next one jumps. */
-  pressJump() { this.rising = this.stance > 0; this.stance = 0; }
+  pressJump() { this.rising = this.stance > 0; this.stance = 0; this.onAction?.("jump"); }
   jumpPad(down: boolean) { if (down) { this.pressJump(); this.touchButtons |= BTN.JUMP; } else { this.rising = false; this.touchButtons &= ~BTN.JUMP; } }
   stand() { this.stance = 0; this.rising = false; }
   get stanceBits() { return this.stance === 2 ? BTN.PRONE : this.stance ? BTN.CROUCH : 0; }
   /** Shift only sprints while not aiming, so behind a scope it holds the breath. */
   get steady() { return this.touchSteady || this.keys.has("ShiftLeft") || this.keys.has("ShiftRight"); }
-  private release() { this.touchSteady = false; this.keys.clear(); useGame.getState().set({ board: false }); this.touchButtons = 0; this.fire = this.aim = this.clicked = false; this.cook = this.hurl = null; }
+  private wasRun = false;
+  /** Starting to run gets a crouched or lying player up. Going down in the middle of a run still works. Call once per frame. */
+  runUp(able: boolean) {
+    const b = this.buttons, run = !!(b & BTN.SPRINT && b & BTN.FWD);
+    if (run && !this.wasRun && able && !this.aim && this.stance) this.stand();
+    this.wasRun = run;
+  }
+  /** Ends the running lock. Anything that asks for a steady hand or another way of moving does this. */
+  stopRun() { if (this.auto) this.rest(); }
+  private rest() { this.auto = false; this.touchButtons &= ~(BTN.FWD | BTN.BACK | BTN.LEFT | BTN.RIGHT | BTN.SPRINT); this.onRest?.(); }
+  private release() { this.rest(); this.touchSteady = false; this.keys.clear(); useGame.getState().set({ board: false }); this.touchButtons = 0; this.fire = this.aim = this.clicked = false; this.cook = this.hurl = null; }
   get buttons() {
     const k = this.keys;
     const b = (k.has("KeyW") ? BTN.FWD : 0) | (k.has("KeyS") ? BTN.BACK : 0) | (k.has("KeyA") ? BTN.LEFT : 0) | (k.has("KeyD") ? BTN.RIGHT : 0)

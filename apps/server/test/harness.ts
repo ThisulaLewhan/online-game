@@ -38,10 +38,12 @@ export class Bot {
   spawns: any[] = [];
   nades: any[] = [];
   booms: any[] = [];
+  emotes: [string, number][] = [];
   left: number | null = null;
   seq = 0;
   private shot = 0;
   private held = 0;
+  private near = Infinity;
   private detour = { until: 0, turn: 0 };
   constructor(public url: string, public name: string) {}
   private bind(r: Room<any, any>) {
@@ -58,6 +60,8 @@ export class Bot {
     r.onMessage("spawn", (m) => this.spawns.push(m));
     r.onMessage("nade", (m) => this.nades.push(m));
     r.onMessage("boom", (m) => this.booms.push(m));
+    r.onMessage("emote", (m) => this.emotes.push(m));
+    r.onMessage("help", () => {});
     r.onMessage("pong", () => {});
     r.onLeave((c) => (this.left = c));
     return this;
@@ -87,6 +91,8 @@ export class Bot {
   think(meet: [number, number]) {
     const a = this.ack, me = this.me;
     if (!a || !me?.alive) return;
+    // Out of the plane where it passes closest to the meeting point, or a glide away from it.
+    if (a.m === 3) { const gap = Math.hypot(meet[0] - a.x, meet[1] - a.z); if (gap < 150 || gap > this.near + 0.5) this.room.send("jump"); this.near = Math.min(this.near, gap); return; }
     // Doors in the way get opened, as a person would.
     if (a.m === 0 && Math.random() < 0.15) this.world.map.doors.forEach((d, i) => { if (Math.hypot(d.x - a.x, d.z - a.z) < 1.6 && Math.abs(d.y - a.y) < 1 && !this.state.doors.has(String(i))) this.use("door", i); });
     const foes = this.others.filter((p) => p.alive && !(MODES[this.state.mode as "tdm"].teams && p.team === me.team));

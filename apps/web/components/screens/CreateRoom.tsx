@@ -1,29 +1,28 @@
 "use client";
 
 import { useState } from "react";
-import { MAX_PLAYERS, defaultSettings, mergeSettings, type MatchSettings } from "@dropzone/shared";
+import { defaultSettings, type MatchSettings } from "@dropzone/shared";
 import { enterGameView } from "@/lib/device";
 import { net } from "@/lib/net";
 import { useGame } from "@/stores/game";
 import { Btn, ErrorLine, Sheet } from "../ui";
-import MatchSetup from "./MatchSetup";
+import MatchPicker, { MatchCard } from "./MatchPicker";
 import NameField, { useHasName } from "./NameField";
 
 export default function CreateRoom() {
   const go = useGame((s) => s.go);
   const busy = useGame((s) => s.busy);
-  const named = useHasName();
+  const named = useHasName(), [picking, setPicking] = useState(false);
   const [rules, setRules] = useState<MatchSettings>(() => defaultSettings("ffa"));
+  const create = <Btn main className="h-14 w-full text-2xl" disabled={!!busy || !named} onClick={() => { void enterGameView(); void net.create(rules); }}>{busy ?? "Create room"}</Btn>;
   return (
-    <Sheet title="Create room" onBack={() => go("menu")}>
-      <div className="space-y-7 touch:space-y-5">
+    <Sheet title="Create room" onBack={() => go("menu")} wide>
+      <div className="grid grid-cols-2 items-start gap-5 tall:grid-cols-1">
         <NameField />
-        <MatchSetup value={rules} onChange={(p) => setRules((r) => mergeSettings(r, p))} startOpen />
-        <p className="text-ash">{rules.minPlayers === 1 ? "You can start alone to practise." : `Rooms hold ${MAX_PLAYERS}. All of this can be changed in the lobby.`}</p>
-        <ErrorLine />
-        <Btn main className="h-14 w-full text-2xl" disabled={!!busy || !named} onClick={() => { void enterGameView(); void net.create(rules); }}>{busy ?? "Create room"}</Btn>
-        {!named && <p className="text-ash">Add a nickname to continue.</p>}
+        <div><p className="mb-2 text-ash">First match</p><MatchCard s={rules} canEdit onClick={() => setPicking(true)} /></div>
+        <div className="col-span-2 space-y-2 tall:col-span-1"><ErrorLine />{create}<p className="text-ash">{named ? "All of this can be changed in the lobby." : "Add a nickname to continue."}</p></div>
       </div>
+      {picking && <MatchPicker value={rules} canEdit onDone={setRules} onClose={() => setPicking(false)} />}
     </Sheet>
   );
 }

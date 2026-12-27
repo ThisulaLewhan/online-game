@@ -3,6 +3,7 @@ import { GRID } from "./constants";
 import { Builder, sampleGrid, type GameMap, type Grid, type TreeKind } from "./map";
 import { MAPS, layoutOf, mapKey, type Layout, type MapId, type MapSize } from "./maps";
 import { World, rayBox } from "./physics";
+import { buildSite, siteAt, siteRadius, type SiteKind } from "./sites";
 import { fbm, lerp, makeRng, noise2, smoothstep, type Rng } from "./rng";
 
 type Build = (b: Builder, r: Rng) => void;
@@ -37,7 +38,7 @@ const BLOCK = 46;
 const BRIDGES = 2;
 /** On the large map the city ends this far from its centre, and only every fourth street goes on. */
 const CITY = 410;
-const MAX_SPOTS: Record<MapSize, number> = { S: 340, L: 580 };
+const MAX_SPOTS: Record<MapSize, number> = { S: 360, L: 680 };
 
 const island: Recipe = {
   raw(x, z, seed) {
@@ -401,7 +402,7 @@ export function* buildSteps(id: MapId, size: MapSize = "L"): Generator<number, G
   }
   const map: GameMap = {
     id, size, key: mapKey(id, size), grid, lift, radius, top: 0, heights, road, pad, forest, boxes: [], cyls: [], gables: [], props: [], trees: [], rocks: [], bushes: [], tall: [],
-    pois: named.map(({ name, x, z, r }) => ({ name, x, z, r })), roads: [], trails: [], bridges: [], lootSpots: [], doors: [], ladders: [], parks: [],
+    pois: named.map(({ name, x, z, r }) => ({ name, x, z, r })), sites: [], roads: [], trails: [], bridges: [], lootSpots: [], doors: [], ladders: [], parks: [],
     height: (x, z) => sampleGrid(grid, heights, x, z),
   };
 
@@ -480,7 +481,18 @@ export function* buildSteps(id: MapId, size: MapSize = "L"): Generator<number, G
       stops.push({ x: px, z: pz, yaw: Math.atan2(nx, nz) }); side = side > 0 ? -1 : 1;
     }
   });
+  // Then the open country: homes, fields, ruins, caves and the like, away from the roads and never close together.
+  const sites: { kind: SiteKind; x: number; z: number; r: number; yaw: number; drop: number }[] = [], far = makeRng(seed + 131);
+  for (let i = 0, want = big ? 46 : town ? 0 : 9; i < 9000 && sites.length < want; i++) {
+    const kind = siteAt(id, sites.length), r = siteRadius(kind), room = (big ? 34 : 9) * (i < 5000 ? 1 : 0.6), a = far.next() * Math.PI * 2, d = Math.sqrt(far.next()) * (radius - r - 12), x = Math.cos(a) * d, z = Math.sin(a) * d;
+    if (shore(x, z) < r + 12 || claimed(x, z, r + (big ? 12 : 3))) continue;
+    if (stops.some((p) => Math.hypot(p.x - x, p.z - z) < r + (p.edge ? 15 : 11) + room * 0.6) || sites.some((p) => Math.hypot(p.x - x, p.z - z) < r + p.r + room)) continue;
+    const y = wildAt(x, z), rim = Array.from({ length: 12 }, (_, k) => wildAt(x + Math.cos(k * 0.524) * r, z + Math.sin(k * 0.524) * r)), drop = Math.max(...rim.map((h) => Math.abs(h - y)));
+    if (y < rec.padMin || y > (rec.treeLine ?? 1e9) || Math.min(...rim) < rec.minY || drop > (kind === "cave" ? 7 : 5) || nearRoad(x, z, r + 9)) continue;
+    sites.push({ kind, x, z, r, yaw: far.range(0, Math.PI * 2), drop });
+  }
   for (const s of stops) pois.push({ name: "", x: s.x, z: s.z, r: s.edge ? 15 : 11, blend: s.edge ? 14 : 9 });
+  for (const s of sites) pois.push({ name: "", x: s.x, z: s.z, r: s.r, blend: Math.max(8, s.drop * 2.6) });
 
   // 1. level the ground under each location
   const padY = pois.map((p) => Math.max(rec.padMin, wildAt(p.x, p.z)));
@@ -570,6 +582,7 @@ export function* buildSteps(id: MapId, size: MapSize = "L"): Generator<number, G
     yield 0.35 + (0.2 * (k + 1)) / named.length;
   }
   stops.forEach((s, i) => { const b = new Builder(map, rng, s.x, padY[named.length + i], s.z, s.yaw); if (s.edge) B.outpost(b, (i + seed) % 4, id === "desert"); else B.wayside(b, (i * 5 + seed) % 6, id === "desert"); });
+  sites.forEach((s, i) => { buildSite(new Builder(map, rng, s.x, padY[named.length + stops.length + i], s.z, s.yaw), id, s.kind); map.sites.push({ kind: s.kind, x: s.x, z: s.z, r: s.r, yaw: s.yaw }); });
   rec.extra?.(new Builder(map, rng, 0, rec.padMin, 0, 0), rng, lay);
   map.bridges.forEach((q, i) => B.bridge(new Builder(map, rng, q.ax, q.y, q.az, Math.atan2(-(q.bz - q.az), q.bx - q.ax)), Math.hypot(q.bx - q.ax, q.bz - q.az), q.y + (river_?.deep ?? 0) + 1, (i + seed) % 2 === 0));
   yield 0.62;

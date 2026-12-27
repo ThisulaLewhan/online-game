@@ -1,3 +1,4 @@
+import { flightAt, EMOTES, crateBox, type EmoteId } from "@dropzone/shared";
 import {
   BREATH_S, DOOR, FLAG, INTERP_DELAY_MS, MODE, MODES, STEP_DT, VEHICLES, driveSpeed, driveStep, getWorld, lerp, nadeStep, newHull, newMoveState, seatAt, setHull, wrapAngle,
   type Box, type BoomMsg, type DriveState, type Nade, type NadeMsg, type VehicleDef, type World, type AckMsg, type DamageMsg, type HitMsg, type InvMsg, type InputTuple, type KillMsg, type MapId, type MapSize, type PickedMsg, type MoveState, type ResultMsg, type ShotMsg, type SpawnMsg, type WeaponId,
@@ -6,6 +7,7 @@ import { net, type NetEvents, type NetState, type NetVehicle } from "@/lib/net";
 import { nextKey, useGame } from "@/stores/game";
 import { sfx } from "../audio";
 import { input } from "./input";
+import { keepPin } from "./pins";
 
 export interface Snap { t: number; x: number; y: number; z: number; yaw: number; pitch: number; flags: number; weapon: WeaponId; alive: boolean; vx: number; vy: number; vz: number }
 const BUFFER_MS = 1200;
@@ -34,6 +36,10 @@ class Session implements NetEvents {
 
   // --- vehicles, grenades and explosions ---
   cars = new Map<string, Car>();
+  private crates = new Map<string, Box>(); private dropsSeen = 0;
+  /** what everybody does on the winners' stage: which one, and when it began */
+  emotes = new Map<string, { k: EmoteId; at: number }>();
+  emote(id: string, k: number) { if (EMOTES[k]) this.emotes.set(id, { k: EMOTES[k], at: performance.now() }); }
   nades: Flying[] = [];
   booms: BoomMsg[] = [];
   /** the vehicle this player is steering, simulated here ahead of the server */
@@ -115,7 +121,12 @@ class Session implements NetEvents {
       if (!(this.drive && id === this.ride)) setHull(c.hull, v, c.def);
     }
     for (const id of this.cars.keys()) if (!s.vehicles.has(id)) this.cars.delete(id);
-    if (w.movers.length !== this.cars.size || [...this.cars.values()].some((c, i) => w.movers[i] !== c.hull)) w.movers = [...this.cars.values()].map((c) => c.hull);
+    // Crates that have landed are as solid as vehicles.
+    for (const [id, d] of s.drops) if (!this.crates.has(id) && s.time >= d.land) this.crates.set(id, crateBox(d));
+    for (const id of this.crates.keys()) if (!s.drops.has(id)) this.crates.delete(id);
+    if (s.drops.size !== this.dropsSeen) { if (s.drops.size > this.dropsSeen && !first) { sfx.zone(); useGame.getState().toast("An air drop is coming. The map shows where"); } this.dropsSeen = s.drops.size; }
+    const solid = [...[...this.cars.values()].map((c) => c.hull), ...this.crates.values()];
+    if (w.movers.length !== solid.length || solid.some((b, i) => w.movers[i] !== b)) w.movers = solid;
     // Whoever sits in a vehicle looks and shoots out of it.
     w.skip = this.ride ? this.cars.get(this.ride)?.hull ?? null : null;
     if (s.smokes.size) this.nades = this.nades.filter((n) => !s.smokes.has(String(n.id)));
@@ -145,15 +156,16 @@ class Session implements NetEvents {
     const me = s.players.get(net.id), g = useGame.getState();
     if (s.phase === "countdown" || (was === "" && s.phase === "playing")) {
       if (me) {
-        this.cur = newMoveState(me.x, me.y, me.z, me.flags & FLAG.FREEFALL || (s.phase === "countdown" && MODES[s.mode].royale) ? MODE.FREEFALL : MODE.GROUND);
+        this.cur = newMoveState(me.x, me.y, me.z, me.flags & FLAG.PLANE || (s.phase === "countdown" && MODES[s.mode].royale) ? MODE.PLANE : me.flags & FLAG.FREEFALL ? MODE.FREEFALL : MODE.GROUND);
+        this.board();
         input.stand();
         this.prev = { ...this.cur };
-        input.yaw = me.yaw; input.pitch = s.phase === "countdown" && MODES[s.mode].royale ? -0.45 : 0;
+        input.yaw = me.yaw; input.pitch = s.phase === "countdown" && MODES[s.mode].royale ? -0.3 : 0;
       }
       if (this.resultTimer) clearTimeout(this.resultTimer);
       this.pending = []; this.acc = 0; this.deathAt = 0; this.reloadEnd = this.healEnd = 0; this.lastShot = -1e9; this.err = { x: 0, y: 0, z: 0 };
       this.nades = []; this.booms = []; this.busyEnd = 0; this.busyKind = "";
-      if (s.phase === "countdown") { this.snaps.clear(); this.cars.clear(); }
+      if (s.phase === "countdown") { this.snaps.clear(); this.cars.clear(); this.crates.clear(); this.dropsSeen = 0; }
       input.engageTouch();
       g.set({ result: null, dead: null, feed: [], screen: "lobby", mapOpen: false, bag: false, board: false, paused: !input.locked, hurt: null, hit: null });
     }
@@ -199,6 +211,14 @@ class Session implements NetEvents {
     this.err.x *= k; this.err.y *= k; this.err.z *= k; this.errYaw *= k;
     return this.acc / STEP_DT;
   }
+  /** In the plane: nothing to predict, it is where the clock says. */
+  board() {
+    const f = net.state?.flight;
+    if (this.cur.mode !== MODE.PLANE || !f?.ms) return;
+    const p = flightAt(f, this.serverNow());
+    Object.assign(this.cur, { x: p.x, y: p.y, z: p.z, vx: p.vx, vy: 0, vz: p.vz });
+    this.prev = { ...this.cur }; this.err = { x: 0, y: 0, z: 0 };
+  }
   private steer(d: DriveState, car: Car, buttons: number) { driveStep(this.world, d, car.def, buttons, car.net.fuel > 0 && car.net.hp > 0, car.hull); }
   /** Puts this player into their seat. */
   sit(p: CarPose, def: VehicleDef) {
@@ -226,6 +246,11 @@ class Session implements NetEvents {
   thrown: string[] = [];
   /** Knocked down teammates who called in the last few seconds, for their marker. */
   calls = new Map<string, number>();
+  mark(m: [string, number, number] | [string]) {
+    const q = net.state?.players.get(m[0]); if (!q) return;
+    keepPin(m[0], m.length === 3 ? { x: m[1], z: m[2] } : null);
+    if (m.length === 3) { sfx.dial(); useGame.getState().toast(`${q.name} marked a place on the map`); }
+  }
   help(id: string) {
     const q = net.state?.players.get(id); if (!q) return;
     this.calls.set(id, performance.now() + 4000);
@@ -243,7 +268,7 @@ class Session implements NetEvents {
 
   ack(a: AckMsg) {
     this.pending = this.pending.filter((p) => p[0] > a.q);
-    const s: MoveState = { x: a.x, y: a.y, z: a.z, vx: a.vx, vy: a.vy, vz: a.vz, grounded: a.g, mode: a.m, stance: a.c, vault: a.v, cool: a.k, climb: a.l, down: a.d, swim: a.w, air: a.a, impact: 0 };
+    const s: MoveState = { x: a.x, y: a.y, z: a.z, vx: a.vx, vy: a.vy, vz: a.vz, grounded: a.g, mode: a.m, stance: a.c, vault: a.v, cool: a.k, climb: a.l, down: a.d, swim: a.w, air: a.a, worn: a.e, impact: 0 };
     if (!this.here) { this.cur = s; this.prev = { ...s }; this.pending = []; return; }
     const car = this.ride ? this.cars.get(this.ride) : null;
     if (a.r && car) {
@@ -257,6 +282,8 @@ class Session implements NetEvents {
       setHull(car.hull, d, car.def);
       return;
     }
+    if (s.mode === MODE.PLANE) { this.cur.mode = MODE.PLANE; return; }
+    if (this.cur.mode === MODE.PLANE) sfx.whoosh();
     if (car) return; // a passenger goes where the vehicle goes
     let before = { ...s };
     for (const [, b, yaw] of this.pending) { before = { ...s }; this.world.step(s, b, yaw); }
@@ -265,6 +292,7 @@ class Session implements NetEvents {
     if (s.down !== this.cur.down) { this.cur.down = this.prev.down = s.down; }
     if (s.swim !== this.cur.swim) this.cur.swim = this.prev.swim = s.swim;
     if (Math.abs(s.air - this.cur.air) > 0.25) this.cur.air = s.air;
+    if (Math.abs(s.worn - this.cur.worn) > 0.03) this.cur.worn = s.worn;
     if (d < 0.002) return;
     this.corrections++;
     if (d < 4) { this.err.x += dx; this.err.y += dy; this.err.z += dz; } else this.err = { x: 0, y: 0, z: 0 };
@@ -322,6 +350,7 @@ class Session implements NetEvents {
     sfx.swap();
   }
   result(m: ResultMsg) {
+    this.emotes.clear();
     if (m.winnerId === net.id || (m.team >= 0 && net.state?.players.get(net.id)?.team === m.team)) sfx.victory();
     // Let the last shot land on screen before the scoreboard covers it.
     this.resultTimer = setTimeout(() => { useGame.getState().set({ result: m, paused: false, mapOpen: false }); input.unlock(); }, 2800);
@@ -339,7 +368,7 @@ class Session implements NetEvents {
   }
   reset() {
     this.pending = []; this.seq = this.sent = 0; this.acc = 0; this.offset = null; this.snaps.clear(); this.shots = []; this.lastPhase = ""; this.reloadEnd = this.healEnd = this.busyEnd = 0;
-    this.cars.clear(); this.nades = []; this.booms = []; this.thrown = []; this.ride = ""; this.drive = this.driveWas = null; this.own = null;
+    this.cars.clear(); this.crates.clear(); this.dropsSeen = 0; this.nades = []; this.booms = []; this.thrown = []; this.ride = ""; this.drive = this.driveWas = null; this.own = null;
   }
 }
 export const session = new Session();

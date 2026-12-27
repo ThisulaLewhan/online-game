@@ -1,3 +1,4 @@
+import { type AirDrop, type Flight } from "@dropzone/shared";
 import { input } from "@/game/systems/input";
 import { Client, type Room } from "@colyseus/sdk";
 import {
@@ -27,7 +28,7 @@ export interface NetPlayer {
   x: number; y: number; z: number; yaw: number; pitch: number; hp: number; armor: number; helmet: number; weapon: string; flags: number; kills: number;
   deaths: number; score: number; team: number; backAt: number; safe: boolean;
   /** worn vest and helmet: 0 none, 1 light, 2 heavy */
-  vest: number; lid: number;
+  vest: number; lid: number; suit: boolean;
   /** vehicle and seat, empty on foot */
   ride: string; seat: number;
   /** when the revive under way is done, 0 without one */
@@ -40,12 +41,14 @@ export interface NetState extends MatchSettings {
   code: string; phase: LobbyInfo["phase"]; endAt: number; teamA: number; teamB: number; hostId: string; time: number; startAt: number; alive: number;
   zone: { x: number; z: number; r: number; nx: number; nz: number; nr: number; stage: number; shrinking: boolean; until: number };
   hold: { x: number; y: number; z: number; r: number; team: number; fight: boolean; until: number };
+  flight: Flight;
   players: Map<string, NetPlayer>;
   loot: Map<string, NetLoot>;
   /** doors that are not shut */
   doors: Map<string, number>;
   vehicles: Map<string, NetVehicle>;
   smokes: Map<string, NetSmoke>;
+  drops: Map<string, AirDrop>;
 }
 
 /** What the running match needs to hear about. Implemented by game/systems/session.ts. */
@@ -61,7 +64,8 @@ export interface NetEvents {
   result(m: ResultMsg): void;
   picked(m: PickedMsg): void;
   nade(m: NadeMsg): void;
-  boom(m: BoomMsg): void; help(id: string): void;
+  boom(m: BoomMsg): void; help(id: string): void; mark(m: [string, number, number] | [string]): void;
+  emote(id: string, k: number): void;
   reset(): void;
 }
 
@@ -189,6 +193,8 @@ class Net {
     room.onMessage("nade", (m: NadeMsg) => ev()?.nade(m));
     room.onMessage("boom", (m: BoomMsg) => ev()?.boom(m));
     room.onMessage("help", (id: string) => ev()?.help(id));
+    room.onMessage("mark", (m: [string, number, number] | [string]) => ev()?.mark(m));
+    room.onMessage("emote", ([id, k]: [string, number]) => ev()?.emote(id, k));
     room.onMessage("notice", (t: string) => useGame.getState().toast(t, "bad"));
     room.onMessage("pong", (t: number) => { this.ping = Math.round(performance.now() - t); });
     room.onDrop(() => useGame.getState().set({ link: "dropped" }));

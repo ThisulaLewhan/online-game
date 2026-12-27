@@ -3,7 +3,7 @@ import { MAPS, isMapSize, layoutOf, type MapId, type MapSize } from "./maps";
 import { ZONE_SECONDS } from "./zone";
 import { ALL_CLASSES, CLASS_IDS, GUNS, WEAPONS, type GunId } from "./weapons";
 
-export type GameModeId = "ffa" | "killrace" | "gungame" | "tdm" | "sniper" | "chamber" | "survival" | "hold" | "classic" | "blitz";
+export type GameModeId = "ffa" | "killrace" | "gungame" | "tdm" | "sniper" | "chamber" | "survival" | "hold" | "classic" | "duo" | "blitz";
 
 export interface GameMode {
   id: GameModeId;
@@ -14,6 +14,9 @@ export interface GameMode {
   /** eliminated players come back */
   respawns: boolean;
   teams: boolean;
+  /** how many teams there can be, and how many players fit in each. 0 is no limit. */
+  sides: number;
+  crew: number;
   /** what the match counts toward, if the host can set it */
   hasTarget: boolean;
   /** a match of this mode always has an end of its own, so the timer may be switched off */
@@ -29,7 +32,7 @@ export interface GameMode {
   startPistol: boolean;
 }
 
-const arena = { royale: false, respawns: true, teams: false, hasTarget: true, endless: false, picksWeapons: true, duration: 10, target: 20, respawn: 3, zoneTime: 1, lootFill: 0.9, startPistol: false };
+const arena = { royale: false, respawns: true, teams: false, sides: 2, crew: 0, hasTarget: true, endless: false, picksWeapons: true, duration: 10, target: 20, respawn: 3, zoneTime: 1, lootFill: 0.9, startPistol: false };
 const royale = { ...arena, royale: true, respawns: false, hasTarget: false, endless: true, duration: 0, target: 0, respawn: 0 };
 
 export const MODES: Record<GameModeId, GameMode> = {
@@ -42,19 +45,20 @@ export const MODES: Record<GameModeId, GameMode> = {
   survival: { ...arena, id: "survival", name: "Survival arena", summary: "One life each and no closing zone. Last player alive wins.", respawns: false, hasTarget: false, endless: true, target: 0, respawn: 0 },
   hold: { ...arena, teams: true, id: "hold", name: "Hold the zone", summary: "Two teams fight over a marked spot that moves every minute. Every second your team holds it alone is a point.", duration: 15, target: 100, respawn: 5 },
   classic: { ...royale, teams: true, id: "classic", name: "Classic royale", summary: "Two teams on the whole map with one closing zone. Pick up knocked teammates. Last team standing wins.", duration: 20, lootFill: 0.9 },
-  blitz: { ...royale, id: "blitz", name: "Blitz royale", summary: "Everyone alone, landing with a pistol. The zone closes in about 5 minutes.", zoneTime: 0.5, lootFill: 0.95, startPistol: true },
+  duo: { ...royale, teams: true, sides: 4, crew: 2, id: "duo", name: "Duo royale", summary: "Teams of two on the whole map. Pick up your partner when they are knocked down. Last pair standing wins.", duration: 20, lootFill: 0.9 },
+  blitz: { ...royale, id: "blitz", name: "Blitz royale", summary: "Everyone alone, jumping out with a pistol. The zone closes in about 5 minutes.", zoneTime: 0.5, lootFill: 0.95, startPistol: true },
 };
 
 export const DURATIONS = [5, 10, 15, 20, 30, 0] as const;
 export const TARGETS = [5, 10, 15, 20, 30, 0] as const;
-/** Classic royale: minutes until the zone has closed completely, which ends every match. */
+/** Classic and duo royale: minutes until the zone has closed completely, which ends every match. */
 export const ROYALE_MINUTES = [15, 20, 25] as const;
 /** Hold the zone: points to win. */
 export const HOLD_TARGETS = [50, 100, 150, 200] as const;
-export const durationsOf = (mode: GameModeId): readonly number[] => (mode === "classic" ? ROYALE_MINUTES : MODES[mode].royale ? [] : DURATIONS);
+export const durationsOf = (mode: GameModeId): readonly number[] => (mode === "classic" || mode === "duo" ? ROYALE_MINUTES : MODES[mode].royale ? [] : DURATIONS);
 export const targetsOf = (mode: GameModeId): readonly number[] => (mode === "hold" ? HOLD_TARGETS : mode === "killrace" ? TARGETS.filter((t) => t) : MODES[mode].hasTarget ? TARGETS : []);
 /** How much the zone's schedule is stretched or squeezed. */
-export const zonePace = (s: { mode: GameModeId; duration: number }) => (s.mode === "classic" && s.duration ? (s.duration * 60) / ZONE_SECONDS : MODES[s.mode].zoneTime);
+export const zonePace = (s: { mode: GameModeId; duration: number }) => (MODES[s.mode].royale && s.duration ? (s.duration * 60) / ZONE_SECONDS : MODES[s.mode].zoneTime);
 export const RESPAWNS = [1, 2, 3, 5, 10] as const;
 export const RANDOM_AREA = -1;
 
@@ -128,7 +132,24 @@ export const gunLadder = (s: Pick<MatchSettings, "mode" | "weapons">) => { const
 /** Score that ends the match, or 0. */
 export const goalOf = (s: Pick<MatchSettings, "mode" | "weapons" | "target">) => (s.mode === "gungame" ? gunLadder(s).length : MODES[s.mode].hasTarget ? s.target : 0);
 
-export const TEAM_NAMES = ["Orange", "Blue"] as const;
+export const TEAM_NAMES = ["Orange", "Blue", "Green", "Red"] as const;
+export const sidesLabel = (m: GameMode) => (!m.teams ? "Everyone for themselves" : m.crew === 2 ? "Teams of two" : "Two teams");
+/** The next team with a free place for someone in team `mine`, or null. `all` holds everyone's team, theirs included. */
+export function nextTeam(m: GameMode, all: number[], mine: number): number | null {
+  for (let i = 1; i < m.sides; i++) { const t = (mine + i) % m.sides; if (!m.crew || all.filter((x) => x === t).length < m.crew) return t; }
+  return null;
+}
+/** Where someone new belongs, given how many are in each team. Pairs fill up once there are two teams to play each other. */
+export function seatTeam(m: GameMode, n: number[]) {
+  if (!m.crew) return n.indexOf(Math.min(...n));
+  const half = n.filter((k) => k).length > 1 ? n.findIndex((k) => k > 0 && k < m.crew) : -1;
+  return half >= 0 ? half : Math.max(0, n.indexOf(0));
+}
+/** Why these teams cannot play each other yet, or null. */
+export function teamGap(m: GameMode, all: number[]): string | null {
+  if (!m.teams || all.length < 2 || new Set(all).size > 1) return null;
+  return m.sides > 2 ? "Everyone is in the same team" : `${TEAM_NAMES[1 - all[0]]} team needs a player`;
+}
 
 export interface Standing { score: number; deaths: number; damage: number }
 /** Higher score first, then fewer deaths, then more damage. */

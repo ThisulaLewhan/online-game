@@ -65,11 +65,13 @@ it.concurrent.each(MAP_IDS.flatMap((id) => [[id, "L"], [id, "S"]] as [MapId, Map
   const all = await start(3, { map, size, mode: "blitz" });
   expect(all[0].state.loot.size).toBeGreaterThan(100);
   expect(all[0].state.zone.r).toBe(layoutOf(map, size).radius);
-  const loop = setInterval(() => all.forEach((b, i) => b.input(b.ack?.m === 0 ? 0 : BTN.FWD, i * 2)), 33);
-  try { await until(() => all.every((b) => b.ack!.m === 0 && (b.ack!.g || b.ack!.w)), 30000, "landing"); } finally { clearInterval(loop); }
-  for (const b of all) { expect(b.ack!.y).toBeGreaterThanOrEqual(b.world.map.height(b.ack!.x, b.ack!.z) - 0.01); expect(b.me.hp).toBeGreaterThan(MAX_HP - 30); /* a landing is free, but someone may slide off a roof edge after it */ }
+  // how far above the ground everyone first touched something: whoever comes down on a tall roof may slide off it and get hurt
+  const perch = all.map(() => -1);
+  const t0 = Date.now(), loop = setInterval(() => all.forEach((b, i) => { if (perch[i] < 0 && b.ack?.m === 0) perch[i] = Math.max(0, b.ack.y - b.world.map.height(b.ack.x, b.ack.z)); b.input(b.ack?.m === 0 ? 0 : BTN.FWD, i * 2); if (b.ack?.m === 3 && Date.now() - t0 > 4000 + i * 4000) b.room.send("jump"); }), 33);
+  try { await until(() => all.every((b) => b.ack!.m === 0 && (b.ack!.g || b.ack!.w)), 50000, "landing"); } finally { clearInterval(loop); }
+  all.forEach((b, i) => { expect(b.ack!.y).toBeGreaterThanOrEqual(b.world.map.height(b.ack!.x, b.ack!.z) - 0.01); if (perch[i] < 4) expect(b.me.hp).toBeGreaterThan(MAX_HP - 30); });
   await leave(all);
-}, 50000);
+}, 70000);
 
 it.concurrent("everyone sees crouching, lying down and jumping, and the body really gets lower", async () => {
   const [a, b] = await start(2, { mode: "ffa", area: 0 });

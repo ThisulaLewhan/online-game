@@ -1,8 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { AMMO, ARMOR_VALUE, BREATH_S, DOWN_HP, MAX_CANS, MAX_FRAGS, MAX_HP, MAX_MEDKITS, MAX_SMOKES, MODES, TEAM_NAMES, WEAPONS, type AmmoId, type DropWhat, type InvMsg, type KillMsg } from "@dropzone/shared";
-import { BAG, input } from "@/game/systems/input";
+import { useEffect, useRef, useState } from "react";
+import { Vector3 } from "three";
+import { AMMO, ARMOR_VALUE, BREATH_S, DOWN_HP, MAX_CANS, MAX_FRAGS, MAX_HP, MAX_MEDKITS, MAX_SMOKES, MODES, TEAM_NAMES, isAmmo, lootLabel, shown, WEAPONS, type DropWhat, type InvMsg, type KillMsg } from "@dropzone/shared";
+import { eye } from "@/game/systems/glass";
+import { BAG, BAG_KEYS, input } from "@/game/systems/input";
+import { PIN_COLOR, PIN_TEAM } from "@/game/systems/pins";
 import { session } from "@/game/systems/session";
 import { usePortrait, useTouch } from "@/lib/device";
 import { net } from "@/lib/net";
@@ -34,6 +37,9 @@ export default function Hud() {
   const driving = hud.ride?.seat === 0;
   return (
     <div className="hud-shadow pointer-events-none absolute inset-0 z-10 font-display">
+      {/* the air turns blue outside, so there is no missing it when the wall passes */}
+      <div className="absolute inset-0 transition-opacity duration-500" style={{ opacity: hud.outside && alive ? 1 : 0, background: "radial-gradient(circle at center, rgb(24 92 200 / 0.1) 35%, rgb(18 78 190 / 0.5) 100%)" }} data-testid="blue" data-on={hud.outside && alive} aria-hidden />
+      <Pins />
       {alive && <Scope />}
       {alive && hud.sighted && <Dot sight={hud.sight} hot={hud.onTarget} />}
       {touch && <TouchControls alive={alive} playing={phase === "playing"} />}
@@ -63,7 +69,7 @@ export default function Hud() {
           </p>
         )}
         <span className="mt-1 text-lg font-semibold tabular-nums touch:hidden">{POINTS[Math.round(hud.heading / 45) % 8]} {hud.heading}°</span>
-        {hud.outside && alive && <p className="mt-2 bg-blood/85 px-4 py-1 text-xl font-semibold touch:mt-1 touch:px-3 touch:py-0.5 touch:text-base" role="alert">{!royale ? "Edge of the arena. Turn back or lose health." : "Outside the safe zone. Follow the line on the map."}</p>}
+        {hud.outside && alive && <p className="mt-2 bg-blood/85 px-4 py-1 text-xl font-semibold touch:mt-1 touch:px-3 touch:py-0.5 touch:text-base" role="alert">{!royale ? "Edge of the arena. Turn back or lose health." : "Outside the safe zone"}{royale && <><svg viewBox="0 0 12 12" className="ml-3 mr-1.5 inline size-4 touch:size-3.5" style={{ rotate: `${-hud.way.turn}rad` }} aria-hidden><path d="M6 0l4.500 11L6 8.500 1.500 11z" fill="currentColor" /></svg>{hud.way.far} m</>}</p>}
         {hud.fallen.map((p) => <p key={p.name} className="mt-1 flex items-center gap-2 bg-ink/70 px-3 py-0.5 text-lg font-semibold text-ember touch:text-sm" data-testid="fallen"><Icon id="heal" className="size-5 touch:size-4" />{p.name} is down, {p.far} m away</p>)}
       </div>
 
@@ -94,12 +100,19 @@ export default function Hud() {
 
       {phase === "countdown" && (
         <div className="absolute inset-x-0 top-[30%] text-center">
-          <p className="text-2xl font-semibold touch:px-6 touch:text-lg">{royale ? "Steer toward buildings to find weapons" : mode.summary}</p>
+          <p className="text-2xl font-semibold touch:px-6 touch:text-lg">{royale ? "Get ready to jump. Open the map to pick a place" : mode.summary}</p>
           <p className="font-stencil text-[10rem] leading-none touch:text-8xl">{Math.max(1, Math.ceil(hud.zoneTime))}</p>
         </div>
       )}
       {phase === "playing" && alive && hud.safe && <p className="absolute inset-x-0 top-[60%] text-center text-xl font-semibold touch:text-base" data-testid="safe">Protected until you shoot</p>}
-      {phase === "playing" && alive && hud.altitude !== null && <p className="absolute left-1/2 top-[64%] -translate-x-1/2 text-3xl font-semibold tabular-nums">{hud.altitude} m</p>}
+      {phase === "playing" && alive && (hud.plane || hud.falling) && (
+        <div className="absolute inset-x-0 bottom-[22%] flex flex-col items-center gap-2 text-center touch:bottom-[calc(var(--sb)+64px)]" data-testid={hud.plane ? "plane" : "falling"}>
+          {hud.plane && <p className={`text-xl font-semibold tabular-nums touch:text-base ${hud.plane.left < 6 ? "text-ember" : ""}`}>{hud.plane.left < 6 ? `Everyone out in ${Math.ceil(hud.plane.left)}` : `${hud.plane.aboard} still aboard`}</p>}
+          {touch ? <button type="button" className={`pointer-events-auto touch-none px-10 py-3 font-display text-2xl font-bold [text-shadow:none] ${hud.plane ? "bg-ember text-ink" : "bg-ink/75 text-bone"}`} onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); input.jumpPad(true); }} onPointerUp={() => input.jumpPad(false)} onPointerCancel={() => input.jumpPad(false)}>{hud.plane ? "Jump" : "Open parachute"}</button>
+            : <p className="flex items-stretch bg-ink/80 text-2xl font-semibold"><kbd className="flex items-center bg-bone px-3 py-2 font-bold text-ink [text-shadow:none]">Space</kbd><span className="px-4 py-2">{hud.plane ? "Jump" : "Open the parachute early"}</span></p>}
+        </div>
+      )}
+      {phase === "playing" && alive && hud.altitude !== null && !hud.plane && <p className="absolute left-1/2 top-[64%] touch:top-[24%] -translate-x-1/2 text-3xl font-semibold tabular-nums">{hud.altitude} m</p>}
 
       {alive && !touch && !hud.heal && !hud.cook && !hud.ride && !hud.aiming && (hud.loot || hud.use || hud.also) && (
         <div className="absolute left-1/2 top-[56%] ml-12 flex flex-col items-start gap-1.5">
@@ -125,18 +138,20 @@ export default function Hud() {
         <div className="absolute bottom-5 left-1/2 w-[30rem] -translate-x-1/2 touch:bottom-[calc(var(--sb)+8px)] touch:w-[13rem]">
           {alive && hud.nextGun && <p className="mb-1 text-center text-lg font-medium touch:text-sm">Next: {hud.nextGun}</p>}
           {alive && hud.ride && <Dash hud={hud} touch={touch} />}
-          {alive && inv && !driving && !hud.down && <Weapons inv={inv} touch={touch} />}
+          {alive && inv && !driving && !hud.down && !hud.plane && !hud.falling && <Weapons inv={inv} touch={touch} />}
           {!(touch && hud.ride) && (hud.armor > 0 || hud.helmet > 0) && (
             <div className="mb-1 flex gap-2">
-              <Wear label="Helmet" value={hud.helmet} max={ARMOR_VALUE.helmet2} />
-              <Wear label="Vest" value={hud.armor} max={ARMOR_VALUE.vest2} />
+              <Wear label="Helmet" value={hud.helmet} max={hud.lidLevel > 2 ? ARMOR_VALUE.helmet3 : ARMOR_VALUE.helmet2} />
+              <Wear label="Vest" value={hud.armor} max={hud.vestLevel > 2 ? ARMOR_VALUE.vest3 : ARMOR_VALUE.vest2} />
             </div>
           )}
+          {/* strength left for running, shown once it gets low */}
+          {alive && hud.worn > 0.4 && <div className="mb-1 flex items-center gap-2" role="meter" aria-label="Strength for running" aria-valuenow={Math.round((1 - hud.worn) * 100)} aria-valuemin={0} aria-valuemax={100} data-testid="worn"><span className="w-11 text-sm font-medium leading-none touch:text-xs">{hud.worn > 0.8 ? "Tired" : "Run"}</span><span className="h-1.5 flex-1 bg-ink/65"><i className={`block h-full ${hud.worn > 0.8 ? "bg-ember" : "bg-bone"}`} style={{ width: `${(1 - hud.worn) * 100}%` }} /></span></div>}
           <div className="flex items-stretch gap-2">
             {alive && <Stance stance={hud.stance} />}
-            <div className="relative h-8 flex-1 touch:h-6 border border-bone/40 bg-ink/65" role="meter" aria-label="Health" aria-valuenow={hud.hp} aria-valuemin={0} aria-valuemax={hud.down ? DOWN_HP : MAX_HP}>
+            <div className="relative h-8 flex-1 touch:h-6 border border-bone/40 bg-ink/65" role="meter" aria-label="Health" aria-valuenow={hud.down ? hud.hp : shown(hud.hp)} aria-valuemin={0} aria-valuemax={hud.down ? DOWN_HP : 100}>
               <div className={`h-full transition-[width] duration-150 ${hud.down ? "bg-blood" : hud.hp > MAX_HP * 0.6 ? "bg-bone" : hud.hp > MAX_HP * 0.25 ? "bg-ember" : "bg-blood"}`} style={{ width: `${(hud.hp / (hud.down ? DOWN_HP : MAX_HP)) * 100}%` }} />
-              <span className="absolute inset-0 flex items-center justify-center text-lg touch:text-sm font-bold tabular-nums text-ink mix-blend-normal [text-shadow:0_0_4px_#e9e6da,0_0_2px_#e9e6da]" data-testid="hp">{hud.hp}</span>
+              <span className="absolute inset-0 flex items-center justify-center text-lg touch:text-sm font-bold tabular-nums text-ink mix-blend-normal [text-shadow:0_0_4px_#e9e6da,0_0_2px_#e9e6da]" data-testid="hp">{hud.down ? hud.hp : shown(hud.hp)}</span>
             </div>
           </div>
         </div>
@@ -204,31 +219,32 @@ function Dash({ hud, touch }: { hud: HudState; touch: boolean }) {
 
 const BAG_NAME: Partial<Record<DropWhat, string>> = { medkit: "Med kits", frag: "Frag grenades", smoke: "Smoke grenades", fuelcan: "Fuel cans" };
 const BAG_MAX: Partial<Record<DropWhat, number>> = { medkit: MAX_MEDKITS, frag: MAX_FRAGS, smoke: MAX_SMOKES, fuelcan: MAX_CANS };
-/** Everything carried. On a keyboard the numbers drop things, so the mouse stays on the fight. */
+/** Everything carried. Bullets go down a box at a time, for a teammate to walk over. On a keyboard the number row drops things, so the mouse stays on the fight. */
 function Bag({ inv, hud, touch, royale }: { inv: InvMsg; hud: HudState; touch: boolean; royale: boolean }) {
   const can = royale && !hud.ride;
   const count: Partial<Record<DropWhat, number>> = { medkit: inv.medkits, frag: inv.frags, smoke: inv.smokes, fuelcan: inv.cans };
   const rows = BAG.map((what, i) => {
     if (what === "slot0" || what === "slot1") { const s = inv.slots[what === "slot0" ? 0 : 1]; return s && s.w !== "fists" ? { what, i, pic: s.w as string, name: WEAPONS[s.w].name, n: `${s.mag} loaded` } : null; }
-    if (what === "vest" || what === "helmet") { const v = what === "vest" ? hud.armor : hud.helmet, lv = what === "vest" ? hud.vestLevel : hud.lidLevel; return v > 0 && lv ? { what, i, pic: `${what}${lv}`, name: `${lv === 2 ? "Heavy" : "Light"} ${what}`, n: `${v} left` } : null; }
+    if (what === "vest" || what === "helmet") { const v = what === "vest" ? hud.armor : hud.helmet, lv = what === "vest" ? hud.vestLevel : hud.lidLevel; return v > 0 && lv ? { what, i, pic: `${what}${lv}`, name: lootLabel(`${what}${lv}`), n: `${v} left` } : null; }
+    if (what === "ghillie") return hud.suit ? { what, i, pic: what as string, name: lootLabel(what), n: "worn" } : null;
+    if (isAmmo(what)) return inv.ammo[what] > 0 ? { what, i, pic: what as string, name: `${AMMO[what].name} bullets`.replace("gauge bullets", "gauge shells"), n: `${inv.ammo[what]} of ${AMMO[what].max}` } : null;
     return count[what] ? { what, i, pic: what as string, name: BAG_NAME[what]!, n: `${count[what]} of ${BAG_MAX[what]}` } : null;
   }).filter((r) => r !== null);
-  const ammo = (Object.keys(AMMO) as AmmoId[]).filter((k) => inv.ammo[k] > 0);
   return (
     <div className="pointer-events-auto absolute right-5 top-24 w-96 bg-ink/90 p-4 touch:right-[calc(var(--sr)+64px)] touch:top-[calc(var(--st)+8px)] touch:z-20 touch:max-h-[calc(100dvh-16px)] touch:w-80 touch:overflow-y-auto touch:p-3" data-testid="bag" data-scroll>
-      <div className="mb-2 flex items-center justify-between"><h2 className="text-2xl font-bold uppercase touch:text-xl">Bag</h2>{touch ? <button type="button" className="h-10 px-3 text-lg font-semibold underline underline-offset-4" onClick={() => useGame.getState().set({ bag: false })}>Close</button> : <span className="text-base text-ash">{can ? "Number drops it, I closes" : "I closes"}</span>}</div>
+      <div className="mb-2 flex items-center justify-between"><h2 className="text-2xl font-bold uppercase touch:text-xl">Bag</h2>{touch ? <button type="button" className="h-10 px-3 text-lg font-semibold underline underline-offset-4" onClick={() => useGame.getState().set({ bag: false })}>Close</button> : <span className="text-base text-ash">{can ? "Key drops it, I closes" : "I closes"}</span>}</div>
       {!rows.length && <p className="text-lg text-ash">Nothing but empty pockets.</p>}
       <ul>
         {rows.map((r) => (
           <li key={r.what} className="flex items-center gap-3 border-b border-steel py-1">
-            {!touch && can && <kbd className="w-7 bg-steel text-center text-lg font-bold">{r.i + 1}</kbd>}
+            {!touch && can && <kbd className="w-7 bg-steel text-center text-lg font-bold">{BAG_KEYS[r.i][1]}</kbd>}
             <ItemImage kind={r.pic} className="h-9 w-16 shrink-0 touch:h-8 touch:w-12" />
             <span className="min-w-0 flex-1 truncate text-lg font-semibold touch:text-base">{r.name}</span><span className="text-base tabular-nums text-ash">{r.n}</span>
             {touch && can && <button type="button" aria-label={`Drop ${r.name}`} className="h-10 bg-steel px-3 text-base font-semibold active:bg-ember active:text-ink" onClick={() => input.onAction?.(`drop:${r.what}`)}>Drop</button>}
           </li>
         ))}
       </ul>
-      {ammo.length > 0 && <p className="mt-2 text-base leading-snug text-ash">{ammo.map((k) => `${AMMO[k].name}: ${inv.ammo[k]} of ${AMMO[k].max}`).join(", ")}</p>}
+      {can && rows.some((r) => isAmmo(r.what)) && <p className="mt-2 text-base leading-snug text-ash">Bullets drop a box at a time. A teammate with a gun that fits picks them up by walking over them.</p>}
       {!royale && <p className="mt-2 text-base text-ash">Everyone starts with this kit, so nothing can be dropped.</p>}
     </div>
   );
@@ -270,6 +286,7 @@ function Weapons({ inv, touch }: { inv: InvMsg; touch: boolean }) {
               <p className="whitespace-nowrap text-3xl font-bold leading-8 tabular-nums touch:text-xl touch:leading-6" data-testid={on ? "mag" : undefined}>{w?.ammo ? <>{session.mags[i]}<span className="text-xl font-medium text-ash touch:text-sm"> / {inv.ammo[w.ammo]}</span></> : ""}</p>
               {w && w.id !== "fists" && <ItemImage kind={w.id} className={`h-8 w-14 min-w-0 touch:hidden ${on ? "" : "opacity-60"}`} />}
             </div>
+            {w?.ammo && <p className={`truncate text-sm leading-tight touch:text-xs touch:leading-tight ${inv.ammo[w.ammo] ? "text-ash" : "text-ember"}`} data-testid={on ? "calibre" : undefined}>{AMMO[w.ammo].name}{touch ? "" : inv.ammo[w.ammo] ? " bullets" : " bullets, none left"}</p>}
           </div>
         );
       })}
@@ -289,6 +306,45 @@ function Crosshair({ spread, aiming, blocked, hot }: { spread: number; aiming: b
       {/* something close by is in the way of the shot */}
       {blocked && !hot ? <path d="M-4 -4L4 4M-4 4L4 -4" stroke={col} strokeWidth="1.5" opacity="0.7" /> : <circle r="1.3" fill={col} />}
     </svg>
+  );
+}
+
+/** Marked places, seen from where the player stands. Out of view they wait at the edge, pointing the way. */
+function Pins() {
+  const pins = useGame((s) => s.pins), box = useRef<HTMLDivElement>(null), ids = Object.keys(pins).filter((id) => net.state?.players.has(id));
+  const key = ids.join();
+  useEffect(() => {
+    if (!key) return;
+    let raf = 0; const v = new Vector3();
+    const draw = () => {
+      raf = requestAnimationFrame(draw);
+      const cam = eye.cam, el = box.current; if (!cam || !el) return;
+      const W = el.clientWidth, H = el.clientHeight, now = useGame.getState().pins;
+      for (const n of el.children as HTMLCollectionOf<HTMLElement>) {
+        const p = now[n.dataset.pin!]; if (!p) continue;
+        v.set(p.x, session.world.map.height(p.x, p.z) + 1.6, p.z).applyMatrix4(cam.matrixWorldInverse);
+        const behind = v.z > -0.1; v.applyMatrix4(cam.projectionMatrix);
+        let x = behind ? -v.x : v.x, y = behind ? Math.min(-0.6, -v.y) : v.y;
+        const over = Math.max(Math.abs(x) / 0.84, y > 0 ? y / 0.62 : -y / 0.5), out = behind || over > 1;
+        if (out) { x /= over; y /= over; }
+        n.style.transform = `translate(${((x + 1) * W) / 2}px, ${((1 - y) * H) / 2}px)`;
+        (n.firstChild as HTMLElement).style.rotate = out ? `${Math.atan2(-y * H, x * W) - Math.PI / 2}rad` : "0rad";
+        const t = `${Math.round(Math.hypot(p.x - session.cur.x, p.z - session.cur.z))} m`; if (n.lastChild!.textContent !== t) n.lastChild!.textContent = t;
+      }
+    };
+    draw();
+    return () => cancelAnimationFrame(raf);
+  }, [key]);
+  return (
+    <div ref={box} className="absolute inset-0 overflow-hidden" data-testid="pins">
+      {ids.map((id) => (
+        <div key={id} data-pin={id} className="absolute left-0 top-0 text-base font-semibold leading-none tabular-nums touch:text-sm" style={{ color: id === net.id ? PIN_COLOR : PIN_TEAM }}>
+          <svg viewBox="-12 -30 24 32" className="absolute -left-2.5 -top-6 h-7 w-5" style={{ transformOrigin: "50% 94%" }} aria-hidden><path d="M0 0L-7 -12A9 9 0 1 1 7 -12Z" fill="currentColor" stroke="#14170f" strokeWidth="1.5" /><circle cy="-18" r="3.2" fill="#14170f" /></svg>
+          {id !== net.id && <span className="absolute top-1.5 max-w-24 -translate-x-1/2 truncate">{net.state?.players.get(id)?.name}</span>}
+          <span className={`absolute -translate-x-1/2 whitespace-nowrap ${id === net.id ? "top-1.5" : "top-6"}`} />
+        </div>
+      ))}
+    </div>
   );
 }
 

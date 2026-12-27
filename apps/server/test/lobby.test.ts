@@ -84,11 +84,14 @@ it("limits a speed hacker to real time", async () => {
   const a = await new Bot(URL_, "Hack").create({ minPlayers: 1 });
   a.room.send("start");
   await until(() => a.state.phase === "playing", 7000);
+  a.room.send("jump"); await until(() => a.ack?.m === 1, 2000, "out of the plane");
+  // The plane flies any way it likes; its speed has to wear off before the glide north can be measured.
+  for (const end = Date.now() + 1500; Date.now() < end; await sleep(33)) a.input(BTN.FWD, 0);
   const t0 = Date.now(), x0 = a.me.x, z0 = a.me.z;
   while (Date.now() - t0 < 2000) { a.input(BTN.FWD, 0, 0, 10); await sleep(20); }
   await sleep(150);
   const v = Math.hypot(a.me.x - x0, a.me.z - z0) / ((Date.now() - t0) / 1000);
-  expect(v).toBeGreaterThan(10); expect(v).toBeLessThan(20); // free-fall glide is 17 m/s
+  expect(v).toBeGreaterThan(10); expect(v).toBeLessThan(27); // free-fall glide is 24 m/s
   a.room.send("input", "junk"); a.room.send("fire", { d: [NaN, 0, 0] }); a.room.send("pickup", { $: 1 }); a.room.send("switch", 9); a.room.send("input", [[1, 2]]);
   await sleep(100);
   expect(a.left).toBeNull();

@@ -24,7 +24,7 @@ it.concurrent("six clients fight to one winner and all get the same result", asy
   await until(() => all.every((b) => b.inv));
   expect(all[0].inv!.slots[0]).toEqual({ w: "pistol", mag: 17 });
   const loop = setInterval(() => all.forEach((b) => b.think([60, 45])), 33);
-  try { await until(() => all.every((b) => b.results.length), 110000, "a winner"); } finally { clearInterval(loop); }
+  try { await until(() => all.every((b) => b.results.length), 170000, "a winner"); } finally { clearInterval(loop); }
   const r = all[0].results[0];
   for (const b of all) expect(b.results[0]).toEqual(r);
   expect(r.rows).toHaveLength(6);
@@ -42,7 +42,7 @@ it.concurrent("six clients fight to one winner and all get the same result", asy
   all[0].room.send("start");
   await until(() => all[5].state.phase === "countdown");
   await Promise.all(all.map((b) => b.room.leave()));
-}, 150000);
+}, 215000);
 
 it.concurrent("the zone shrinks, hurts, and ends a solo match", async () => {
   const [a] = await lobby(FAST, 1, "classic", { duration: 15 });

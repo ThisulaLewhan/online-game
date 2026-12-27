@@ -3,6 +3,7 @@
 import dynamic from "next/dynamic";
 import { useEffect, useState } from "react";
 import { MAPS, mapKey } from "@dropzone/shared";
+import { sfx } from "@/game/audio";
 import { net } from "@/lib/net";
 import { useGame } from "@/stores/game";
 import { detectQuality, useSettings } from "@/stores/settings";
@@ -36,7 +37,10 @@ export default function GameShell({ inviteCode }: { inviteCode?: string }) {
     });
   }, [inviteCode]);
 
+  const loading = useLoading();
   const inGame = screen === "lobby" && (phase === "countdown" || phase === "playing" || phase === "ended") && !result;
+
+  useEffect(() => sfx.music(loading || (!inGame && !result)), [loading, inGame, result]);
 
   return (
     <main className="fixed inset-0 overflow-hidden bg-ink">
@@ -57,11 +61,15 @@ export default function GameShell({ inviteCode }: { inviteCode?: string }) {
   );
 }
 
+/** True on the first load, and while the map of a match that has begun is still on its way. */
+function useLoading() {
+  const ready = useGame((s) => s.mapReady), want = useGame((s) => s.lobby && mapKey(s.lobby.map, s.lobby.size)), playing = useGame((s) => !!s.lobby && s.lobby.phase !== "lobby");
+  return !useGame((s) => s.worldReady) || (playing && want !== ready);
+}
+
 /** Covers the first load, and a map change that catches someone after the match has begun. */
 function Loading() {
-  const mapLoading = useGame((s) => s.mapLoading), ready = useGame((s) => s.mapReady);
-  const want = useGame((s) => s.lobby?.map), wantKey = useGame((s) => s.lobby && mapKey(s.lobby.map, s.lobby.size)), playing = useGame((s) => !!s.lobby && s.lobby.phase !== "lobby");
-  const up = useGame((s) => s.worldReady) && !(playing && wantKey !== ready);
+  const mapLoading = useGame((s) => s.mapLoading), want = useGame((s) => s.lobby?.map), up = !useLoading();
   const loaded = useGame((s) => s.loaded), map = mapLoading ?? want ?? "island";
   const [gone, setGone] = useState(false);
   useEffect(() => {

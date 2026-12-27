@@ -1,12 +1,12 @@
 import {
-  BREATH_S, CROUCH_HEIGHT, DOOR_RANGE, DROP_HEIGHT, MAX_HP, PICKUP_RANGE, PLAYER_RADIUS, PRONE_HEIGHT, STAND_HEIGHT, STEP_DT, STEP_HEIGHT, SWIM_DEPTH, SWIM_FLOAT, WATER_LEVEL,
+  BREATH_S, CROUCH_HEIGHT, DOOR_RANGE, MAX_HP, PICKUP_RANGE, PLAYER_RADIUS, PRONE_HEIGHT, STAND_HEIGHT, STEP_DT, STEP_HEIGHT, SWIM_DEPTH, SWIM_FLOAT, WATER_LEVEL,
 } from "./constants";
 import type { Box, Cyl, GameMap } from "./map";
 import { BTN } from "./protocol";
 import { clamp } from "./rng";
 
-export const MODE = { GROUND: 0, FREEFALL: 1, CHUTE: 2 } as const;
-const GRAVITY = 18;
+export const MODE = { GROUND: 0, FREEFALL: 1, CHUTE: 2, PLANE: 3 } as const;
+export const GRAVITY = 18;
 const JUMP_V = 6.5;
 /** Highest edge a player can climb over, from the ground and in the middle of a jump. */
 const VAULT_MAX = 2.05, VAULT_AIR = 1.5, VAULT_S = 0.6;
@@ -41,13 +41,20 @@ export interface MoveState {
   swim: boolean;
   /** seconds of breath left */
   air: number;
+  /** how worn out running has left them: 0 fresh, 1 tired */
+  worn: number;
   /** downward speed at the last touchdown, consumed by the server for fall damage */
   impact: number;
 }
 
 export const newMoveState = (x: number, y: number, z: number, mode: number = MODE.GROUND): MoveState => ({
-  x, y, z, vx: 0, vy: 0, vz: 0, grounded: false, mode, stance: 0, vault: 0, cool: 0, climb: false, down: false, swim: false, air: BREATH_S, impact: 0,
+  x, y, z, vx: 0, vy: 0, vz: 0, grounded: false, mode, stance: 0, vault: 0, cool: 0, climb: false, down: false, swim: false, air: BREATH_S, worn: 0, impact: 0,
 });
+/** Running for this many seconds without a break tires someone out. Resting takes less than half as long, and walking helps too. */
+export const RUN_S = 28;
+const REST_S = 10, WALK_REST_S = 15;
+/** What being tired costs: a little running speed and nothing else. Even then running is far quicker than walking. */
+export const runSpeed = (worn: number) => 6.7 * (1 - 0.1 * clamp((worn - 0.75) / 0.25, 0, 1));
 /** Whether the mouth is under water. */
 export const submerged = (s: { y: number; swim: boolean }) => s.swim && s.y + STAND_HEIGHT - 0.2 < WATER_LEVEL;
 export const heightOf = (stance: number) => (stance <= 1 ? STAND_HEIGHT + (CROUCH_HEIGHT - STAND_HEIGHT) * stance : CROUCH_HEIGHT + (PRONE_HEIGHT - CROUCH_HEIGHT) * (stance - 1));
@@ -331,6 +338,8 @@ export class World {
   step(s: MoveState, buttons: number, yaw: number) {
     const dt = STEP_DT;
     s.impact = 0;
+    // Whoever sits in the plane goes where it goes.
+    if (s.mode === MODE.PLANE) return;
     if (s.down) buttons = (buttons & (BTN.FWD | BTN.BACK | BTN.LEFT | BTN.RIGHT)) | BTN.PRONE;
     // On a ladder, crouching means sliding down, not letting go.
     const slide = s.climb && !!(buttons & (BTN.CROUCH | BTN.PRONE));
@@ -342,16 +351,18 @@ export class World {
     const wl = Math.hypot(wx, wz);
     if (wl > 0) { wx /= wl; wz /= wl; }
 
+    const runs = s.mode === MODE.GROUND && !s.swim && s.stance < 0.5 && Math.hypot(s.vx, s.vz) > 5;
+    s.worn = clamp(s.worn + (runs ? dt / RUN_S : -dt / (wl > 0 ? WALK_REST_S : REST_S)), 0, 1);
     if (s.swim) { this.swim(s, buttons, wx, wz, wl > 0); return; }
     if (s.air < BREATH_S) s.air = Math.min(BREATH_S, s.air + dt * 5);
 
     let speed: number, accel: number;
-    if (s.mode === MODE.FREEFALL) { speed = 17; accel = 14; }
-    else if (s.mode === MODE.CHUTE) { speed = 9.5; accel = 9; }
+    if (s.mode === MODE.FREEFALL) { speed = 24; accel = 14; }
+    else if (s.mode === MODE.CHUTE) { speed = 11; accel = 9; }
     else {
       const aim = buttons & BTN.AIM, want = buttons & BTN.PRONE ? 2 : buttons & BTN.CROUCH ? 1 : 0;
       speed = 4.3;
-      if (buttons & BTN.SPRINT && f > 0 && !aim && !want && s.stance < 0.5) speed = 6.7;
+      if (buttons & BTN.SPRINT && f > 0 && !aim && !want && s.stance < 0.5) speed = runSpeed(s.worn);
       // Speed follows the body, not the button, so standing up does not start with a dash.
       if (want || s.stance > 0.5) speed = Math.max(want, s.stance) > 1.4 ? 1.1 : 2.3;
       if (aim) speed = Math.min(speed, 2.7);
@@ -425,7 +436,11 @@ export class World {
       else if (!s.grounded) s.vy = Math.max(s.vy - GRAVITY * dt, -40);
       else s.vy = 0;
     } else {
-      const goal = s.mode === MODE.FREEFALL ? -30 : -6.5;
+      // Steering spreads the body out: slower down and much further along than diving straight.
+      const goal = s.mode === MODE.CHUTE ? -6.5 : wl > 0 ? -25 : -36;
+      // The parachute can be opened early, by a fresh press: the one that left the plane does not count.
+      if (!(buttons & BTN.JUMP)) s.cool = Math.max(0, s.cool - dt);
+      else if (s.mode === MODE.FREEFALL) { if (s.cool) s.cool = Math.max(s.cool, 0.1); else s.mode = MODE.CHUTE; }
       s.vy += clamp(goal - s.vy, -22 * dt, 40 * dt);
     }
 
@@ -629,13 +644,6 @@ export function shotOrigin(p: { x: number; y: number; z: number; stance: number 
 }
 
 export const fallDamage = (impact: number) => (impact > 13.6 ? Math.min(MAX_HP, (impact - 13.6) * 13) : 0);
-
-/** Evenly spread drop points on a ring, rotated per match. */
-export function dropPoint(i: number, n: number, spin: number, mapRadius = 288): [number, number, number] {
-  const a = spin + (i / Math.max(1, n)) * Math.PI * 2, r = mapRadius * 0.37;
-  // The large map is a longer glide in every direction.
-  return [Math.cos(a) * r, mapRadius > 600 ? DROP_HEIGHT * 1.5 : DROP_HEIGHT, Math.sin(a) * r];
-}
 
 /**
  * Whether someone standing at `p` can put their hand on an item: near enough, on the same storey, and with

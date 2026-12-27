@@ -24,18 +24,20 @@ export interface Hud {
   breath: number; holding: boolean;
   nextGun: string | null;
   hp: number; armor: number; helmet: number; alive: number; kills: number;
-  zoneText: string; zoneTime: number; shrinking: boolean; outside: boolean;
+  zoneText: string; zoneTime: number; shrinking: boolean; outside: boolean; /** back into the zone: metres, and the turn to face it */ way: { far: number; turn: number };
   /** Hold the zone: who has the spot, seconds until it moves, metres to its edge, and which way it is from the view (radians, left is positive) */
   hold: { team: number; fight: boolean; left: number; far: number; turn: number } | null;
-  elapsed: number; altitude: number | null; heading: number;
+  elapsed: number; altitude: number | null; /** sitting in the plane: seconds until everyone has to be out, and how many still are */ plane: { left: number; aboard: number } | null; falling: boolean; heading: number;
   /** in the water, and air left in the lungs, 0..1 */
   swim: boolean; air: number;
+  /** how worn out from running, 0..1 */
+  worn: number;
   loot: { id: string; kind: string; n: number; y: number } | null;
   reload: number; heal: number;
   spread: number; blocked: boolean; aiming: boolean; stance: 0 | 1 | 2;
   watching: string | null; fps: number; ping: number;
   /** kind of vest and helmet worn: 0, 1 or 2 */
-  vestLevel: number; lidLevel: number;
+  vestLevel: number; lidLevel: number; suit: boolean;
   use: Use | null; /** a second thing to do here, on its own key */ also: Use | null; ride: RideInfo | null;
   /** knocked down, and how far a team mate is with helping: 0..1, or null when nobody is */
   down: boolean; help: number | null;
@@ -78,6 +80,8 @@ interface GameStore {
   paused: boolean;
   mapOpen: boolean;
   /** what the player carries, with a way to drop it */
+  /** places marked on the map, by player */
+  pins: Record<string, { x: number; z: number }>;
   bag: boolean;
   /** full scoreboard, held open with Tab */
   board: boolean;
@@ -91,15 +95,15 @@ interface GameStore {
 
 export const EMPTY_HUD: Hud = {
   mode: "classic", timeLeft: null, goal: 0, ranks: [], teams: [0, 0], back: 0, safe: false, onTarget: false, scoped: false, sighted: false, sight: "iron", breath: 1, holding: false, nextGun: null,
-  hp: MAX_HP, armor: 0, helmet: 0, alive: 0, kills: 0, zoneText: "", zoneTime: 0, shrinking: false, outside: false, hold: null, elapsed: 0, altitude: null, heading: 0,
-  swim: false, air: 1, loot: null, reload: 0, heal: 0, spread: 0, blocked: false, aiming: false, stance: 0, watching: null, fps: 0, ping: 0, vestLevel: 0, lidLevel: 0, use: null, also: null, ride: null, down: false, help: null, busy: null, cook: null, fallen: [],
+  hp: MAX_HP, armor: 0, helmet: 0, alive: 0, kills: 0, zoneText: "", zoneTime: 0, shrinking: false, outside: false, way: { far: 0, turn: 0 }, hold: null, elapsed: 0, altitude: null, plane: null, falling: false, heading: 0,
+  swim: false, air: 1, worn: 0, loot: null, reload: 0, heal: 0, spread: 0, blocked: false, aiming: false, stance: 0, watching: null, fps: 0, ping: 0, vestLevel: 0, lidLevel: 0, suit: false, use: null, also: null, ride: null, down: false, help: null, busy: null, cook: null, fallen: [],
 };
 let key = 1;
 export const nextKey = () => key++;
 
 export const useGame = create<GameStore>()((set, get) => ({
   screen: "menu", back: "menu", loaded: 0, worldReady: false, mapReady: null, mapLoading: null, busy: null, error: null, invite: null, me: null, lobby: null, link: "ok",
-  hud: EMPTY_HUD, inv: null, feed: [], toasts: [], taken: [], result: null, paused: false, mapOpen: false, bag: false, board: false, dead: null, hit: null, hurt: null,
+  hud: EMPTY_HUD, inv: null, feed: [], toasts: [], taken: [], result: null, paused: false, mapOpen: false, pins: {}, bag: false, board: false, dead: null, hit: null, hurt: null,
   set: (p) => set(p),
   go: (screen) => {
     const cur = get().screen;

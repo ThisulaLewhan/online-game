@@ -53,7 +53,7 @@ export function SettingsForm() {
       <Choice<"sight" | "shoulder"> label="Aiming without a scope" value={s.sightView} options={[{ id: "sight", name: "Through the sight" }, { id: "shoulder", name: "Over the shoulder" }]} onChange={(sightView) => s.set({ sightView })} />
       {touch
         ? <Choice<"tap" | "hold"> label="Aim button" value={s.aimHold ? "hold" : "tap"} options={[{ id: "tap", name: "Tap on, tap off" }, { id: "hold", name: "While held" }]} onChange={(v) => s.set({ aimHold: v === "hold" })} />
-        : <Choice<"up" | "down" | "off"> label="Mouse wheel while aiming" value={s.wheel} options={[{ id: "up", name: "Up zooms in" }, { id: "down", name: "Down zooms in" }, { id: "off", name: "Off" }]} onChange={(wheel) => s.set({ wheel })} />}
+        : <Choice<"up" | "down" | "off"> label="Mouse wheel in a sniper scope" value={s.wheel} options={[{ id: "up", name: "Up zooms in" }, { id: "down", name: "Down zooms in" }, { id: "off", name: "Off" }]} onChange={(wheel) => s.set({ wheel })} />}
       {touch && <Toggle label="Vibrate on button presses" on={s.haptics} onChange={(haptics) => s.set({ haptics })} />}
       <Toggle label="Aim assist" on={s.aimAssist} onChange={(aimAssist) => s.set({ aimAssist })} />
       <div>
@@ -62,6 +62,7 @@ export function SettingsForm() {
       </div>
       <Toggle label="Invert vertical look" on={s.invertY} onChange={(invertY) => s.set({ invertY })} />
       <Slider label="Volume" value={s.volume} min={0} max={1} step={0.02} show={pct} onChange={(volume) => s.set({ volume })} />
+      <Slider label="Lobby music" value={s.music} min={0} max={1} step={0.02} show={pct} onChange={(music) => s.set({ music })} />
       <Toggle label="Mute all sound" on={s.muted} onChange={(muted) => s.set({ muted })} />
     </div>
   );

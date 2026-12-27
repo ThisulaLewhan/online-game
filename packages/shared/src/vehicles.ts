@@ -115,7 +115,8 @@ export function driveStep(w: World, d: DriveState, def: VehicleDef, buttons: num
     if (d.air && d.vy < -9) d.hit = Math.max(d.hit, -d.vy - 4);
     const y = ny < g ? Math.min(g, d.y + (5 + Math.hypot(d.vx, d.vz) * 0.9) * dt) : Math.max(g, ny - 4 * dt);
     d.vy = d.air ? 0 : clamp((y - d.y) / dt, -7, 5) * 0.7;
-    d.y = y; d.air = false;
+    // On a slope too steep to climb in time, the body still stays out of the hillside.
+    d.y = Math.max(y, w.map.height(d.x, d.z) - 0.8); d.air = false;
   } else { d.y = ny; d.air = true; }
   d.vy -= G * dt;
   const k = Math.min(1, (d.air ? 1.2 : 11) * dt);

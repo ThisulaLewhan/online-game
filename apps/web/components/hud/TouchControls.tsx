@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from "react";
-import { BTN, MAX_HP, SIGHTS, WEAPONS } from "@dropzone/shared";
+import { BTN, DIAL, MAX_HP, SIGHTS } from "@dropzone/shared";
+import { dial } from "@/game/systems/glass";
 import { input, type Action } from "@/game/systems/input";
 import { fit, shapeOf, widthOf, type ControlId, type Frame, type Layout, type Place, type Shape } from "@/lib/controls";
 import { layoutFor, useControls } from "@/stores/controls";
@@ -12,7 +13,7 @@ import { PickupCard } from "./items";
 
 /** how far the knob travels, as a share of the stick's width */
 const REACH = 48 / 116;
-const DEAD = 0.2, RUN = 0.92, LATCH = 1.9;
+const DEAD = 0.2, RUN = 0.92, LATCH = 2.2;
 /** Eight directions, clockwise from forward: the same set the keyboard can produce, so the server sees no difference. */
 const DIRS = [BTN.FWD, BTN.FWD | BTN.RIGHT, BTN.RIGHT, BTN.BACK | BTN.RIGHT, BTN.BACK, BTN.BACK | BTN.LEFT, BTN.LEFT, BTN.FWD | BTN.LEFT];
 const MOVE = BTN.FWD | BTN.BACK | BTN.LEFT | BTN.RIGHT | BTN.SPRINT;
@@ -49,7 +50,7 @@ function useLook() {
 
 function Look() {
   const l = useLook();
-  return <div className="absolute inset-0" onPointerDown={l.down} onPointerMove={l.move} onPointerUp={l.up} onPointerCancel={l.up} />;
+  return <div className="absolute inset-0" onPointerDown={l.down} onPointerMove={l.move} onPointerUp={l.up} onPointerCancel={l.up} onLostPointerCapture={l.up} />;
 }
 
 /** Style that puts a control at its place inside the frame. */
@@ -69,8 +70,15 @@ function Stick({ v }: { v: Place }) {
     knob.current!.style.background = run ? "rgb(217 129 58 / 0.85)" : "";
     lock.current!.style.opacity = latch ? "1" : run ? "0.75" : "0";
   };
+  const drop = () => { at.current = null; Object.assign(base.current!.style, rest); setMove(0); draw(0, 0, false, false); };
+  const calm = useRef(drop);
+  useEffect(() => { calm.current = drop; });
+  // The menu, a notification, death or a vehicle can all interrupt a run: the drawn stick and the movement always stop together.
+  useEffect(() => { input.onRest = () => calm.current(); return () => { input.onRest = null; input.auto = false; setMove(0); }; }, []);
   const down = (e: PointerEvent<HTMLDivElement>) => {
-    if (at.current) return;
+    // A thumb the browser lost track of must not block the next one.
+    if (at.current && e.currentTarget.hasPointerCapture(at.current.id)) return;
+    input.auto = false;
     e.currentTarget.setPointerCapture(e.pointerId);
     const r = e.currentTarget.getBoundingClientRect(), m = reach + 14;
     const x = Math.min(window.innerWidth - m, Math.max(m, e.clientX)), y = Math.min(r.bottom - m, e.clientY);
@@ -94,13 +102,13 @@ function Stick({ v }: { v: Place }) {
   const up = (e: PointerEvent) => {
     const a = at.current;
     if (a?.id !== e.pointerId) return;
-    at.current = null;
-    Object.assign(base.current!.style, rest);
-    if (a.latch) { setMove(BTN.FWD | BTN.SPRINT); draw(0, -reach, true, true); } else { setMove(0); draw(0, 0, false, false); }
+    drop();
+    // Only a thumb that was lifted on purpose locks the run, not one the system took away.
+    if (a.latch && e.type === "pointerup") { input.auto = true; setMove(BTN.FWD | BTN.SPRINT); draw(0, -reach, true, true); }
   };
   // The thumb may land anywhere in a generous area around the drawn stick, out to the corner of the screen.
   return (
-    <div className="absolute" data-testid="stick" style={{ [edge]: 0, bottom: 0, width: `calc(var(--s${v.side}) + min(46vw, ${v.x + v.size * 2.1}px))`, height: `calc(var(--lift) + ${v.y + v.size * 0.85}px)` }} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
+    <div className="absolute" data-testid="stick" style={{ [edge]: 0, bottom: 0, width: `calc(var(--s${v.side}) + min(46vw, ${v.x + v.size * 2.1}px))`, height: `calc(var(--lift) + ${v.y + v.size * 0.85}px)` }} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onLostPointerCapture={up}>
       <div ref={base} className="touch-base" style={{ ...rest, width: v.size, height: v.size, opacity: v.alpha }}>
         <div ref={lock} className="absolute -top-13 left-1/2 -translate-x-1/2 bg-ember px-2 text-base font-bold leading-6 text-ink opacity-0 [text-shadow:none]">RUN</div>
         <div ref={knob} className="touch-knob" />
@@ -119,7 +127,7 @@ function Pad({ id, v, label, text, icon, count, active, look, onDown, onUp }: {
   return (
     <div role="button" aria-label={label} aria-pressed={active} className={`touch-pad ${active ? "touch-pad-on" : ""} ${id === "fire" ? "touch-pad-big" : ""}`} style={spot(id, v)}
       onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); if (held.current !== null) return; held.current = e.pointerId; if (look) l.down(e); buzz(); onDown(); }}
-      onPointerMove={look ? l.move : undefined} onPointerUp={up} onPointerCancel={up}>
+      onPointerMove={look ? l.move : undefined} onPointerUp={up} onPointerCancel={up} onLostPointerCapture={up}>
       <Face id={id} size={v.size} text={text} icon={icon} />
       {count !== undefined && <span className="absolute -right-0.5 -top-0.5 min-w-[18px] bg-ink px-1 text-center text-sm font-bold leading-[18px] tabular-nums">{count}</span>}
     </div>
@@ -131,8 +139,9 @@ export function Face({ id, size, text, icon }: { id: ControlId; size: number; te
   return shape ? <Icon id={shape} size="60%" /> : null;
 }
 
-const press = { onDown: () => { input.fire = input.clicked = true; }, onUp: () => { input.fire = false; } };
+const press = { onDown: () => { input.stopRun(); input.fire = input.clicked = true; }, onUp: () => { input.fire = false; } };
 function toggleAim(down: boolean) {
+  if (down) input.stopRun();
   if (useSettings.getState().aimHold) input.aim = down; else if (down) input.aim = !input.aim;
 }
 
@@ -143,7 +152,8 @@ export default function TouchControls({ alive, playing }: { alive: boolean; play
   const l = useMemo(() => at && fit(layoutFor(at.shape, left, moved), at.f), [at, left, moved]);
   const air = useGame((s) => s.hud.altitude !== null);
   const watching = useGame((s) => s.hud.watching), ride = useGame((s) => s.hud.ride);
-  const paused = useGame((s) => s.paused);
+  const paused = useGame((s) => s.paused), knocked = useGame((s) => s.hud.down), seat = ride?.seat;
+  useEffect(() => input.stopRun(), [seat, knocked]);
 
   useEffect(() => {
     const el = layer.current!, stop = (e: Event) => e.preventDefault();
@@ -195,6 +205,35 @@ function UseStrip({ l }: { l: Layout }) {
   );
 }
 
+/** Zoom of a sniper scope: slide up for more and down for less, or tap for the next mark. */
+const TRAVEL = 21;
+function ZoomRing({ v }: { v: Place }) {
+  const at = useRef<{ id: number; y: number; from: number; moved: boolean } | null>(null), [mark, setMark] = useState(dial.to), [held, setHeld] = useState(false), top = DIAL[DIAL.length - 1];
+  const down = (e: PointerEvent<HTMLButtonElement>) => { e.currentTarget.setPointerCapture(e.pointerId); at.current = { id: e.pointerId, y: e.clientY, from: dial.to, moved: false }; setHeld(true); buzz(); };
+  const move = (e: PointerEvent) => {
+    const a = at.current; if (a?.id !== e.pointerId) return;
+    const dy = a.y - e.clientY; if (Math.abs(dy) > 7) a.moved = true;
+    if (!a.moved) return;
+    const to = Math.round(Math.min(top, Math.max(DIAL[0], a.from + dy / TRAVEL)) * 10) / 10;
+    if (Math.floor(to) !== Math.floor(dial.to)) buzz();
+    dial.to = to; setMark(to);
+  };
+  const up = (e: PointerEvent) => { const a = at.current; if (a?.id !== e.pointerId) return; at.current = null; setHeld(false); if (!a.moved && e.type === "pointerup") input.onAction?.("sight"); setMark(dial.to); };
+  return (
+    <button type="button" className={`touch-pad flex-col leading-none ${held ? "touch-pad-on" : ""}`} data-testid="pad-zoom" aria-label="Zoom. Slide up or down, or tap" style={spot("zoom", v)} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
+      <svg viewBox="0 0 12 5" className="w-3" fill="none" stroke="currentColor" strokeWidth="1.800" aria-hidden><path d="M1 4.500l5-3.500 5 3.500" /></svg>
+      <b className="font-display text-lg font-bold leading-none">{+mark.toFixed(1)}x</b>
+      <svg viewBox="0 0 12 5" className="w-3" fill="none" stroke="currentColor" strokeWidth="1.800" aria-hidden><path d="M1 .500l5 3.500 5-3.500" /></svg>
+      {held && (
+        <span className="pointer-events-none absolute bottom-1/2 right-full mr-3 h-36 w-14 translate-y-1/2 bg-ink/80 text-bone" aria-hidden>
+          {DIAL.map((d) => <i key={d} className="absolute left-2 flex translate-y-1/2 items-center gap-1.5 text-sm font-semibold not-italic" style={{ bottom: `${8 + ((d - DIAL[0]) / (top - DIAL[0])) * 84}%` }}><u className="block h-0.5 w-2.5 bg-ash" />{d}x</i>)}
+          <i className="absolute left-0 h-1 w-5 translate-y-1/2 bg-ember" style={{ bottom: `${8 + ((mark - DIAL[0]) / (top - DIAL[0])) * 84}%` }} />
+        </span>
+      )}
+    </button>
+  );
+}
+
 const bit = (b: number) => ({ onDown: () => { input.touchButtons |= b; }, onUp: () => { input.touchButtons &= ~b; } });
 /** Behind the wheel. The stick steers and drives by itself; the pads let the other thumb do the pedals. */
 function Driving({ l }: { l: Layout }) {
@@ -213,7 +252,7 @@ function Driving({ l }: { l: Layout }) {
 function Pads({ l, riding }: { l: Layout; riding: boolean }) {
   const aiming = useGame((s) => s.hud.aiming), scoped = useGame((s) => s.hud.scoped), sight = useGame((s) => s.hud.sight), stance = useGame((s) => s.hud.stance), down = useGame((s) => s.hud.down);
   const loot = useGame((s) => s.hud.loot), busy = useGame((s) => s.hud.heal > 0 || !!s.hud.busy), hurt = useGame((s) => s.hud.hp < MAX_HP), holding = useGame((s) => s.hud.holding), inv = useGame((s) => s.inv), cook = useGame((s) => s.hud.cook?.k);
-  const gun = inv?.slots[inv.active]?.w, act = (a: Action) => () => input.onAction?.(a);
+  const act = (a: Action) => () => input.onAction?.(a);
   // Buttons under the looking thumb also turn the view, so it never has to lift. The moving thumb does not.
   const looks = (id: ControlId) => l[id].side !== l.stick.side;
   const pad = (id: ControlId, label: string, onDown: () => void, more: { onUp?: () => void; active?: boolean; text?: string; icon?: IconId; count?: number } = {}) => <Pad key={id} id={id} v={l[id]} label={label} look={looks(id)} onDown={onDown} {...more} />;
@@ -233,8 +272,8 @@ function Pads({ l, riding }: { l: Layout; riding: boolean }) {
       {/* Hold to see where it lands, drag to aim, let go to throw. */}
       {!!inv?.frags && pad("frag", "Throw frag grenade", () => input.ready("frag"), { onUp: () => input.letGo("frag"), active: cook === "frag", count: inv.frags })}
       {!!inv?.smokes && pad("smoke", "Throw smoke grenade", () => input.ready("smoke"), { onUp: () => input.letGo("smoke"), active: cook === "smoke", count: inv.smokes })}
-      {aiming && gun && WEAPONS[gun].sights.length > 1 && pad("zoom", "Change sight", act("sight"), { text: SIGHTS[sight].short.replace("1x ", "") })}
-      {scoped && SIGHTS[sight].zoom >= 4 && pad("breath", "Hold breath", () => { input.touchSteady = true; }, { onUp: () => { input.touchSteady = false; }, active: holding })}
+      {scoped && SIGHTS[sight].max && <ZoomRing v={l.zoom} />}
+      {scoped && (SIGHTS[sight].max ?? SIGHTS[sight].zoom) >= 4 && pad("breath", "Hold breath", () => { input.touchSteady = true; }, { onUp: () => { input.touchSteady = false; }, active: holding })}
       {loot && !busy && <button type="button" className="touch-card" data-testid="loot" style={spot("loot", l.loot)} onPointerDown={() => { buzz(); act("pickup")(); }}><PickupCard touch /></button>}
       <UseStrip l={l} />
     </>

@@ -1,12 +1,13 @@
 "use client";
 
 import { useEffect, useRef, type PointerEvent, type RefObject } from "react";
-import { FLAG, MODES, clamp } from "@dropzone/shared";
+import { FLAG, MODE, MODES, clamp, flightAt } from "@dropzone/shared";
 import { input } from "@/game/systems/input";
 import { session } from "@/game/systems/session";
 import { isTouch } from "@/lib/device";
 import { net } from "@/lib/net";
 import { useGame } from "@/stores/game";
+import { PIN_COLOR, PIN_TEAM, setPin } from "@/game/systems/pins";
 import { TEAM_COLORS } from "../screens/MatchSetup";
 import { mapImage, mapSea } from "./mapImage";
 
@@ -58,16 +59,49 @@ export default function MapView({ size, span, follow, look, className = "" }: { 
         c.textAlign = "center"; c.font = `600 ${17 * dpr}px ${getComputedStyle(document.body).getPropertyValue("--f-display") || "sans-serif"}`; c.lineWidth = 4 * dpr; c.strokeStyle = "rgba(20,23,15,0.8)"; c.fillStyle = "#f1eee2";
         for (const p of map.pois) if (p.name) { c.strokeText(p.name, px(p.x), pz(p.z - p.r * 0.72)); c.fillText(p.name, px(p.x), pz(p.z - p.r * 0.72)); }
       }
+      // the plane's line, until it is through
+      const f = s.flight, now = session.serverNow();
+      if (f?.ms && now < f.from + f.ms) {
+        const p = flightAt(f, Math.max(now, f.from)), r = (follow ? 8 : 12) * dpr;
+        c.setLineDash([9 * dpr, 6 * dpr]); for (const [w, col] of [[5, "rgba(20,23,15,0.6)"], [2.4, "#f1eee2"]] as const) { c.lineWidth = w * dpr; c.strokeStyle = col; c.beginPath(); c.moveTo(px(p.x), pz(p.z)); c.lineTo(px(f.bx), pz(f.bz)); c.stroke(); } c.setLineDash([]);
+        c.save(); c.translate(px(p.x), pz(p.z)); c.rotate(-p.yaw); c.beginPath();
+        for (const [i, [a, b]] of PLANE.entries()) c[i ? "lineTo" : "moveTo"](a * r, b * r);
+        c.closePath(); c.fillStyle = "#f1eee2"; c.strokeStyle = "#14170f"; c.lineWidth = 1.5 * dpr; c.fill(); c.stroke(); c.restore();
+      }
       // vehicles that still run
       for (const v of s.vehicles.values()) if (!v.wreck) {
         const w = (follow ? 2.6 : 3) * dpr; c.save(); c.translate(px(v.x), pz(v.z)); c.rotate(-v.yaw);
         c.fillStyle = "#f3d27a"; c.strokeStyle = "#14170f"; c.lineWidth = dpr; c.fillRect(-w * 0.75, -w * 1.5, w * 1.5, w * 3); c.strokeRect(-w * 0.75, -w * 1.5, w * 1.5, w * 3); c.restore();
       }
-      if (MODES[s.mode].teams) for (const p of s.players.values()) if (p.team === me.team && p.id !== me.id && p.alive) {
+      // crates from the air, on the rim of the small map while they are further away
+      s.drops.forEach((d) => {
+        const lim = S / 2 - 9 * dpr, X = follow ? clamp(px(d.x), S / 2 - lim, S / 2 + lim) : px(d.x), Z = follow ? clamp(pz(d.z), S / 2 - lim, S / 2 + lim) : pz(d.z), w = (follow ? 5 : 7) * dpr, down = now >= d.land;
+        c.lineWidth = 1.5 * dpr; c.strokeStyle = "#14170f"; c.fillStyle = "#e0573a";
+        if (!down) { c.beginPath(); c.arc(X, Z - w * 0.7, w * 1.25, Math.PI, 0); c.closePath(); c.fill(); c.stroke(); }
+        c.fillRect(X - w * 0.8, Z - w * 0.6, w * 1.6, w * 1.4); c.strokeRect(X - w * 0.8, Z - w * 0.6, w * 1.6, w * 1.4);
+        c.fillStyle = "#f1eee2"; c.fillRect(X - w * 0.8, Z - w * 0.1, w * 1.6, w * 0.35);
+      });
+      if (MODES[s.mode].teams) for (const p of s.players.values()) if (p.team === me.team && p.id !== me.id && p.alive && !(p.flags & FLAG.PLANE)) {
         const X = px(p.x), Z = pz(p.z), down = p.flags & FLAG.DOWN;
         c.fillStyle = down ? "#ff6a4a" : "#a9d06a"; c.beginPath(); c.arc(X, Z, (down ? 5.5 : 3.5) * dpr, 0, 7); c.fill();
         if (down) { const q = 3 * dpr; c.strokeStyle = "#fff"; c.lineWidth = 1.8 * dpr; c.beginPath(); c.moveTo(X - q, Z); c.lineTo(X + q, Z); c.moveTo(X, Z - q); c.lineTo(X, Z + q); c.stroke(); }
       }
+      const pins = useGame.getState().pins;
+      for (const id in pins) {
+        const own = id === net.id, p = pins[id]; if (!own && !s.players.has(id)) continue;
+        const X = px(x), Z = pz(z), dx = px(p.x) - X, dz = pz(p.z) - Z;
+        // Past the edge of the small map the mark waits on the rim, in the right direction.
+        const lim = S / 2 - 8 * dpr, t = follow ? Math.min(1, lim / Math.max(Math.abs(dx), Math.abs(dz), 1)) : 1, mx = X + dx * t, mz = Z + dz * t;
+        if (own && me.alive) for (const [w, col] of [[5, "rgba(20,23,15,0.75)"], [3, PIN_COLOR]] as const) {
+          c.lineCap = "round"; c.setLineDash([0.1, 7 * dpr]); c.lineWidth = w * dpr; c.strokeStyle = col; c.beginPath(); c.moveTo(mx, mz); c.lineTo(X, Z); c.stroke(); c.setLineDash([]); c.lineCap = "butt";
+        }
+        const r = (follow ? 5 : 8) * dpr;
+        c.beginPath(); c.moveTo(mx, mz); c.lineTo(mx - r * 0.8, mz - r * 1.35); c.arc(mx, mz - r * 1.8, r, Math.PI * 0.8, Math.PI * 0.2); c.closePath();
+        c.fillStyle = own ? PIN_COLOR : PIN_TEAM; c.fill(); c.lineWidth = 1.5 * dpr; c.strokeStyle = "#14170f"; c.stroke();
+        c.beginPath(); c.arc(mx, mz - r * 1.8, r * 0.36, 0, 7); c.fillStyle = "#14170f"; c.fill();
+        if (!follow && !own) { c.textAlign = "center"; c.font = `600 ${14 * dpr}px sans-serif`; c.lineWidth = 3 * dpr; c.fillStyle = "#f1eee2"; const n = s.players.get(id)!.name; c.strokeText(n, mx, mz + 15 * dpr); c.fillText(n, mx, mz + 15 * dpr); }
+      }
+      if (session.cur.mode === MODE.PLANE && me.alive) return;
       c.save(); c.translate(px(x), pz(z)); c.rotate(-input.yaw);
       const r = (follow ? 7 : 9) * dpr;
       c.beginPath(); c.moveTo(0, -r); c.lineTo(r * 0.72, r * 0.8); c.lineTo(0, r * 0.4); c.lineTo(-r * 0.72, r * 0.8); c.closePath();
@@ -79,6 +113,8 @@ export default function MapView({ size, span, follow, look, className = "" }: { 
   return <canvas ref={ref} style={{ width: size, height: size }} className={className} aria-label="Map" />;
 }
 
+/** Outline of the plane on the map, nose up. */
+const PLANE: [number, number][] = [[0, -1], [0.14, -0.75], [0.16, -0.25], [1, 0.05], [1, 0.25], [0.16, 0.2], [0.12, 0.7], [0.42, 0.9], [0.42, 1.03], [0, 0.95], [-0.42, 1.03], [-0.42, 0.9], [-0.12, 0.7], [-0.16, 0.2], [-1, 0.25], [-1, 0.05], [-0.16, -0.25], [-0.14, -0.75]];
 const CLOSEST = 8;
 /** The whole map: wheel or pinch to zoom, drag to move. */
 export function FullMap({ touch }: { touch: boolean }) {
@@ -102,9 +138,12 @@ export function FullMap({ touch }: { touch: boolean }) {
     el.addEventListener("wheel", wheel, { passive: false });
     return () => el.removeEventListener("wheel", wheel);
   });
-  const down = (e: PointerEvent) => { e.currentTarget.setPointerCapture(e.pointerId); held.current.set(e.pointerId, { x: e.clientX, y: e.clientY }); };
+  const tap = useRef<{ x: number; y: number } | null>(null), marked = useGame((s) => !!s.pins[net.id]);
+  const down = (e: PointerEvent) => { e.currentTarget.setPointerCapture(e.pointerId); tap.current = held.current.size || e.button ? null : { x: e.clientX, y: e.clientY }; held.current.set(e.pointerId, { x: e.clientX, y: e.clientY }); };
   const move = (e: PointerEvent) => {
     const a = held.current.get(e.pointerId); if (!a) return;
+    // A finger is never quite still: a tap may wander a little without dragging the map.
+    if (tap.current) { if (Math.hypot(e.clientX - tap.current.x, e.clientY - tap.current.y) < 7) return; tap.current = null; }
     const other = [...held.current].find(([id]) => id !== e.pointerId)?.[1], v = look.current, dx = e.clientX - a.x, dy = e.clientY - a.y;
     if (other) {
       const was = Math.hypot(a.x - other.x, a.y - other.y), now = Math.hypot(e.clientX - other.x, e.clientY - other.y);
@@ -113,7 +152,15 @@ export function FullMap({ touch }: { touch: boolean }) {
     } else go(v.x - dx * per(), v.z - dy * per());
     held.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
   };
-  const up = (e: PointerEvent) => held.current.delete(e.pointerId);
+  const up = (e: PointerEvent) => {
+    held.current.delete(e.pointerId);
+    if (!tap.current || e.type !== "pointerup") return;
+    const [x, y] = from(tap.current.x, tap.current.y), v = look.current, at = { x: v.x + x * per(), z: v.z + y * per() }, old = useGame.getState().pins[net.id];
+    tap.current = null;
+    // Tapping the mark takes it away. Its head stands a little above the place itself.
+    if (old && Math.hypot((old.x - at.x) / per(), (old.z - at.z) / per() - 10) < 20) setPin(null);
+    else if (Math.hypot(at.x, at.z) <= session.world.map.radius) setPin(at);
+  };
   const close = () => useGame.getState().set({ mapOpen: false });
   const button = "flex h-12 items-center justify-center border border-line bg-steel px-3 font-display text-lg font-semibold hover:bg-line active:bg-ember active:text-ink";
   return (
@@ -126,8 +173,9 @@ export function FullMap({ touch }: { touch: boolean }) {
         </div>
         <button type="button" className={button} onClick={() => go(session.cur.x, session.cur.z, Math.max(look.current.zoom, 3.2))}>Find me</button>
         <button type="button" className={button} onClick={() => go(0, 0, 1)}>Whole map</button>
+        <button type="button" className={`${button} disabled:pointer-events-none disabled:opacity-40`} disabled={!marked} onClick={() => setPin(null)}>Remove mark</button>
         <button type="button" className={button} onClick={close}>Close</button>
-        <p className="mt-2 text-base leading-snug text-ash">{touch ? "Drag to move, pinch to zoom." : "Drag to move, wheel to zoom. M closes. W A S D still walks."}</p>
+        <p className="mt-2 text-base leading-snug text-ash">{touch ? "Tap to mark a place. Drag to move, pinch to zoom." : "Click to mark a place. Drag to move, wheel to zoom. M closes. W A S D still walks."}</p>
       </div>
     </div>
   );

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   BREATH_S, DROWN_DPS, GRID, SWIM_DEPTH, WATER_LEVEL, layoutOf, submerged, type MapSize, DOOR, THROWS, VEHICLES, VEHICLE_IDS, blastAt, canReach, driveSpeed, driveStep, exposure, nadeStep, newDrive, newHull, seatAt, setHull, smoked, throwFrom,
-  SIGHTS, stepSight, zoomFov, BTN, GUNS, MODE, MODES, World, allowedGuns, damageAt, defaultSettings, mergeSettings, ZONE_SECONDS, ZONE_STAGES, zonePace, buildMap, dropPoint, makeRng, newMoveState, pelletDirs, planZones, rayPlayer, MAPS, MAP_IDS, MAX_HP, getWorld, heightOf, stanceOf, FLAG, CROUCH_HEIGHT, WEAPONS, zoneAt, PLAYER_RADIUS,
+  DIAL, SIGHTS, dialZoom, nextMark, turnDial, zoomFov, BTN, GUNS, MODE, MODES, World, allowedGuns, damageAt, defaultSettings, mergeSettings, ZONE_SECONDS, ZONE_STAGES, zonePace, buildMap, planFlight, flightAt, spreadFor, heatNow, heatUp, recoilOf, nextTeam, seatTeam, teamGap, makeRng, newMoveState, pelletDirs, planZones, rayPlayer, MAPS, MAP_IDS, MAX_HP, getWorld, heightOf, stanceOf, FLAG, CROUCH_HEIGHT, WEAPONS, zoneAt, PLAYER_RADIUS,
 } from "../src";
 
 const map = buildMap("island", "S");
@@ -83,13 +83,37 @@ describe.each(EVERY)("%s %s", (id, size) => {
 describe("movement", () => {
   it("parachutes down onto land or into the sea and stays there", () => {
     for (let i = 0; i < 6; i++) {
-      const s = newMoveState(...dropPoint(i, 6, 0.3, map.radius), MODE.FREEFALL);
+      const f = planFlight(makeRng(i), map.radius, 0), p = flightAt(f, f.ms * (i / 5)), s = newMoveState(p.x, p.y, p.z, MODE.FREEFALL);
       let steps = 0;
       while (s.mode !== MODE.GROUND && steps < 60 * 40) { world.step(s, BTN.FWD, i); steps++; }
       expect(steps / 60).toBeGreaterThan(6);
       expect(steps / 60).toBeLessThan(26);
       expect(s.grounded || s.swim).toBe(true);
     }
+  });
+  it("flies every plane across the middle of the map and ends over it", () => {
+    for (let i = 0; i < 40; i++) for (const r of [map.radius, 250]) {
+      const f = planFlight(makeRng(i), r, 1000), a = flightAt(f, 1000), b = flightAt(f, 1000 + f.ms), len = Math.hypot(b.x - a.x, b.z - a.z);
+      expect(Math.hypot(a.x, a.z)).toBeLessThan(r); expect(Math.hypot(b.x, b.z)).toBeLessThan(r * 0.9);
+      expect(len).toBeGreaterThan(r * 1.5); expect(f.ms).toBeGreaterThan(12000); expect(f.ms).toBeLessThan(45000);
+      const off = Math.abs(a.x * (b.z - a.z) - a.z * (b.x - a.x)) / len; expect(off).toBeLessThan(r * 0.31);
+      const s = newMoveState(a.x, a.y, a.z, MODE.PLANE); world.step(s, BTN.FWD | BTN.JUMP, 1); expect([s.x, s.y, s.z]).toEqual([a.x, a.y, a.z]);
+    }
+  });
+  it("glides further than it dives, and opens the parachute early only on a fresh press", () => {
+    const world = getWorld("island", "L"), fall = (b: (n: number) => number) => { const s = newMoveState(0, 345, 0, MODE.FREEFALL); s.cool = 0.3; let n = 0, open = 0; while (s.mode !== MODE.GROUND && n < 60 * 90) { world.step(s, b(n), 0); n++; if (!open && s.mode === MODE.CHUTE) open = s.y; } return { far: Math.hypot(s.x, s.z), t: n / 60, open }; };
+    const dive = fall(() => 0), glide = fall(() => BTN.FWD), held = fall(() => BTN.JUMP), early = fall((n) => (n > 60 && n < 64 ? BTN.FWD | BTN.JUMP : BTN.FWD));
+    expect(glide.far).toBeGreaterThan(250); expect(dive.t).toBeLessThan(glide.t); expect(held.open).toBeLessThan(150); expect(early.open).toBeGreaterThan(290); expect(early.far).toBeGreaterThan(glide.far * 1.3);
+  });
+  it("tires after half a minute of running, gently, and recovers faster than it tired", () => {
+    const w = getWorld("urban", "L"), s = newMoveState(0, 0, 0); s.grounded = true;
+    const flat = { x: 0, z: 0 }; let fresh = 0;
+    // Only the clock matters here, so the runner is put back whenever they get far.
+    const run = (b: number, sec: number) => { for (let i = 0; i < sec * 60; i++) { if (Math.hypot(s.x - flat.x, s.z - flat.z) > 6) { s.x = flat.x; s.z = flat.z; } s.y = w.map.height(s.x, s.z); w.step(s, b, 0); } return Math.hypot(s.vx, s.vz); };
+    fresh = run(BTN.FWD | BTN.SPRINT, 10); expect(fresh).toBeGreaterThan(6.5); expect(s.worn).toBeLessThan(0.5);
+    const late = run(BTN.FWD | BTN.SPRINT, 40); expect(s.worn).toBe(1); expect(late).toBeGreaterThan(fresh * 0.88); expect(late).toBeLessThan(fresh * 0.95);
+    run(BTN.FWD, 4); expect(s.worn).toBeLessThan(0.8); run(0, 8); expect(s.worn).toBeLessThan(0.05);
+    expect(run(BTN.FWD | BTN.SPRINT, 1)).toBeGreaterThan(6.5);
   });
   it("sprints faster than it walks and jumps about a metre", () => {
     // flat spot: fort yard
@@ -308,6 +332,42 @@ describe("edge of the map", () => {
   });
 });
 
+describe("small places between the named ones", () => {
+  it("are spread over every map with open country, clear of each other, the named places and the water", () => {
+    for (const w of all) {
+      const { sites, pois, key, radius, size } = w.map;
+      if (key === "urban-S") { expect(sites.length).toBe(0); continue; }
+      expect(sites.length, key).toBeGreaterThanOrEqual(size === "L" ? 40 : 5);
+      expect(new Set(sites.map((s) => s.kind)).size, key).toBeGreaterThanOrEqual(size === "L" ? 12 : 5);
+      expect(sites.some((s) => s.kind === "cave"), key).toBe(true);
+      sites.forEach((s, i) => {
+        expect(Math.hypot(s.x, s.z) + s.r, key).toBeLessThan(radius);
+        expect(w.map.height(s.x, s.z), key).toBeGreaterThan(0.5);
+        for (const p of pois) expect(Math.hypot(p.x - s.x, p.z - s.z), `${key} ${s.kind} ${p.name}`).toBeGreaterThan(p.r + s.r);
+        for (const q of sites.slice(i + 1)) expect(Math.hypot(q.x - s.x, q.z - s.z), `${key} ${s.kind} ${q.kind}`).toBeGreaterThan(q.r + s.r);
+      });
+      // a quarter of a large map is never left empty
+      if (size === "L") for (const a of [0, 1, 2, 3]) expect(sites.filter((s) => Math.floor((Math.atan2(s.z, s.x) / Math.PI) * 2 + 2) % 4 === a).length, key).toBeGreaterThan(4);
+    }
+  });
+  it("lets a player run in at one end of a cave, past the chamber and out at the other", () => {
+    let caves = 0;
+    for (const w of all) for (const c of w.map.sites.filter((s) => s.kind === "cave")) {
+      const at = (x: number, z: number) => [c.x + x * Math.cos(c.yaw) + z * Math.sin(c.yaw), c.z - x * Math.sin(c.yaw) + z * Math.cos(c.yaw)], [x0, z0] = at(-10.5, 0), s = newMoveState(x0, w.map.height(x0, z0), z0);
+      let inside = false;
+      for (const [lx, lz] of [[-6, 0.4], [-0.5, 1], [0.6, 4.4], [2, 0.6], [4.2, -2], [4.3, -10]]) {
+        const [tx, tz] = at(lx, lz);
+        let t = 0;
+        for (; t < 600 && Math.hypot(tx - s.x, tz - s.z) > 0.5; t++) w.step(s, BTN.FWD, Math.atan2(-(tx - s.x), -(tz - s.z)));
+        expect(t, `${w.map.key} cave at ${c.x.toFixed()},${c.z.toFixed()} to ${lx},${lz}`).toBeLessThan(600);
+        if (lx === 0.6) inside = w.raycast(s.x, s.y + 1.2, s.z, 0, 1, 0, 4, false) < 4;
+      }
+      expect(inside).toBe(true); caves++;
+    }
+    expect(caves).toBeGreaterThan(12);
+  });
+});
+
 describe("weapons and modes", () => {
   const guns = GUNS.map((g) => WEAPONS[g]);
   const ttk = (w: (typeof guns)[number], dist: number) => (Math.ceil(MAX_HP / (damageAt(w, dist) * w.pellets)) - 1) * w.interval;
@@ -347,28 +407,22 @@ describe("weapons and modes", () => {
 });
 
 describe("sights", () => {
-  it("gives every weapon a default that it can mount, ordered by zoom", () => {
+  it("gives every weapon one sight: zoom scopes to snipers, 4x to marksmen, small ones to the rest, and pistols none", () => {
     for (const w of Object.values(WEAPONS)) {
-      expect(w.sights, w.id).toContain(w.sight);
-      const z = w.sights.map((s) => SIGHTS[s].zoom); expect(z, w.id).toEqual([...z].sort((a, b) => a - b));
+      const s = SIGHTS[w.sight];
+      expect("sights" in w, w.id).toBe(false); expect(!!s.max, w.id).toBe(w.cls === "sniper");
+      if (w.cls === "pistol") expect(w.sight).toBe("iron"); else if (w.cls !== "sniper") expect(s.zoom, w.id).toBeLessThanOrEqual(w.cls === "dmr" ? 4 : 2);
     }
-    expect(WEAPONS.sniper.sights).toEqual(["x4", "x6", "x8"]); expect(WEAPONS.scout.sights).toContain("x4");
-  });
-  it("keeps long scopes to marksmen, short ones to other guns, and pistols without", () => {
-    for (const w of Object.values(WEAPONS)) {
-      const top = Math.max(...w.sights.map((s) => SIGHTS[s].zoom));
-      if (w.cls === "pistol") expect(w.sights).toEqual(["iron"]);
-      else expect(top, w.id).toBeLessThanOrEqual(w.cls === "sniper" ? 8 : w.cls === "dmr" ? 4 : 2);
-    }
+    expect([SIGHTS.vario.zoom, SIGHTS.vario.max]).toEqual([2, 8]);
   });
   it("magnifies by the number on the scope", () => {
     const half = (deg: number) => Math.tan((deg * Math.PI) / 360);
     for (const s of Object.values(SIGHTS)) expect(half(62) / half(zoomFov(62, s.zoom))).toBeCloseTo(s.zoom, 6);
   });
-  it("stops at the ends, or goes round when asked to", () => {
-    const w = WEAPONS.sniper;
-    expect(stepSight(w, "x8", 1)).toBe("x8"); expect(stepSight(w, "x4", -1)).toBe("x4");
-    expect(stepSight(w, "x8", 1, true)).toBe("x4"); expect(stepSight(w, "x4", 1)).toBe("x6");
+  it("turns the dial from 2 to 8, stops at the ends, goes round by marks, and shows more than the number at the top", () => {
+    let m = 2; for (let i = 0; i < 12; i++) { const n = turnDial(m, 1); expect(n - m).toBe(m < 8 ? 1 : 0); expect(dialZoom(n)).toBeGreaterThanOrEqual(dialZoom(m)); m = n; }
+    expect(m).toBe(8); expect(turnDial(2, -1)).toBe(2); expect(DIAL.map(nextMark)).toEqual([4, 6, 8, 2]); expect(nextMark(5)).toBe(6);
+    expect(dialZoom(2)).toBe(2); expect(dialZoom(8)).toBeCloseTo(10, 6);
   });
 });
 
@@ -494,4 +548,37 @@ it("ends matches all over the map, on ground people can stand on", () => {
   for (const e of ends) expect(map.height(e.x, e.z)).toBeGreaterThan(-0.5);
   const quarter = new Set(ends.map((e) => `${e.x > 0}${e.z > 0}`)); expect(quarter.size).toBe(4);
   expect(ends.filter((e) => Math.hypot(e.x, e.z) > map.radius * 0.4).length).toBeGreaterThan(15);
+});
+
+describe("firing", () => {
+  it("opens up while the trigger is held and settles after a short pause", () => {
+    const w = WEAPONS.rifle; let h = 0;
+    for (let i = 0; i < 12; i++) h = heatUp(w, heatNow(w, h, w.interval));
+    expect(h).toBeCloseTo(1); expect(heatNow(w, h, w.interval)).toBeCloseTo(1); expect(heatNow(w, h, 700)).toBe(0);
+    expect(spreadFor(w, false, 0, 0, false, 1)).toBeGreaterThan(spreadFor(w, false, 0, 0, false));
+  });
+  it("is good enough from the hip to hit a person across a street, and always better aimed", () => {
+    for (const g of ["rifle", "scar", "ak", "smg", "pdw"] as const) { const w = WEAPONS[g]; expect(Math.tan(spreadFor(w, false, 0, 0, false)) * 15, g).toBeLessThan(0.36); expect(w.aimSpread, g).toBeLessThan(w.hipSpread); }
+  });
+  it("climbs the same way every time and drifts more in a long burst", () => {
+    for (const g of GUNS) {
+      const w = WEAPONS[g]; expect(recoilOf(w, 4)).toEqual(recoilOf(w, 4)); expect(recoilOf(w, 4)[0]).toBeGreaterThan(0);
+      const side = (a: number) => Math.max(...Array.from({ length: 14 }, (_, i) => Math.abs(recoilOf(w, a + i)[1])));
+      if (w.auto) expect(side(12), g).toBeGreaterThan(Math.abs(recoilOf(w, 0)[1]));
+      for (let n = 0; n < 40; n++) expect(Math.abs(recoilOf(w, n)[1])).toBeLessThan(recoilOf(w, n)[0]);
+    }
+  });
+});
+
+describe("teams of two", () => {
+  it("offers only teams with a free place", () => {
+    const duo = MODES.duo, two = MODES.classic;
+    expect(nextTeam(duo, [0, 0, 1], 0)).toBe(1); expect(nextTeam(duo, [0, 1, 1], 0)).toBe(2); expect(nextTeam(duo, [0, 0, 1, 1, 2, 2], 0)).toBe(3); expect(nextTeam(duo, [0, 1, 1, 2, 2, 3, 3], 0)).toBeNull();
+    const seats = [0, 0, 0, 0], order = Array.from({ length: 6 }, () => { const t = seatTeam(duo, seats); seats[t]++; return t; }); expect(order).toEqual([0, 1, 0, 1, 2, 2]);
+    expect(nextTeam(two, [0, 1, 1, 1], 0)).toBe(1); expect(nextTeam(two, [1], 1)).toBe(0);
+  });
+  it("needs two teams before a match can start", () => {
+    expect(teamGap(MODES.duo, [2, 2])).toBeTruthy(); expect(teamGap(MODES.duo, [1, 2])).toBeNull(); expect(teamGap(MODES.duo, [0])).toBeNull();
+    expect(teamGap(MODES.tdm, [0, 0])).toBe("Blue team needs a player"); expect(teamGap(MODES.ffa, [0, 0])).toBeNull();
+  });
 });

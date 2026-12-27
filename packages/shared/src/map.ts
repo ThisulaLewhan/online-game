@@ -1,7 +1,7 @@
 import type { MapId, MapSize } from "./maps";
 import { clamp, lerp, type Rng } from "./rng";
 
-export type MatId = "plaster" | "concrete" | "planks" | "corrugated" | "roof" | "brick" | "metal";
+export type MatId = "plaster" | "concrete" | "planks" | "corrugated" | "roof" | "brick" | "metal" | "stone";
 
 /** Oriented box. The same list drives rendering, movement collision and bullets. */
 export interface Box {
@@ -73,6 +73,8 @@ export interface GameMap {
   bushes: Bush[];
   tall: Tall[];
   pois: Poi[];
+  /** Small nameless places between the others. */
+  sites: { kind: string; x: number; z: number; r: number; yaw: number }[];
   roads: [number, number][][];
   /** footpaths, drawn thinner than roads */
   trails: [number, number][][];
@@ -217,6 +219,19 @@ export class Builder {
     const k: Rock = { x: wx, y: y - s * 0.18, z: wz, yaw: r.range(0, 6.28), sx: s * r.range(0.9, 1.2), sy: s * tall * r.range(0.85, 1.15), sz: s * r.range(0.85, 1.1), v: r.int(3) };
     this.map.rocks.push(k);
     this.map.cyls.push({ x: wx, z: wz, r: Math.min(k.sx, k.sz) * 0.86, y0: y - 1, y1: k.y + k.sy * 0.86 });
+  }
+  /** A rock resting on something: its middle is at `y`, and it is solid from `y0` up. */
+  boulder(x: number, y: number, z: number, s: number, tall: number, y0: number) {
+    const [wx, wz] = this.w(x, z), r = this.rng, k: Rock = { x: wx, y: this.oy + y, z: wz, yaw: r.range(0, 6.28), sx: s * r.range(0.95, 1.15), sy: s * tall, sz: s * r.range(0.9, 1.1), v: r.int(3) };
+    this.map.rocks.push(k);
+    this.map.cyls.push({ x: wx, z: wz, r: Math.min(k.sx, k.sz) * 0.86, y0: this.oy + y0, y1: k.y + k.sy * 0.86 });
+  }
+  /** A row of standing crop. */
+  row(x0: number, z0: number, x1: number, z1: number, step: number) {
+    for (let d = 0, l = Math.hypot(x1 - x0, z1 - z0); d <= l; d += step) {
+      const [wx, wz] = this.w(lerp(x0, x1, d / l), lerp(z0, z1, d / l)), px = wx + this.rng.range(-0.12, 0.12), pz = wz + this.rng.range(-0.12, 0.12);
+      this.map.tall.push({ x: px, y: this.map.height(px, pz), z: pz, yaw: this.rng.range(0, 6.28), scale: this.rng.range(0.95, 1.15) });
+    }
   }
   /** Post and rail fence between two points, following the ground. Bullets pass, players climb over. */
   fence(x0: number, z0: number, x1: number, z1: number, tint = 0xb09a7c) {

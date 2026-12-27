@@ -1,7 +1,7 @@
 import type { WeaponId } from "@dropzone/shared";
 import { useSettings } from "@/stores/settings";
 
-/** Every sound is synthesised, so there is nothing to download. The context starts on the first user gesture. */
+/** Every sound is synthesised; only the lobby theme is a file. The context starts on the first user gesture. */
 class Sfx {
   private ctx: AudioContext | null = null;
   private out!: GainNode; private lid!: BiquadFilterNode;
@@ -9,9 +9,10 @@ class Sfx {
   private wind: GainNode | null = null;
   private windLp: BiquadFilterNode | null = null;
   private lastHover = 0;
+  private song: { el: HTMLAudioElement; gain: GainNode } | null = null; private songOn = false; private songEnd = 0;
 
   unlock = () => {
-    if (this.ctx) { if (this.ctx.state !== "running") void this.ctx.resume(); return; }
+    if (this.ctx) { if (this.ctx.state !== "running") void this.ctx.resume(); if (this.songOn && this.song?.el.paused) this.tune(); return; }
     const c = (this.ctx = new AudioContext({ latencyHint: "interactive" }));
     const comp = c.createDynamicsCompressor();
     comp.threshold.value = -14; comp.ratio.value = 5; comp.attack.value = 0.002; comp.release.value = 0.16;
@@ -21,8 +22,9 @@ class Sfx {
     this.noise = c.createBuffer(1, c.sampleRate * 2, c.sampleRate);
     const d = this.noise.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-    this.volume();
-    useSettings.subscribe(() => this.volume());
+    this.volume(); this.tune();
+    useSettings.subscribe(() => { this.volume(); this.tune(); });
+    document.addEventListener("visibilitychange", () => this.tune());
     // wind bed
     const n = c.createBufferSource(); n.buffer = this.noise; n.loop = true;
     this.windLp = c.createBiquadFilter(); this.windLp.type = "lowpass"; this.windLp.frequency.value = 320;
@@ -31,6 +33,22 @@ class Sfx {
     const lfo = c.createOscillator(), lg = c.createGain(); lfo.frequency.value = 0.11; lg.gain.value = 110; lfo.connect(lg).connect(this.windLp.frequency); lfo.start();
     n.connect(this.windLp).connect(hp).connect(this.wind).connect(this.out); n.start();
   };
+  /** The theme of the menu, the lobby and the loading screens. Fades out when the match takes over. */
+  music(on: boolean) { if (on !== this.songOn) { this.songOn = on; this.tune(); } }
+  private tune() {
+    const c = this.ctx, s = useSettings.getState(), level = s.muted ? 0 : (s.volume * s.music) ** 2 * 1.5, on = this.songOn && level > 0 && !document.hidden;
+    if (!c || (!on && !this.song)) return;
+    if (!this.song) {
+      // Streamed by the browser, so a phone never holds the whole piece unpacked. It ends in silence, which hides the seam of the loop.
+      const el = new Audio("/music/lobby.mp3"), gain = c.createGain(); el.loop = true; gain.gain.value = 0;
+      c.createMediaElementSource(el).connect(gain).connect(c.destination); this.song = { el, gain };
+    }
+    const { el, gain } = this.song; window.clearTimeout(this.songEnd);
+    gain.gain.cancelScheduledValues(c.currentTime); gain.gain.setTargetAtTime(on ? level : 0, c.currentTime, on ? 0.5 : 0.45);
+    if (on) { if (el.paused) void el.play().catch(() => { /* needs a tap first: unlock tries again */ }); }
+    else this.songEnd = window.setTimeout(() => el.pause(), document.hidden ? 0 : 2200);
+  }
+
   private volume() { const s = useSettings.getState(); if (this.ctx) this.out.gain.setTargetAtTime(s.muted ? 0 : s.volume * s.volume * 1.3, this.ctx.currentTime, 0.03); }
 
   listener(x: number, y: number, z: number, fx: number, fy: number, fz: number, rush: number) {
@@ -88,6 +106,8 @@ class Sfx {
   splash(at: [number, number, number] | null, v: number) { const c = this.ctx; if (!c) return; const d = this.dest(at, Math.min(0.9, 0.22 + v * 0.07), 7, 1.1), t = c.currentTime; this.burst(d, t, 0.3, "bandpass", 1500, 420, 1, 0.5); this.burst(d, t + 0.05, 0.6, "highpass", 2600, 4200, 0.28); this.tone(d, t, 0.18, 120, 45, 0.5); }
   /** One stroke, or a step in shallow water. */
   swim(at: [number, number, number] | null, wade = false) { const c = this.ctx; if (!c) return; const d = this.dest(at, at ? 0.4 : 0.22, 4, 1.4), t = c.currentTime, f = 700 + Math.random() * 350; this.burst(d, t, wade ? 0.18 : 0.42, "bandpass", f, f * 1.9, 0.7, 0.8); if (wade) this.burst(d, t + 0.02, 0.12, "highpass", 2400, 3600, 0.15); }
+  /** One breath in and out, for someone tired from running. */
+  pant(k: number) { const c = this.ctx; if (!c) return; const d = this.dest(null, 0.1 + k * 0.16), t = c.currentTime; this.burst(d, t, 0.32, "bandpass", 1100, 2000, 0.6, 1.5); this.burst(d, t + 0.42, 0.4, "bandpass", 1300, 620, 0.7, 1.3); }
   gasp() { const c = this.ctx; if (!c) return; const d = this.dest(null, 0.55), t = c.currentTime; this.burst(d, t, 0.45, "bandpass", 900, 2300, 0.8, 1.6); this.burst(d, t + 0.6, 0.5, "bandpass", 1500, 700, 0.45, 1.4); }
   choke() { const c = this.ctx; if (!c) return; const d = this.dest(null, 0.8), t = c.currentTime; for (let i = 0; i < 4; i++) this.tone(d, t + i * 0.09, 0.08, 190 + Math.random() * 160, 420, 0.5); this.tone(d, t, 0.3, 80, 50, 0.7); }
 
@@ -173,6 +193,8 @@ class Sfx {
   }
   count(go: boolean) { const c = this.ctx; if (c) this.tone(this.dest(null, 0.4), c.currentTime, go ? 0.5 : 0.12, go ? 880 : 520, go ? 870 : 515, 0.5, "triangle"); }
   victory() { const c = this.ctx; if (!c) return; const d = this.dest(null, 0.42), t = c.currentTime; ([[0, 392], [0.18, 392], [0.36, 523], [0.62, 659], [0.9, 784]] as const).forEach(([o, f], i) => { for (const m of [1, 1.5]) this.tone(d, t + o, i > 3 ? 1.4 : 0.32, f * m, f * m, m === 1 ? 0.4 : 0.14, "sawtooth"); }); }
+  /** a confetti cannon and people cheering */
+  party() { const c = this.ctx; if (!c) return; const d = this.dest(null, 0.4), t = c.currentTime; this.burst(d, t, 0.16, "lowpass", 900, 120, 0.9); for (let i = 0; i < 26; i++) this.burst(d, t + 0.15 + i * 0.09 + Math.random() * 0.06, 0.03, "bandpass", 1500 + Math.random() * 900, 1100, 0.32 * (1 - i / 32), 2); for (const [o, f] of [[0.1, 700], [0.35, 950], [0.7, 820]] as const) this.burst(d, t + o, 1.7, "bandpass", f, f * 1.3, 0.16, 2.2); }
   defeat() { const c = this.ctx; if (!c) return; const d = this.dest(null, 0.45), t = c.currentTime; ([[0, 330], [0.3, 262], [0.65, 196]] as const).forEach(([o, f]) => this.tone(d, t + o, 0.8, f, f * 0.98, 0.4, "triangle")); }
   ui() { const c = this.ctx; if (c) this.click(this.dest(null, 0.28), c.currentTime, 1300, 0.6); }
   hover() { const c = this.ctx, n = performance.now(); if (!c || n - this.lastHover < 60) return; this.lastHover = n; this.click(this.dest(null, 0.07), c.currentTime, 2300, 0.5); }

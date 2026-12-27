@@ -1,5 +1,5 @@
 import {
-  AMMO, ARMOR_VALUE, AUTO_RANGE, MAX_CANS, MAX_FRAGS, MAX_MEDKITS, MAX_SMOKES, WATER_LEVEL, WEAPONS, isAmmo, isHelmet, isWeapon, canReach, sees,
+  AMMO, ARMOR_VALUE, AUTO_RANGE, MAX_CANS, MAX_FRAGS, MAX_MEDKITS, MAX_SMOKES, WATER_LEVEL, WEAPONS, isAmmo, isHelmet, isWeapon, RARE, canReach, sees,
   type ArmorId, type DropWhat, type GunId, type LootKind, type PickedMsg, type Rng, type Spot, type World, type ZoneCircle,
 } from "@dropzone/shared";
 import { LootState, type RoomState } from "../schemas/state";
@@ -43,11 +43,39 @@ export function strew(w: World, rng: Rng, s: Spot): Spot {
   }
   return s;
 }
+/** Hidden finds in a full royale match, and how far apart they are at least. */
+const HIDDEN = { S: 8, L: 16 };
+/**
+ * Places people walk past: patches of tall grass, the roofs that ladders lead to, and the tightest corners indoors. Worked out from
+ * the map itself and different every match. Everybody can get to them, but nothing shows them from afar.
+ */
+export function hideaways(w: World, rng: Rng, n: number): Spot[] {
+  const m = w.map, out: Spot[] = [], gap = m.size === "L" ? 90 : 45, dirs = Array.from({ length: 12 }, (_, i) => [Math.sin((i * Math.PI) / 6), Math.cos((i * Math.PI) / 6)]);
+  const open = (s: Spot) => dirs.reduce((a, [x, z]) => a + w.raycast(s.x, s.y + 0.5, s.z, x, 0, z, 8), 0) / dirs.length;
+  const pick = <T>(list: T[]) => list[Math.floor(rng.next() * list.length)];
+  const grass = () => { const t = pick(m.tall); if (!t) return null; const y = m.height(t.x, t.z); return y > WATER_LEVEL + 0.4 && Math.hypot(t.x, t.z) < m.radius * 0.85 && lies(w, t.x, t.z, y) ? { x: t.x, y, z: t.z } : null; };
+  const roof = () => {
+    const l = pick(m.ladders); if (!l) return null;
+    for (let i = 0; i < 14; i++) {
+      const a = rng.next() * Math.PI * 2, d = 1.4 + rng.next() * 4, x = l.x + Math.sin(a) * d, z = l.z + Math.cos(a) * d, y = w.groundAt(x, z, l.y1 + 0.5, 0.2);
+      if (Math.abs(y - l.y1) < 0.5 && lies(w, x, z, y) && sees(w, l.x - l.nx * 0.8, l.y1 + 1.5, l.z - l.nz * 0.8, x, y + 1.2, z)) return { x, y, z };
+    }
+    return null;
+  };
+  const nook = () => { const s = pick(m.lootSpots); let best: Spot | null = null, low = 2.1; for (let i = 0; i < 6; i++) { const q = strew(w, rng, s), o = open(q); if (o < low) { low = o; best = q; } } return best; };
+  const kinds = [nook, grass, roof];
+  for (let i = 0; out.length < n && i < n * 40; i++) {
+    const s = kinds[(out.length + (i % 13 === 12 ? 1 : 0)) % 3]();
+    if (s && !out.some((q) => Math.hypot(q.x - s.x, q.z - s.z) < gap)) out.push(s);
+  }
+  return out;
+}
+
 /** Finds laid out in a full royale match; guns bring ammunition on top. */
-const ROLLS = { S: 270, L: 460 };
+const ROLLS = { S: 270, L: 520 };
 export function scatterLoot(state: RoomState, world: World, rng: Rng, fill: number, guns: GunId[]) {
   const calibres = new Set(guns.map((g) => WEAPONS[g].ammo));
-  const table = TABLE.filter(([k]) => (isWeapon(k) ? guns.includes(k) : !isAmmo(k) || calibres.has(k)));
+  const table = TABLE.filter(([k]) => !RARE.includes(k)).filter(([k]) => (isWeapon(k) ? guns.includes(k) : !isAmmo(k) || calibres.has(k)));
   state.loot.clear();
   // Every item is in a building. Maps with fewer rooms put more in each, so all of them hold about the same.
   const spots = world.map.lootSpots, each = Math.min(2.2, Math.max(0.75, (ROLLS[world.map.size] * fill) / spots.length));
@@ -62,6 +90,39 @@ export function scatterLoot(state: RoomState, world: World, rng: Rng, fill: numb
       dropLoot(state, world, w.ammo!, AMMO[w.ammo!].pickup, ok ? x : s.x, s.y, ok ? z : s.z);
     } else dropLoot(state, world, kind, isAmmo(kind) ? AMMO[kind].pickup : kind in ARMOR_VALUE ? ARMOR_VALUE[kind as ArmorId] : 1, s.x, s.y, s.z);
   }
+  // One prize in every hidden spot, in turns, so each kind is out there.
+  const prizes = RARE.filter((k) => k !== "ghillie" && (!isWeapon(k) || guns.includes(k))), first = rng.int(prizes.length);
+  hideaways(world, rng, HIDDEN[world.map.size]).forEach((s, i) => {
+    const kind = prizes[(first + i) % prizes.length];
+    dropLoot(state, world, kind, isWeapon(kind) ? WEAPONS[kind].mag : ARMOR_VALUE[kind as ArmorId], s.x, s.y, s.z);
+    if (isWeapon(kind)) dropLoot(state, world, WEAPONS[kind].ammo!, AMMO[WEAPONS[kind].ammo!].pickup * 2, s.x, s.y, s.z);
+  });
+}
+
+/** Open ground inside a circle where a crate can come down: dry, fairly level, free all around and nothing overhead. */
+export function dropSpot(w: World, rng: Rng, c: ZoneCircle): Spot | null {
+  const m = w.map;
+  for (let i = 0; i < 400; i++) {
+    const a = rng.next() * Math.PI * 2, d = Math.sqrt(rng.next()) * c.r * 0.85, x = c.x + Math.cos(a) * d, z = c.z + Math.sin(a) * d;
+    if (Math.hypot(x, z) > m.radius * 0.88) continue;
+    const y = m.height(x, z), low = Math.min(...[-2, 2].flatMap((o) => [m.height(x + o, z), m.height(x, z + o)])), high = Math.max(...[-2, 2].flatMap((o) => [m.height(x + o, z), m.height(x, z + o)]));
+    if (y < WATER_LEVEL + 0.5 || high - low > 1.1 || !w.clear(x, z, 2.6, y + 0.6, y + 2.4) || w.raycast(x, y + 1.5, z, 0, 1, 0, 60, false) < 60) continue;
+    return { x, y: Math.max(y, low), z };
+  }
+  return null;
+}
+/** What lies around a crate, drawn anew every time: two rare finds, a strong gun with ammunition and some supplies. */
+export function fillDrop(rng: Rng, guns: GunId[], suit: boolean): [LootKind, number][] {
+  const shuffle = <T>(l: T[]) => { const o = [...l]; for (let i = o.length - 1; i > 0; i--) { const j = rng.int(i + 1); [o[i], o[j]] = [o[j], o[i]]; } return o; };
+  const rare = shuffle(RARE.filter((k) => !isWeapon(k) || guns.includes(k)));
+  const two = suit ? ["ghillie" as LootKind, ...rare.filter((k) => k !== "ghillie")].slice(0, 2) : rare.slice(0, 2);
+  const strong = shuffle((["lmg", "auto12", "scar", "dmr", "scout", "magnum"] as GunId[]).filter((g) => guns.includes(g))).slice(0, 1);
+  const extra = shuffle(["medkit", "medkit", "frag", "smoke", "fuelcan", "vest2", "helmet2"] as LootKind[]).slice(0, 3), out: [LootKind, number][] = [];
+  for (const k of [...two, ...strong, ...extra]) {
+    if (!isWeapon(k)) { out.push([k, k in ARMOR_VALUE ? ARMOR_VALUE[k as ArmorId] : 1]); continue; }
+    const w = WEAPONS[k]; out.push([k, w.mag], [w.ammo!, AMMO[w.ammo!].pickup * 2]);
+  }
+  return out;
 }
 
 /** Fills the empty loot spots of an arena. Reserve ammunition comes with every spawn there, so none is laid out. */
@@ -85,6 +146,7 @@ export function wants(p: Combatant, l: { kind: string; n: number }) {
   if (isWeapon(kind)) return inv.slots.includes(null) && !inv.slots.some((s) => s?.w === kind) && !p.healUntil && !p.busy;
   if (isAmmo(kind)) return inv.ammo[kind] < AMMO[kind].max && inv.slots.some((s) => s && WEAPONS[s.w].ammo === kind);
   if (kind === "fuelcan") return false;
+  if (kind === "ghillie") return !p.state.suit;
   if (kind in LIMITS) { const [slot, max] = LIMITS[kind as keyof typeof LIMITS]; return inv[slot] < max; }
   return p.state[isHelmet(kind) ? "helmet" : "armor"] < l.n;
 }
@@ -115,6 +177,7 @@ export function dropItem(state: RoomState, world: World, p: Combatant, what: Dro
     inv.slots[i] = null;
     p.shun.add(dropLoot(state, world, s.w, s.mag, x, m.y, z));
   } else if (what === "vest" || what === "helmet") { if (!p.state[what === "vest" ? "vest" : "lid"]) return false; dropWorn(state, world, p, what === "vest" ? "armor" : "helmet", x, z); }
+  else if (what === "ghillie") { if (!p.state.suit) return false; p.state.suit = false; p.shun.add(dropLoot(state, world, what, 1, x, m.y, z)); }
   else if (isAmmo(what)) { const n = Math.min(inv.ammo[what], AMMO[what].pickup); if (!n) return false; inv.ammo[what] -= n; p.shun.add(dropLoot(state, world, what, n, x, m.y, z)); }
   else if (Object.hasOwn(LIMITS, what)) { const slot = LIMITS[what][0]; if (!inv[slot]) return false; if (what === "medkit") p.cancelActions(); inv[slot]--; p.shun.add(dropLoot(state, world, what, 1, x, m.y, z)); }
   else return false;
@@ -144,6 +207,9 @@ export function takeLoot(state: RoomState, world: World, p: Combatant, id: strin
     if (!took) return { why: `${AMMO[kind].name} is full` };
     n = took;
     if (took < l.n) { l.n -= took; p.invDirty = true; return { kind, n }; }
+  } else if (kind === "ghillie") {
+    if (p.state.suit) return { why: "You already wear one" };
+    p.state.suit = true;
   } else if (kind in LIMITS) {
     const [slot, max, name] = LIMITS[kind as keyof typeof LIMITS];
     if (inv[slot] >= max) return { why: `${name} are full` };
@@ -153,7 +219,7 @@ export function takeLoot(state: RoomState, world: World, p: Combatant, id: strin
     // `n` is what is left of the piece, so a worn-out one never replaces a better one.
     if (p.state[worn] >= l.n) return { why: `Your ${name} is better` };
     dropWorn(state, world, p, worn);
-    p.state[worn] = l.n; p.state[level] = kind.endsWith("2") ? 2 : 1;
+    p.state[worn] = l.n; p.state[level] = Number(kind.slice(-1));
   }
   state.loot.delete(id);
   p.invDirty = true;
@@ -164,6 +230,7 @@ export function spillInventory(state: RoomState, world: World, p: Combatant) {
   const out: [LootKind, number][] = [];
   for (const s of p.inv.slots) if (s && s.w !== "fists") out.push([s.w, s.mag]);
   for (const k of Object.keys(AMMO) as (keyof typeof AMMO)[]) if (p.inv.ammo[k] > 0) out.push([k, p.inv.ammo[k]]);
+  if (p.state.suit) { p.state.suit = false; out.push(["ghillie", 1]); }
   for (let i = 0; i < p.inv.medkits; i++) out.push(["medkit", 1]);
   for (const [n, kind] of [[p.inv.frags, "frag"], [p.inv.smokes, "smoke"], [p.inv.cans, "fuelcan"]] as const) for (let i = 0; i < n; i++) out.push([kind, 1]);
   dropWorn(state, world, p, "armor", p.move.x + 0.4); dropWorn(state, world, p, "helmet", p.move.x - 0.4);

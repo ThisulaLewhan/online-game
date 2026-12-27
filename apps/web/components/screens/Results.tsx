@@ -1,6 +1,10 @@
 "use client";
 
-import { MODES, type GameModeId, type ResultMsg } from "@dropzone/shared";
+import { useEffect, useState } from "react";
+import { EMOTES, shown, MODES, type EmoteId, type GameModeId, type ResultMsg } from "@dropzone/shared";
+import { session } from "@/game/systems/session";
+import { awards } from "@/lib/awards";
+import { isTouch } from "@/lib/device";
 import { net } from "@/lib/net";
 import { useGame } from "@/stores/game";
 import { Btn, clock } from "../ui";
@@ -22,6 +26,22 @@ function reason(r: ResultMsg) {
   return `The match lasted ${t}.`;
 }
 
+const EMOTE_NAME: Record<EmoteId, string> = { dance: "Dance", cheer: "Cheer", flip: "Backflip", flex: "Flex", salute: "Salute", clap: "Clap" };
+/** Everybody still in the room sees what is picked here. */
+function Emotes() {
+  const [on, setOn] = useState<EmoteId | null>(null);
+  const play = (k: number) => { if (!EMOTES[k]) return; session.emote(net.id, k); net.send("emote", k); setOn(EMOTES[k]); };
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => { const n = /^Digit([1-6])$/.exec(e.code); if (n && !e.repeat) play(Number(n[1]) - 1); };
+    window.addEventListener("keydown", key); return () => window.removeEventListener("keydown", key);
+  }, []);
+  return (
+    <div role="group" aria-label="Emotes" data-testid="emotes" className="pointer-events-auto absolute bottom-6 right-0 left-[min(620px,50vw)] flex flex-wrap justify-center gap-2 px-4 touch:bottom-[calc(var(--sb)+10px)] touch:left-[50vw] touch:grid touch:grid-cols-3 touch:gap-1.5 touch:pr-[calc(var(--sr)+12px)] tall:bottom-[calc(56dvh+8px)] tall:left-0 tall:px-3">
+      {EMOTES.map((k, i) => <button key={k} type="button" onClick={() => play(i)} className={`h-12 px-3 text-lg font-semibold touch:h-11 touch:px-1 touch:text-lg ${on === k ? "bg-ember text-ink" : "bg-ink/80 hover:bg-steel active:bg-ember active:text-ink"}`}>{!isTouch() && <kbd className="mr-2 opacity-60">{i + 1}</kbd>}{EMOTE_NAME[k]}</button>)}
+    </div>
+  );
+}
+
 export default function Results() {
   const r = useGame((s) => s.result)!;
   const me = useGame((s) => s.me);
@@ -29,7 +49,7 @@ export default function Results() {
   const set = useGame((s) => s.set);
   const mode = MODES[r.mode], myTeam = r.rows.find((x) => x.id === me)?.team;
   const won = r.winnerId === me || (r.team >= 0 && r.team === myTeam);
-  const host = lobby?.hostId === me;
+  const host = lobby?.hostId === me, honours = awards(r);
   const toLobby = () => set({ result: null, dead: null });
   const again = () => {
     toLobby();
@@ -37,27 +57,31 @@ export default function Results() {
     else if ((lobby?.players.length ?? 0) <= 1) net.send("start");
   };
   return (
-    <section className="absolute inset-0 z-20 flex flex-col justify-center overflow-y-auto bg-ink/80 px-8 py-10 lg:px-20 touch:justify-start touch:px-[calc(var(--sl)+20px)] touch:py-5">
-      <div className="slide-in w-full max-w-4xl">
-        <h1 className={`font-stencil text-[clamp(4rem,11vw,9rem)] leading-[0.85] touch:text-[clamp(2.6rem,9vw,5rem)] ${won ? "text-ember" : "text-bone"}`}>{headline(r, won)}</h1>
+    <div className="pointer-events-none absolute inset-0 z-20">
+    <Emotes />
+    <section className="pointer-events-auto absolute inset-y-0 left-0 flex w-[min(620px,50vw)] flex-col overflow-y-auto bg-ink/85 px-8 py-8 touch:pl-[calc(var(--sl)+16px)] touch:pr-4 touch:py-4 tall:inset-x-0 tall:top-auto tall:h-[56dvh] tall:w-full tall:pr-[calc(var(--sl)+16px)]" data-scroll>
+      <div className="slide-in my-auto w-full touch:my-0">
+        <h1 className={`font-stencil text-[clamp(2.6rem,5.6vw,5rem)] leading-[0.9] touch:text-[clamp(1.9rem,5.4vw,3rem)] ${won ? "text-ember" : "text-bone"}`}>{headline(r, won)}</h1>
         <p className="mt-4 text-xl text-ash touch:mt-2 touch:text-base">{mode.name}. {reason(r)}</p>
         {mode.teams && !mode.royale && <p className="mt-4 flex gap-3 font-display text-4xl font-bold text-ink touch:mt-2 touch:text-2xl" data-testid="team-score">{r.teamScores.map((n, t) => <span key={t} className="min-w-16 px-4 py-1 text-center" style={{ background: TEAM_COLORS[t] }}>{n}</span>)}</p>}
-        <table className="mt-8 w-full text-left text-lg touch:mt-3 touch:text-base">
-          <thead className="text-ash"><tr className="border-b border-line"><th className="w-20 py-2 font-medium touch:w-14 touch:py-1">Place</th><th className="font-medium">Player</th>{r.mode === "gungame" && <th className="w-28 text-right font-medium tall:w-20">Weapons</th>}<th className="w-24 text-right font-medium tall:w-16">Kills</th>{mode.respawns && <th className="w-24 text-right font-medium tall:w-16">Deaths</th>}<th className="w-28 text-right font-medium tall:hidden">Damage</th>{!mode.respawns && <th className="w-28 text-right font-medium tall:w-20">Survived</th>}</tr></thead>
+        {honours.length > 0 && <ul className="mt-5 space-y-1 text-lg leading-snug touch:mt-2 touch:text-base" data-testid="awards">{honours.map((a) => <li key={a.title}><b className="text-ember">{a.title}:</b> {a.name} <span className="text-ash">{a.why}</span></li>)}</ul>}
+        <table className="mt-5 w-full text-left text-lg touch:mt-3 touch:text-base">
+          <thead className="text-ash"><tr className="border-b border-line"><th className="w-14 py-2 font-medium touch:w-12 touch:py-1">Place</th><th className="font-medium">Player</th>{r.mode === "gungame" && <th className="w-20 text-right font-medium">Weapons</th>}<th className="w-16 text-right font-medium">Kills</th>{mode.respawns && <th className="w-16 text-right font-medium">Deaths</th>}<th className="w-20 text-right font-medium short:hidden">Damage</th>{!mode.respawns && <th className="w-20 text-right font-medium">Survived</th>}</tr></thead>
           <tbody>
             {r.rows.map((p) => (
               <tr key={p.id} className={`border-b border-steel ${p.id === me ? "bg-steel/70" : ""}`}>
-                <td className="py-2 pl-2 font-display text-2xl font-bold touch:py-1 touch:text-xl">{p.place}</td><td>{mode.teams && <i className="mr-3 inline-block h-4 w-1.5" style={{ background: TEAM_COLORS[p.team] }} />}{p.name}</td>
-                {r.mode === "gungame" && <td className="text-right tabular-nums">{p.score}</td>}<td className="text-right tabular-nums">{p.kills}</td>{mode.respawns && <td className="text-right tabular-nums">{p.deaths}</td>}<td className="text-right tabular-nums tall:hidden">{p.damage}</td>{!mode.respawns && <td className="pr-2 text-right tabular-nums">{clock(p.survived / 1000)}</td>}
+                <td className="py-2 pl-2 font-display text-2xl font-bold touch:py-1 touch:text-xl">{p.place}</td><td className="max-w-0 truncate">{mode.teams && <i className="mr-3 inline-block h-4 w-1.5" style={{ background: TEAM_COLORS[p.team] }} />}{p.name}</td>
+                {r.mode === "gungame" && <td className="text-right tabular-nums">{p.score}</td>}<td className="text-right tabular-nums">{p.kills}</td>{mode.respawns && <td className="text-right tabular-nums">{p.deaths}</td>}<td className="text-right tabular-nums short:hidden">{shown(p.damage)}</td>{!mode.respawns && <td className="pr-2 text-right tabular-nums">{clock(p.survived / 1000)}</td>}
               </tr>
             ))}
           </tbody>
         </table>
-        <div className="mt-8 flex gap-4 touch:sticky touch:bottom-0 touch:mt-4 touch:gap-3 touch:pb-[var(--sb)]">
-          <Btn main className="h-14 px-8 text-2xl touch:h-12 touch:px-5 touch:text-xl" onClick={again}>Play again</Btn>
-          <Btn className="h-14 px-8 text-2xl touch:h-12 touch:px-5 touch:text-xl" onClick={toLobby}>Return to lobby</Btn>
+        <div className="mt-6 flex gap-4 touch:sticky touch:bottom-0 touch:mt-4 touch:gap-3 touch:pb-[var(--sb)]">
+          <Btn main className="h-14 px-6 text-2xl touch:h-11 touch:px-3 touch:text-lg" onClick={again}>Play again</Btn>
+          <Btn className="h-14 px-6 text-2xl touch:h-11 touch:px-3 touch:text-lg" onClick={toLobby}>Return to lobby</Btn>
         </div>
       </div>
     </section>
+    </div>
   );
 }
