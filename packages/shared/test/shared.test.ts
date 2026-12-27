@@ -535,7 +535,7 @@ describe("doors and ladders", () => {
         // straight at the middle of the leaf, from the side of the doorway
         const l = mine.boxes.find((b) => b.leaf === i)!, ax = d.x - l.x, az = d.z - l.z, sign = Math.sign(ax * l.s + az * l.c) || 1, qx = l.s * sign, qz = l.c * sign;
         const s = newMoveState(l.x + qx * 0.55, d.y, l.z + qz * 0.55); s.y = mine.groundAt(s.x, s.z, d.y + 0.4); s.grounded = true;
-        if (!mine.clear(s.x, s.z, PLAYER_RADIUS, s.y + 0.5, s.y + 1.7)) continue;
+        if (!mine.leafSolid(i) || Math.abs(s.y - d.y) > 0.6 || !mine.clear(s.x, s.z, PLAYER_RADIUS, s.y + 0.5, s.y + 1.7)) continue;
         pushed++;
         for (let k = 0; k < 30; k++) mine.step(s, BTN.FWD | BTN.SPRINT, Math.atan2(qx, qz));
         if ((s.x - l.x) * qx + (s.z - l.z) * qz > 0.3 || Math.abs((s.x - l.x) * l.c - (s.z - l.z) * l.s) > l.hx) held++;
@@ -543,6 +543,25 @@ describe("doors and ladders", () => {
       expect(through / before, `${w.map.key} ${through} of ${before} of ${tried}`).toBeGreaterThan(0.97);
       if (pushed) expect(held, `${w.map.key} leaf`).toBe(pushed);
     }
+  }, 30000);
+  it("never closes a room off with the leaf of its open door", () => {
+    const shut: string[] = [];
+    for (const [id, size] of [["desert", "S"], ["town", "A"], ["range", "A"]] as const) {
+      const w = getWorld(id, size).fork(), S = 0.15;
+      /** How much floor on the far side of a doorway can be walked to from the near side. */
+      const beyond = (i: number, state: number) => {
+        const d = w.map.doors[i], c = Math.cos(d.yaw), s = Math.sin(d.yaw); w.setDoor(i, state);
+        const ok = (a: number, b: number) => { const x = d.x + a * S * c + b * S * s, z = d.z - a * S * s + b * S * c, y = w.groundAt(x, z, d.y + 0.5, 0.1); return Math.abs(y - d.y) < 0.6 && w.clear(x, z, PLAYER_RADIUS, y + 0.45, y + 1.7); };
+        const reach = (way: 1 | -1) => {
+          const seen = new Set<string>(), todo: [number, number][] = []; for (let a = -4; a <= 4; a++) if (ok(a, -6 * way)) todo.push([a, -6 * way]);
+          while (todo.length) { const [a, b] = todo.pop()!, k = `${a},${b}`; if (seen.has(k)) continue; seen.add(k); for (const [p, q] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (Math.abs(a + p) < 12 && Math.abs(b + q) < 13 && ok(a + p, b + q)) todo.push([a + p, b + q]); }
+          return [...seen].filter((k) => Number(k.split(",")[1]) * way > 2).length;
+        };
+        const n = Math.min(reach(1), reach(-1)); w.setDoor(i, DOOR.SHUT); return n;
+      };
+      w.map.doors.forEach((d, i) => { if (d.w > 1.1 && beyond(i, DOOR.GONE) > 30 && beyond(i, DOOR.OPEN) < 25) shut.push(`${id} ${d.x.toFixed(0)},${d.z.toFixed(0)}`); });
+    }
+    expect(shut).toEqual([]);
   }, 30000);
   it("shields from bullets with an open door, and an explosion can still reach it", () => {
     const w = all[0].fork(), i = 0, l = w.boxes.find((b) => b.leaf === i)!, ray = () => w.raycast(l.x + l.s * 0.4, l.y, l.z + l.c * 0.4, -l.s, 0, -l.c, 0.8);

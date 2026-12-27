@@ -17,7 +17,7 @@ export const LOBBY_RECONNECT_S = 20;
 export const MATCH_RECONNECT_S = 45;
 
 /** Bumped whenever client and server must be deployed together. */
-export const PROTOCOL = 9;
+export const PROTOCOL = 10;
 
 export const MAX_HP = 150;
 /** Health and damage as players read them: full health is shown as 100, and anyone alive has at least 1. */
@@ -51,6 +51,9 @@ export const DROWN_DPS = 14;
 export const ZONE_REVEAL = 0.5;
 
 export const COUNTDOWN_MS = 4000;
+/** Time to choose weapons before a match that lets players do so. Once everybody is ready, only the last seconds are left. */
+export const LOADOUT_MS = 20000;
+export const READY_MS = 3000;
 
 export const SPAWN_SAFE_MS = 2500;
 /** Hold the zone: size of the spot, and how long it stays in one place. */

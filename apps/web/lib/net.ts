@@ -151,7 +151,7 @@ class Net {
   async leave() {
     const r = this.room;
     this.clear();
-    useGame.getState().set({ screen: "menu", lobby: null, result: null, dead: null, paused: false, mapOpen: false, error: null });
+    useGame.getState().set({ screen: "menu", lobby: null, result: null, dead: null, paused: false, mapOpen: false, kitOpen: false, error: null });
     await r?.leave().catch(() => {});
   }
 
@@ -211,7 +211,7 @@ class Net {
       if (this.room !== room) return;
       this.clear();
       useGame.getState().set({
-        screen: "menu", lobby: null, result: null, dead: null, paused: false, link: "ok",
+        screen: "menu", lobby: null, result: null, dead: null, paused: false, kitOpen: false, link: "ok",
         error: code === LEAVE_KICKED ? "The host removed you from the room." : "You lost connection to the room.",
       });
     });
@@ -244,7 +244,7 @@ class Net {
   }
 }
 /** What a room is told about whoever enters it. */
-const who = () => { const { nickname, woman } = useSettings.getState(); return { nickname, woman }; };
+const who = () => { const { nickname, woman, kit } = useSettings.getState(); return { nickname, woman, kit }; };
 class Refusal extends Error { constructor(public why: keyof typeof ERRORS) { super(why); } }
 
 export const net = new Net();

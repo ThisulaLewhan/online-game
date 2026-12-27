@@ -122,8 +122,8 @@ const ARENAS = {
   },
   range: {
     ...small(168, 104, 96, "Dry Gulch"), name: "Dry Gulch", environment: "Desert canyon", seed: 952,
-    blurb: "A long hollow with lookouts on the slopes around it. Little cover in the middle and long shots everywhere.",
-    features: ["Watchtowers and hides on the rim", "Ruins and wrecks down in the hollow", "Shots of up to 160 m"],
+    blurb: "A long hollow full of tall grass, old walls and mud houses, with lookouts on the slopes around it. Crawl from cover to cover and take the long shot.",
+    features: ["Watchtowers and hides on the rim", "Tall grass to lie down in", "Houses, ruins and wrecks down in the hollow", "Long shots from rim to rim"],
   },
 } satisfies Record<string, MapInfo>;
 export type RoyaleId = keyof typeof ROYALES;

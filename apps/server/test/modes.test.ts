@@ -122,3 +122,30 @@ it.concurrent("the match ends when only one player is left", async () => {
   expect(all[0].results[0].rows).toHaveLength(3);
   await all[0].room.leave();
 }, 30000);
+
+it.concurrent("team deathmatch: everyone picks two guns before the start and may change them for the next life", async () => {
+  const host = new Bot(REAL, "P0"), b = new Bot(REAL, "P1"); host.quick = b.quick = false;
+  await host.create({ mode: "tdm", kit: ["ak", "magnum"] } as object); await b.join(host.state.code);
+  b.room.send("ready", true); await until(() => host.others[0]?.ready); host.room.send("start");
+  const guns = (p: Bot) => p.inv?.slots.map((s) => s?.w);
+  await until(() => host.state.phase === "countdown" && guns(host) && guns(b), 5000, "the choice");
+  expect(guns(host)).toEqual(["ak", "magnum"]); expect(guns(b)).toEqual(["rifle", "pistol"]);
+  // there is time to choose, and nonsense changes nothing
+  expect(host.state.startAt - host.state.time).toBeGreaterThan(15000); expect(host.me.ready).toBe(false);
+  for (const bad of ["ak", ["pistol", "ak"], ["ak"], ["fists", "pistol"], [1, 2], null, { 0: "ak", 1: "pistol", length: 2 }]) b.room.send("kit", bad);
+  b.room.send("kit", ["scout", "magnum"]); await until(() => guns(b)![0] === "scout", 3000, "new weapons before the start");
+  expect(guns(b)).toEqual(["scout", "magnum"]); await until(() => host.others[0].weapon === "scout", 2000, "seen by the other");
+  // one player ready does not hurry the other
+  host.room.send("kitReady"); await until(() => host.me.ready); await sleep(300);
+  expect(host.state.startAt - host.state.time).toBeGreaterThan(8000);
+  const length = host.state.endAt - host.state.startAt;
+  b.room.send("kitReady"); await until(() => host.state.startAt - host.state.time < 3200, 2000, "a quick start");
+  expect(host.state.endAt - host.state.startAt).toBeCloseTo(length, -2);
+  await until(() => host.state.phase === "playing", 5000, "playing");
+  // while alive the guns stay; the new ones come with the next life
+  b.room.send("kit", ["lmg", "pistol"]); await sleep(400); expect(guns(b)).toEqual(["scout", "magnum"]);
+  await sleep(3000); await until(() => b.ack, 2000); b.test({ state: { hp: 1 } }); b.test({ at: [b.ack!.x, b.ack!.y + 25, b.ack!.z] });
+  const fall = setInterval(() => b.input(0, 0), 33); await until(() => !b.me.alive, 6000, "the fall"); clearInterval(fall); await until(() => b.me.alive && guns(b)![0] === "lmg", 8000, "the next life");
+  expect(guns(b)).toEqual(["lmg", "pistol"]);
+  await leave([host, b]);
+}, 60000);

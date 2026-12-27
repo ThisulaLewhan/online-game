@@ -1,4 +1,4 @@
-import { BTN, clamp, type DropWhat, type ThrowKind } from "@dropzone/shared";
+import { BTN, MODES, clamp, type DropWhat, type ThrowKind } from "@dropzone/shared";
 import { enterGameView, isTouch } from "@/lib/device";
 import { useGame } from "@/stores/game";
 import { useSettings } from "@/stores/settings";
@@ -27,7 +27,7 @@ class Input {
    * Until then the mouse steers as it is and the first press takes the pointer.
    */
   private loose = false;
-  /** the full map is open on a desktop: the mouse belongs to the map, the keys still move the player */
+  /** the full map or the choice of weapons is open on a desktop: the mouse belongs to it, the keys still move the player */
   mapping = false;
   /** 0 standing, 1 crouched, 2 lying down. Each control press switches it; nothing has to be held. */
   stance: 0 | 1 | 2 = 0;
@@ -62,7 +62,7 @@ class Input {
       this.locked = document.pointerLockElement === el; this.settle(false);
       const g = useGame.getState();
       if (this.mapping && !this.locked) { this.fire = this.aim = this.clicked = false; this.cook = this.hurl = null; return; }
-      if (!this.locked) this.release(); else if (g.mapOpen) g.set({ mapOpen: false });
+      if (!this.locked) this.release(); else if (g.mapOpen || g.kitOpen) g.set({ mapOpen: false, kitOpen: false });
       if (g.screen === "lobby" && g.lobby && g.lobby.phase !== "lobby" && !g.result) g.set({ paused: !this.locked });
     };
     const move = (e: MouseEvent) => {
@@ -92,14 +92,15 @@ class Input {
     const up = (e: MouseEvent) => { if (this.touch) return; if (e.button === 0) this.fire = false; if (e.button === 2) this.aim = false; };
     const kd = (e: KeyboardEvent) => {
       if (this.mapping) {
-        if (e.code === "KeyM" || e.code === "Escape") { if (!e.repeat) useGame.getState().set({ mapOpen: false }); return; }
+        const g = useGame.getState();
+        if (e.code === "Escape" || e.code === (g.kitOpen ? "KeyL" : "KeyM")) { if (!e.repeat) g.set({ mapOpen: false, kitOpen: false }); return; }
         if (!/^(Key[WASD]|Shift(Left|Right)|Space)$/.test(e.code)) return;
         e.preventDefault();
         if (!e.repeat) { this.keys.add(e.code); if (e.code === "Space") this.pressJump(); }
         return;
       }
       if (!this.locked) return;
-      if (this.loose) { if (e.code === "Escape") { this.locked = false; this.settle(false); this.release(); useGame.getState().set({ paused: true }); return; } if (e.code !== "KeyM") this.grab(); }
+      if (this.loose) { if (e.code === "Escape") { this.locked = false; this.settle(false); this.release(); useGame.getState().set({ paused: true }); return; } if (e.code !== "KeyM" && e.code !== "KeyL") this.grab(); }
       if (e.code === "Tab" || e.code === "Space" || e.altKey) e.preventDefault();
       if (e.repeat) return;
       if (e.code === "Tab") useGame.getState().set({ board: true });
@@ -114,12 +115,13 @@ class Input {
       if (e.code === "KeyC") this.toggle(1);
       if (e.code === "KeyZ") this.toggle(2);
       if (e.code === "Space") this.pressJump();
+      if (e.code === "KeyL" && g.lobby && MODES[g.lobby.mode].loadout) g.set({ kitOpen: true });
       if (e.code === "KeyM") useGame.getState().set({ mapOpen: !useGame.getState().mapOpen });
     };
     const ku = (e: KeyboardEvent) => { this.keys.delete(e.code); if (e.code === "KeyG") this.letGo("frag"); if (e.code === "KeyT") this.letGo("smoke"); if (e.code === "Space") this.rising = false; if (e.code === "Tab") useGame.getState().set({ board: false }); };
     const blur = () => this.release();
     const menu = (e: Event) => e.preventDefault();
-    const chart = useGame.subscribe((s, was) => { if (s.mapOpen !== was.mapOpen) this.chart(s.mapOpen); });
+    const chart = useGame.subscribe((s, was) => { const open = s.mapOpen || s.kitOpen; if (open !== (was.mapOpen || was.kitOpen)) this.chart(open); });
     document.addEventListener("pointerlockchange", lock); document.addEventListener("mousemove", move); document.addEventListener("mousedown", down); document.addEventListener("mouseup", up); document.addEventListener("wheel", wheel, { passive: true });
     window.addEventListener("keydown", kd); window.addEventListener("keyup", ku); window.addEventListener("blur", blur); el.addEventListener("contextmenu", menu);
     return () => {
@@ -129,10 +131,15 @@ class Input {
       this.release();
     };
   }
-  /** Opening the map lets go of the pointer, closing it takes the pointer back. */
+  /** Opening the map or the choice of weapons lets go of the pointer, closing it takes the pointer back. */
   private chart(open: boolean) {
     if (this.touch) return;
-    if (open) { if (this.locked) { this.mapping = true; document.exitPointerLock?.(); } return; }
+    if (open) {
+      if (!this.locked) return;
+      this.mapping = true;
+      if (document.pointerLockElement) document.exitPointerLock(); else { this.locked = false; this.settle(false); }
+      return;
+    }
     if (!this.mapping) return;
     this.mapping = false;
     const g = useGame.getState();
@@ -142,12 +149,12 @@ class Input {
   }
   private grab() { try { const p = this.el?.requestPointerLock() as unknown as Promise<void> | undefined; p?.catch?.(() => {}); } catch { /* the next press tries again */ } }
   private settle(loose: boolean) { this.loose = loose; if (this.el) this.el.style.cursor = loose ? "none" : ""; }
-  /** Hands over control the moment a match starts, without asking for a click first. */
-  begin() {
+  /** Hands over control the moment a match starts, without asking for a click first. `free` leaves the mouse to the page for now. */
+  begin(free = false) {
     if (isTouch()) { this.engageTouch(); return; }
     if (this.locked) return;
     this.locked = true; this.settle(true); useGame.getState().set({ paused: false });
-    this.grab();
+    if (!free) this.grab();
   }
   lock() {
     if (isTouch()) { this.engageTouch(); void enterGameView(); return; }

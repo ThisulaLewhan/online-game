@@ -23,6 +23,8 @@ interface Arena {
   half(b: Builder): void;
   /** built once, in the middle */
   middle(b: Builder): void;
+  /** meadows of tall grass on the west half: [x, z, radius]. They leave out whatever is built there. */
+  grass?: [number, number, number][];
   /** places to start on the west half: [x, z, height above the ground]. The first `base` belong to the team on that side. */
   starts: [number, number, number?][];
   base: number;
@@ -149,18 +151,27 @@ const PLANS: Record<ArenaId, Arena> = {
     edge: [[-84, -10], [-70, -40], [-30, -52], [26, -46], [66, -40], [84, 10], [70, 40], [30, 52], [-26, 46], [-66, 40]], wall: { mat: "stone", tint: 0xd0a67c, h: 5 }, paved: 0,
     // slopes rise towards the wall and leave a hollow, with a low saddle across it
     hill: (x, z) => 7 * smoothstep(0.5, 0.92, Math.hypot(x / 84, z / 50)) + 2.2 * Math.exp(-((x / 9) ** 2)) * smoothstep(32, 8, Math.abs(z)) + (noise2(x * 0.06, z * 0.06, 31) + noise2(-x * 0.06, -z * 0.06, 31)) * 0.35,
-    pads: [[0, 0, 7], [-66, -16, 9], [-34, 36, 4], [-46, -38, 4], [-60, 22, 7.5], [-6, -38, 7.5], [-36, -4, 4], [-24, 14, 5], [-22, -18, 6]],
+    pads: [[0, 0, 7], [-66, -16, 9], [-34, 36, 4], [-46, -38, 4], [-60, 22, 7.5], [-6, -38, 7.5], [-36, -4, 4], [-24, 14, 5], [-22, -18, 6], [-45, -28, 6.5], [-9, 25, 6.5], [-42, 17, 5.5], [-54, 0, 3.5], [-19, 2, 3.5], [-70, 12, 4.5]],
     middle(b) { B.ruin(b, 11, 8); },
     half(b) {
       const on = (x: number, z: number, yaw = 0) => b.at(x, z, yaw).up(b.ground(x, z)), t = 0xdcc296;
-      B.tower(on(-66, -16, HALF_TURN)); B.tower(on(-34, 36, Math.PI / 2)); B.hide(on(-46, -38, 0.6)); B.bunker(on(-60, 22, Math.PI / 2)); B.mudhouse(on(-6, -38), 10, 7.5);
+      B.tower(on(-66, -16, HALF_TURN)); B.mudhouse(on(-45, -28), 8.5, 7); B.mudhouse(on(-9, 25, HALF_TURN), 9, 7); { const q = on(-42, 17, 0.5); B.ruin(q, 8, 6); } B.tower(on(-34, 36, Math.PI / 2)); B.hide(on(-46, -38, 0.6)); B.bunker(on(-60, 22, Math.PI / 2)); B.mudhouse(on(-6, -38), 10, 7.5);
       // down in the hollow
       { const q = on(-36, -4, 0.3); B.container(q, 0xb0683f); } { const q = on(-24, 14); B.truck(q, 0, 0, 0.5); } { const q = on(-22, -18, 0.4); B.ruin(q, 9, 6); } { const q = on(-46, 9); B.sandbags(q, 0, 0, 1.4, 4); } { const q = on(-12, 5); B.sandbags(q, 0, 0, 1.7, 4); }
+      { const q = on(-54, 0, 1.2); B.container(q, 0x6d7a68); } { const q = on(-19, 2, 1.1); B.container(q, 0x8b6a4d); } { const q = on(-28, -42); B.car(q, 0, 0, 0.7, 0x8a7350); } { const q = on(-70, 12, 0.3); B.stack(q, 0, 0); }
+      { const q = on(-26, 26, 0.4); B.sandbags(q, 0, 0, 0, 4); } { const q = on(-31, -13, 1.2); B.sandbags(q, 0, 0, 0, 4); } { const q = on(-60, -6); B.crates(q); } { const q = on(-34, 8, 0.6); B.crates(q); }
+      // garden walls and what is left of others, so there is always something to run to
+      for (const [x0, z0, x1, z1, h] of [[-16, 15, -8, 17, 2.2], [-33.5, 16, -32, 22, 2], [-36, -22, -30, -20, 2.4], [-53, -22, -52, -15, 2], [-50, 12, -50, 18, 2], [-4, -24, 3, -21, 2.4], [-10, -17, -4, -15, 2.2], [-74, -20, -73, -13, 2], [-28, 32, -20, 32, 2]] as const) broken(b.up(b.ground((x0 + x1) / 2, (z0 + z1) / 2)), x0, z0, x1, z1, h, t);
       const low = b.up(b.ground(-14, -8)); broken(low, -14, -10, -10, -4, 2, t); const far = b.up(b.ground(-44, -16)); broken(far, -47, -16, -41, -19, 2.2, t);
-      for (const [x, z, s] of [[-52, -8, 1.8], [-30, 24, 2.2], [-16, 26, 1.6], [-32, -28, 2], [-70, 2, 1.7], [-8, 16, 1.3], [-14, -27, 1.5], [-40, 20, 1.4], [-54, 34, 1.9], [-74, -28, 1.6], [-28, 5, 1.2], [-58, -28, 1.5]]) b.rock(x, z, s);
-      for (const [x, z] of [[-48, 26], [-20, -34], [-62, -34]]) b.tree(x, z, 2, 1); for (const [x, z] of [[-38, 12], [-26, -9], [-56, 4], [-10, 32], [-66, 28]]) b.bush(x, z, 1.1);
-      for (const [x, z] of [[-40, -8], [-18, 12], [-52, 28], [-28, -20], [-8, -30]]) b.loot(x, b.ground(x, z), z);
+      for (const [x, z, s] of [[-52, -8, 1.8], [-30, 24, 2.2], [-32, -28, 2], [-70, 2, 1.7], [-14, -27, 1.5], [-54, 34, 1.9], [-74, -28, 1.6], [-28, 5, 1.2], [-58, -28, 1.5]]) b.rock(x, z, s);
+      // standing stones, taller than a man
+      for (const [x, z, s] of [[-41, 2, 2.2], [-28, -2, 2], [-14, -1.5, 1.9], [-24, 7, 1.9], [-49, -8, 2.1], [-20, 20, 2.1], [-37, -14, 2], [-5, 11, 1.9], [-63, 8, 2.2], [-38, -40, 1.9], [-70, -24, 2], [-52, 40, 2]]) b.rock(x, z, s, 1.35);
+      for (const [x, z] of [[-48, 26], [-20, -34], [-62, -34], [-25, -26], [-2, 17], [-40, -10], [-57, 12], [-15, 36]]) b.tree(x, z, 2, 1);
+      for (const [x, z, s] of [[-30, 10, 0.8], [-47, 3, 0.85], [-14, -21, 0.8], [-66, -4, 0.8], [-34, 28, 0.85], [-54, -33, 0.8]]) b.tree(x, z, 1, s);
+      for (const [x, z] of [[-38, 12], [-32, -9], [-56, 4], [-16, 23], [-66, 28], [-44, -4], [-33, 3], [-18, -2], [-17, 9], [-9, -12], [-50, -12], [-62, -22], [-37, 24], [-30, -31], [-13, -31], [-72, -8], [-46, 34], [-25, 20], [-58, -2], [-8, 6]]) b.bush(x, z, 1.4);
+      for (const [x, z] of [[-40, -8], [-18, 12], [-52, 28], [-28, -20], [-8, -30], [-52, 5], [-22, 28]]) b.loot(x, b.ground(x, z), z);
     },
+    grass: [[-28, 3, 7], [-44, -1, 6.5], [-12, 10, 6], [-17, -10, 5.5], [-35, -15, 5], [-52, 6, 5.5], [-60, -9, 6], [-24, 22, 6.5], [-36, 30, 6], [-54, 29, 6], [-68, 2, 5.5], [-54, -30, 6], [-32, -32, 6.5], [-17, -28, 5.5], [-74, -24, 5], [-3, 19, 5], [-66, 30, 5], [-6, -8, 4.5]],
     starts: [[-76, -14], [-74, 4], [-70, -30], [-62, 32], [-52, -40], [-40, 28], [-18, -42], [-20, 38], [-54, -14], [-30, -36], [-30, 18], [-36, 6]], base: 6,
     holds: [[0, 0], [-34, 6], [34, -6]],
   },
@@ -208,6 +219,13 @@ export function* arenaSteps(id: ArenaId): Generator<number, GameMap> {
   yield 0.5;
   // The same random numbers for both halves, so both really are alike.
   for (const yaw of [0, HALF_TURN]) plan.half(new Builder(map, makeRng(seed + 1), 0, LEVEL, 0, yaw));
+  if (plan.grass) {
+    // Grass comes last: it only grows where nothing stands.
+    const free = (x: number, y: number, z: number) => insideOf(plan.edge, x, z) > 0.8 && !map.cyls.some((c) => Math.hypot(c.x - x, c.z - z) < c.r + 0.2)
+      && !map.boxes.some((q) => { const dx = x - q.x, dz = z - q.z; return q.y - q.hy < y + 0.9 && q.y + q.hy > y - 0.3 && Math.abs(dx * q.c - dz * q.s) < q.hx + 0.5 && Math.abs(dx * q.s + dz * q.c) < q.hz + 0.5; });
+    for (const yaw of [0, HALF_TURN]) { const q = new Builder(map, makeRng(seed + 2), 0, LEVEL, 0, yaw); for (const [x, z, r] of plan.grass) q.tall(x, z, r, 0.75); }
+    map.tall = map.tall.filter((t) => free(t.x, t.y, t.z));
+  }
   yield 0.7;
 
   // The wall: solid to well above anything that can be climbed, though only its lower part is drawn.

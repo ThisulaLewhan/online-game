@@ -24,16 +24,18 @@ export interface GameMode {
   duration: number;
   target: number;
   lootFill: number;
+  /** players choose the two guns they start and come back with */
+  loadout: boolean;
 }
 
-const arena = { royale: false, respawns: true, teams: false, sides: 2, crew: 0, hasTarget: true, endless: false, duration: 10, target: 20, lootFill: 0.9 };
+const arena = { royale: false, respawns: true, teams: false, sides: 2, crew: 0, hasTarget: true, endless: false, duration: 10, target: 20, lootFill: 0.9, loadout: false };
 
 export const MODES: Record<GameModeId, GameMode> = {
   classic: { ...arena, royale: true, respawns: false, hasTarget: false, endless: true, teams: true, id: "classic", name: "Classic royale", summary: "Jump from the plane, find weapons and stay inside the closing zone. Alone, in pairs or as a squad. The last team standing wins.", duration: 25, target: 0 },
-  tdm: { ...arena, teams: true, id: "tdm", name: "Team deathmatch", summary: "Two teams, each with a base. You come back a few seconds after every death. The higher score wins.", target: 30 },
+  tdm: { ...arena, teams: true, loadout: true, id: "tdm", name: "Team deathmatch", summary: "Two teams, each with a base. Choose your weapons before it starts, and again after any death. The higher score wins.", target: 30 },
   hold: { ...arena, teams: true, id: "hold", name: "Hold the zone", summary: "Two teams fight over a marked spot in a small town. It moves every minute. Every second your team holds it alone is a point.", duration: 15, target: 100 },
   gungame: { ...arena, id: "gungame", name: "Gun game", summary: "Every kill hands you the next weapon. The first player to finish the list wins.", hasTarget: false, endless: true, duration: 0, target: 0 },
-  sniper: { ...arena, id: "sniper", name: "Snipers only", summary: "Sniper rifles and nothing else, on a long open map with lookouts. Most kills wins.", target: 15 },
+  sniper: { ...arena, id: "sniper", name: "Snipers only", summary: "Sniper rifles and nothing else, on a long map with lookouts, ruins and tall grass to hide in. Most kills wins.", target: 15 },
   survival: { ...arena, id: "survival", name: "Survival", summary: "Everyone alone on a small map. You come straight back after every death with a new weapon. Most kills when time runs out wins.", target: 0 },
 };
 
@@ -103,6 +105,15 @@ export function mergeSettings(cur: MatchSettings, raw: unknown): MatchSettings {
 
 /** Guns that can turn up in a mode. */
 export const allowedGuns = (s: { mode: string }): GunId[] => (s.mode === "sniper" ? GUNS.filter((g) => WEAPONS[g].cls === "sniper") : GUNS);
+
+/** Main gun and sidearm for the modes where players choose. */
+export type Loadout = [GunId, GunId];
+export const SIDEARMS = GUNS.filter((g) => WEAPONS[g].cls === "pistol");
+export const MAIN_GUNS = GUNS.filter((g) => WEAPONS[g].cls !== "pistol");
+export const FIRST_LOADOUT: Loadout = ["rifle", "pistol"];
+/** A choice that came over the network, or null when it is not one. */
+export const cleanLoadout = (raw: unknown): Loadout | null =>
+  Array.isArray(raw) && raw.length === 2 && MAIN_GUNS.includes(raw[0]) && SIDEARMS.includes(raw[1]) ? [raw[0], raw[1]] : null;
 
 /** Whether something carried can be put down. Where the mode hands out the guns, they stay with the player. */
 export const mayDrop = (mode: string, what: string) => !(what.startsWith("slot") && (mode === "gungame" || mode === "sniper"));

@@ -179,9 +179,11 @@ class Session implements NetEvents {
       this.pending = []; this.acc = 0; this.deathAt = 0; this.reloadEnd = this.healEnd = 0; this.lastShot = -1e9; this.err = { x: 0, y: 0, z: 0 };
       this.nades = []; this.booms = []; this.busyEnd = 0; this.busyKind = "";
       if (s.phase === "countdown") { this.snaps.clear(); this.cars.clear(); this.crates.clear(); this.dropsSeen = 0; }
-      input.begin();
-      g.set({ result: null, dead: null, feed: [], screen: "lobby", mapOpen: false, bag: false, board: false, paused: !input.locked, hurt: null, hit: null });
+      const choose = s.phase === "countdown" && MODES[s.mode].loadout;
+      input.begin(choose);
+      g.set({ result: null, dead: null, feed: [], screen: "lobby", mapOpen: false, kitOpen: choose, bag: false, board: false, paused: !input.locked, hurt: null, hit: null });
     }
+    else if (s.phase === "playing") g.set({ kitOpen: false });
     if (s.phase === "lobby") { g.set({ inv: null }); input.unlock(); }
   }
 
@@ -362,14 +364,14 @@ class Session implements NetEvents {
     this.prev = { ...this.cur };
     this.pending = []; this.acc = 0; this.err = { x: 0, y: 0, z: 0 }; this.deathAt = 0; this.reloadEnd = this.healEnd = 0; this.lastShot = -1e9;
     input.yaw = m.yaw; input.pitch = 0; input.aim = false; input.stand();
-    useGame.getState().set({ dead: null, hurt: null });
+    useGame.getState().set({ dead: null, hurt: null, kitOpen: false });
     sfx.swap();
   }
   result(m: ResultMsg) {
     this.emotes.clear();
     if (m.winnerId === net.id || (m.team >= 0 && net.state?.players.get(net.id)?.team === m.team)) sfx.victory();
     // Let the last shot land on screen before the scoreboard covers it.
-    this.resultTimer = setTimeout(() => { useGame.getState().set({ result: m, paused: false, mapOpen: false }); input.unlock(); }, 2800);
+    this.resultTimer = setTimeout(() => { useGame.getState().set({ result: m, paused: false, mapOpen: false, kitOpen: false }); input.unlock(); }, 2800);
   }
   picked(m: PickedMsg) {
     const g = useGame.getState();

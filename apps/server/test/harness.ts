@@ -42,6 +42,8 @@ export class Bot {
   left: number | null = null;
   seq = 0;
   private shot = 0;
+  /** takes the weapons it has as soon as it may choose, so nobody waits for it */
+  quick = true;
   private held = 0;
   private near = Infinity;
   private detour = { until: 0, turn: 0 };
@@ -63,6 +65,7 @@ export class Bot {
     r.onMessage("emote", (m) => this.emotes.push(m));
     r.onMessage("help", () => {});
     r.onMessage("pong", () => {});
+    r.onStateChange((s: any) => { if (s.phase === "countdown" && this.quick && s.mode === "tdm" && this.me?.inMatch && !this.me.ready) r.send("kitReady"); });
     r.onLeave((c) => (this.left = c));
     return this;
   }

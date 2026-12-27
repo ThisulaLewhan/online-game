@@ -86,6 +86,8 @@ export class World {
   private off: Uint8Array;
   /** the box of each door while it is shut, and the first box of an open one: they follow in the order of the doors */
   private doorBox: Int32Array; private leaf0: number;
+  /** doors whose open leaf would close off the way on either side: theirs can be walked through */
+  private slack = new Set<number>();
   readonly doors: Uint8Array;
   /** the boxes of each light wooden thing, and which of those a vehicle has broken */
   private weakBoxes = new Map<number, number[]>();
@@ -117,6 +119,7 @@ export class World {
     };
     // Cells are padded by the player radius so a lookup of one cell is enough when moving.
     this.boxes.forEach((b, i) => {
+      if (b.leaf !== undefined) { const d = map.doors[b.leaf], r = d.w * 1.5 + PLAYER_RADIUS + 0.2; put(bc, i, d.x, d.z, r, r); return; }
       const ex = Math.abs(b.c) * b.hx + Math.abs(b.s) * b.hz, ez = Math.abs(b.s) * b.hx + Math.abs(b.c) * b.hz;
       put(bc, i, b.x, b.z, ex + PLAYER_RADIUS + 0.1, ez + PLAYER_RADIUS + 0.1);
     });
@@ -128,6 +131,33 @@ export class World {
     const hide = (x: number, z: number, r: number, from: number) => { const k = this.cell(x, z), l = this.cover.get(k); if (l) l.push([x, z, r, from]); else this.cover.set(k, [[x, z, r, from]]); };
     for (const b of map.bushes) hide(b.x, b.z, b.scale * 0.95, 0.7);
     for (const t of map.tall) hide(t.x, t.z, 1, 1.5);
+    this.hangDoors();
+  }
+  /** Has every door open to the side where its leaf leaves room to walk past, so that furniture and leaf never close a room off together. */
+  private hangDoors() {
+    const { doors } = this.map;
+    for (const k of this.doorBox) if (k >= 0) this.off[k] = 1;
+    // The second round looks at every door again with all the others open as well.
+    for (let round = 0; round < 2; round++) doors.forEach((d, i) => {
+      // Nobody walks into a cupboard.
+      if (d.w < 1.1 || this.slack.has(i)) return;
+      const c = Math.cos(d.yaw), s = Math.sin(d.yaw), k = this.leaf0 + i, free = (swing: 1 | -1) => {
+        this.boxes[k] = openLeaf({ ...d, swing }, i);
+        for (const u of [0.1, 0, 0.2, 0.28, -0.12]) {
+          let v = 0;
+          while (v < d.w + 0.5) { const z = -swing * v; if (this.blocked(d.x + u * c + z * s, d.z - u * s + z * c, PLAYER_RADIUS, d.y + STEP_HEIGHT, d.y + STAND_HEIGHT - 0.1)) break; v += 0.15; }
+          if (v >= d.w + 0.5) return true;
+        }
+        return false;
+      };
+      this.off[k] = 0;
+      if (free(d.swing)) return;
+      const other = d.swing === 1 ? -1 : 1;
+      if (!round && free(other)) { d.swing = other; return; }
+      this.boxes[k] = openLeaf(d, i); this.slack.add(i); this.off[k] = 1;
+    });
+    this.off.fill(1, this.leaf0);
+    for (const k of this.doorBox) if (k >= 0) this.off[k] = 0;
   }
 
   /** The same map with doors and vehicles of its own. */
@@ -137,7 +167,9 @@ export class World {
       stampB: new Int32Array(this.boxes.length), stampC: new Int32Array(this.cyls.length), stamp: 0, off: new Uint8Array(this.boxes.length).fill(1, this.leaf0), doors: new Uint8Array(this.map.doors.length), broken: new Set<number>(), news: [], movers: [], skip: null,
     });
   }
-  setDoor(i: number, state: number) { if (this.doors[i] === state || !(i in this.doors)) return; this.doors[i] = state; this.off[this.doorBox[i]] = state === DOOR.SHUT ? 0 : 1; this.off[this.leaf0 + i] = state === DOOR.OPEN ? 0 : 1; }
+  setDoor(i: number, state: number) { if (this.doors[i] === state || !(i in this.doors)) return; this.doors[i] = state; this.off[this.doorBox[i]] = state === DOOR.SHUT ? 0 : 1; this.off[this.leaf0 + i] = state === DOOR.OPEN && !this.slack.has(i) ? 0 : 1; }
+  /** Whether the open leaf of a door stops anybody. */
+  leafSolid(i: number) { return !this.slack.has(i); }
   /** The door the last ray ended on, shut or open, or -1. */
   hitDoor() { const b = this.hitBox >= 0 ? this.boxes[this.hitBox] : null; return b?.door ?? b?.leaf ?? -1; }
   /** Breaks a light wooden thing, or puts it back up. */

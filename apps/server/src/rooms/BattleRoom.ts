@@ -1,7 +1,7 @@
 import { Room, ServerError, type Client } from "@colyseus/core";
 import {
-  AMMO, BLEED_PER_S, BOOMS, BTN, CAN_FUEL, CAN_HP, COUNTDOWN_MS, DOOR, DOOR_HP, DOWN_HP, DROPPED_MS, HEAL_AMOUNT, HEAL_MS, HOLD_MS, HOLD_RADIUS, LEAVE_KICKED, LOAD_GRACE_MS, LOBBY_RECONNECT_S, LONGEST_MATCH_MS, MATCH_RECONNECT_S, MAX_HP,
-  MAX_PLAYERS, MAX_REWIND_MS, MODE, MODES, PATCH_MS, REFUEL_MS, RESTOCK_MS, REVIVE_HP, REVIVE_MS, REVIVE_RANGE, RIDE_RANGE, SERVER_ERR, SMOKE_MS, SPAWN_SAFE_MS, STEP_DT, SUNK, THROWS, TEAM_NAMES, TICK_HZ, WEAPONS, ZONE_STAGES, allowedGuns, blastAt, byRank, canReach, canUseDoor, cleanNickname, damageAt, driveSpeed, exposure, heightOf, nadeStep, throwFrom, zonePace,
+  AMMO, BLEED_PER_S, BOOMS, BTN, CAN_FUEL, CAN_HP, COUNTDOWN_MS, DOOR, DOOR_HP, DOWN_HP, DROPPED_MS, HEAL_AMOUNT, HEAL_MS, HOLD_MS, HOLD_RADIUS, LEAVE_KICKED, LOADOUT_MS, LOAD_GRACE_MS, LOBBY_RECONNECT_S, LONGEST_MATCH_MS, MATCH_RECONNECT_S, MAX_HP,
+  MAX_PLAYERS, MAX_REWIND_MS, MODE, MODES, PATCH_MS, READY_MS, REFUEL_MS, RESTOCK_MS, REVIVE_HP, REVIVE_MS, REVIVE_RANGE, RIDE_RANGE, SERVER_ERR, SMOKE_MS, SPAWN_SAFE_MS, STEP_DT, SUNK, THROWS, TEAM_NAMES, TICK_HZ, WEAPONS, ZONE_STAGES, allowedGuns, blastAt, byRank, canReach, canUseDoor, cleanLoadout, cleanNickname, damageAt, driveSpeed, exposure, heightOf, nadeStep, throwFrom, zonePace,
   CRATE, DROP_FALL_MS, DROP_LEAD_MS, DROWN_DPS, EMOTES, ZONE_REVEAL, crateBox, dropSeconds, planDrops, flightAt, heatNow, heatUp, nextTeam, planFlight, seatTeam, teamGap, fallDamage, goalOf, getWorld, mapKey, LADDER, RESPAWN_S, mayDrop, rulesOf, isAmmo, isWeapon, makeRng, mergeSettings, pelletDirs, planZones, shotOrigin, spreadFor, zoneAt,
   type AckMsg, type BoomKind, type BoomMsg, type DropWhat, type FireMsg, type KillCause, type Nade, type NadeMsg, type ThrowMsg, type UseMsg, type GameModeId, type GunId, type KillMsg, type MapId, type MapSize, type MatchSettings, type Phase, type ResultMsg, type ResultRow, type ShotMsg, type SpawnMsg, type World, type ZoneCircle,
 } from "@dropzone/shared";
@@ -90,7 +90,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     return true;
   }
 
-  onJoin(client: Client, options: { nickname?: string; woman?: unknown }) {
+  onJoin(client: Client, options: { nickname?: string; woman?: unknown; kit?: unknown }) {
     // Checked again: several people can pass onAuth before the first of them lands here.
     this.onAuth();
     const p = new PlayerState();
@@ -102,7 +102,9 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     p.team = this.openTeam();
     this.state.players.set(client.sessionId, p);
     this.combatants.set(client.sessionId, new Combatant(client, p));
-    this.combatants.get(client.sessionId)!.loadSince = this.now;
+    const c = this.combatants.get(client.sessionId)!;
+    c.loadSince = this.now;
+    c.kit = cleanLoadout(options?.kit) ?? c.kit;
     if (!this.state.hostId) this.state.hostId = client.sessionId;
   }
 
@@ -112,6 +114,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     p.connected = false;
     p.ready = false;
     this.passHost(client.sessionId);
+    this.hasten();
     this.allowReconnection(client, this.phase === "lobby" ? LOBBY_RECONNECT_S : MATCH_RECONNECT_S);
   }
 
@@ -136,6 +139,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     this.state.players.delete(client.sessionId);
     this.passHost(client.sessionId);
     if (live) this.checkOpponents();
+    this.hasten();
   }
 
   onDispose() { releaseCode(this.roomId); }
@@ -193,6 +197,18 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     this.onMessage("woman", (client, v: unknown) => {
       const p = this.state.players.get(client.sessionId);
       if (p && this.phase === "lobby" && typeof v === "boolean") p.woman = v;
+    });
+    // Weapons for the modes that let players choose: worn at once before the start, from the next life on after it.
+    this.onMessage("kit", (client, m: unknown) => {
+      const c = this.combatants.get(client.sessionId), kit = cleanLoadout(m);
+      if (!c || !kit) return;
+      c.kit = kit;
+      if (this.phase === "countdown" && this.mode.loadout && c.state.alive) this.equip(c);
+    });
+    this.onMessage("kitReady", (client) => {
+      const p = this.state.players.get(client.sessionId);
+      if (!p?.inMatch || this.phase !== "countdown" || !this.mode.loadout) return;
+      p.ready = true; this.hasten();
     });
     this.onMessage("team", (client, t: number) => {
       const p = this.state.players.get(client.sessionId);
@@ -509,7 +525,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     const s = this.state, mode = this.mode;
     const rng = (this.rng = makeRng((Math.random() * 2 ** 32) >>> 0));
     s.phase = "countdown";
-    s.startAt = this.now + COUNTDOWN_MS;
+    s.startAt = this.now + (mode.loadout ? LOADOUT_MS : COUNTDOWN_MS);
     const world = (this.room = getWorld(s.map as MapId, s.size as MapSize).fork());
     this.zones = planZones(rng, world.map.radius, (x, z) => world.map.height(x, z) > 1 && world.clear(x, z, 0.6, world.map.height(x, z) + 0.4, world.map.height(x, z) + 1.6));
     this.garage = new Garage(s, world);
@@ -545,9 +561,22 @@ export class BattleRoom extends Room<{ state: RoomState }> {
       if (!mode.royale) { this.enterArena(c, false); return; }
       c.spawn(seat.x, seat.y, seat.z, seat.yaw, MODE.PLANE);
     });
+    // From here on, being ready means having chosen weapons.
+    if (mode.loadout) for (const p of s.players.values()) p.ready = false;
     this.solo = list.length === 1;
     s.alive = list.length;
     this.publishZone();
+  }
+
+  /** Nobody waits for the rest of the time to choose weapons once everybody here has done it. */
+  private hasten() {
+    const s = this.state, soon = this.now + READY_MS;
+    if (this.phase !== "countdown" || !this.mode.loadout || s.startAt <= soon) return;
+    const here = [...s.players.values()].filter((p) => p.inMatch && p.connected);
+    if (!here.length || here.some((p) => !p.ready)) return;
+    if (s.endAt) s.endAt += soon - s.startAt;
+    s.startAt = soon;
+    for (const c of this.combatants.values()) c.safeUntil = soon + SPAWN_SAFE_MS;
   }
 
   /** Out of the door, with some of the plane's speed. */
@@ -587,6 +616,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     for (const k of Object.keys(AMMO)) if (isAmmo(k)) inv.ammo[k] = AMMO[k].max;
     if (mode === "gungame") give(0, this.ladder[Math.min(c.state.score, this.ladder.length - 1)]);
     else if (mode === "sniper") this.guns.forEach((g, i) => i < 2 && give(i as 0 | 1, g));
+    else if (this.mode.loadout) { give(0, c.kit[0]); give(1, c.kit[1]); inv.active = 0; inv.frags = 1; inv.smokes = 1; }
     else {
       // A different main gun every life, and a sidearm.
       const g = this.pick(this.guns.filter((q) => WEAPONS[q].cls !== "pistol" && q !== c.lastGun));

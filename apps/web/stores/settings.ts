@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { FIRST_LOADOUT, type Loadout } from "@dropzone/shared";
 import { isTouch } from "@/lib/device";
 
 export type Quality = "low" | "medium" | "high";
@@ -7,6 +8,8 @@ export interface Settings {
   nickname: string;
   /** plays as a woman instead of a man; chosen in the lobby */
   woman: boolean;
+  /** main gun and sidearm for the modes that let players choose */
+  kit: Loadout;
   sensitivity: number;
   aimSensitivity: number;
   /** look speed through scopes of 2x and more, on top of the reduction for their zoom */
@@ -38,7 +41,7 @@ export interface Settings {
 export const useSettings = create<Settings & { set: (p: Partial<Settings>) => void }>()(
   persist(
     (set) => ({
-      nickname: "", woman: false, sensitivity: 1, aimSensitivity: 0.7, scopeSensitivity: 1, sightView: "sight", wheel: "up", aimHold: false, haptics: true, touchSensitivity: 1, mobileFps: 60, invertY: false, aimAssist: true, autoScope: false, quality: null, adaptive: true, volume: 0.7, music: 0.6, muted: false, showFps: false,
+      nickname: "", woman: false, kit: FIRST_LOADOUT, sensitivity: 1, aimSensitivity: 0.7, scopeSensitivity: 1, sightView: "sight", wheel: "up", aimHold: false, haptics: true, touchSensitivity: 1, mobileFps: 60, invertY: false, aimAssist: true, autoScope: false, quality: null, adaptive: true, volume: 0.7, music: 0.6, muted: false, showFps: false,
       set: (p) => set(p),
     }),
     { name: "dropzone-settings" },

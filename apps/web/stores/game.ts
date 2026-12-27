@@ -79,6 +79,8 @@ interface GameStore {
   result: ResultMsg | null;
   paused: boolean;
   mapOpen: boolean;
+  /** choosing weapons */
+  kitOpen: boolean;
   /** what the player carries, with a way to drop it */
   /** places marked on the map, by player */
   pins: Record<string, { x: number; z: number }>;
@@ -103,7 +105,7 @@ export const nextKey = () => key++;
 
 export const useGame = create<GameStore>()((set, get) => ({
   screen: "menu", back: "menu", loaded: 0, worldReady: false, mapReady: null, mapLoading: null, busy: null, error: null, invite: null, me: null, lobby: null, link: "ok",
-  hud: EMPTY_HUD, inv: null, feed: [], toasts: [], taken: [], result: null, paused: false, mapOpen: false, pins: {}, bag: false, board: false, dead: null, hit: null, hurt: null,
+  hud: EMPTY_HUD, inv: null, feed: [], toasts: [], taken: [], result: null, paused: false, mapOpen: false, kitOpen: false, pins: {}, bag: false, board: false, dead: null, hit: null, hurt: null,
   set: (p) => set(p),
   go: (screen) => {
     const cur = get().screen;

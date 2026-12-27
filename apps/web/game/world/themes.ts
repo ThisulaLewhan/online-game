@@ -98,7 +98,7 @@ const ARENAS: Record<ArenaId, Theme> = {
   ruins: { ...ROYALE.valley, stage: { x: -16, z: 4, yaw: 0 }, view: { x: 0, z: 0, r: 64, y: 32, look: 0 } },
   library: { ...ROYALE.island, fill: 3.2, exposure: 1.35, beach: 1.6, stage: { x: 0, z: 4.6, yaw: Math.PI }, view: { x: 0, z: 0, r: 58, y: 30, look: 2 } },
   town: { ...ROYALE.island, sun: [0.55, 0.46, 0.4], sunColor: "#ffdcae", beach: 1.6, stage: { x: -5, z: -4, yaw: -2.2 }, view: { x: 0, z: 0, r: 72, y: 36, look: 0 } },
-  range: { ...ROYALE.desert, stage: { x: -30, z: 2, yaw: -1.57 }, view: { x: 0, z: 0, r: 104, y: 40, look: 0 } },
+  range: { ...ROYALE.desert, stage: { x: -24, z: -6, yaw: 0.8 }, view: { x: 0, z: 0, r: 104, y: 40, look: 0 } },
 };
 export const THEMES: Record<MapId, Theme> = { ...ROYALE, ...ARENAS };
 
@@ -115,21 +115,23 @@ export function themeOf(map: GameMap): Theme {
 /** The spot nearest to the planned one where the lobby squad and the camera in front of it have nothing in their way. */
 export function clearStage(world: World, stage: Theme["stage"]): Theme["stage"] {
   const { yaw } = stage, fx = -Math.sin(yaw), fz = -Math.cos(yaw), rx = Math.cos(yaw), rz = -Math.sin(yaw);
-  const open = (x: number, z: number) => {
+  const open = (x: number, z: number, bushes: boolean) => {
     const y = world.map.height(x, z);
     if (y < 1) return false;
     for (let out = -4.7; out <= 7; out += 1.3) for (let side = -3.2; side <= 3.2; side += 1.6) {
       const px = x + fx * out + rx * side, pz = z + fz * out + rz * side;
       if (Math.abs(world.map.height(px, pz) - y) > 0.55 || !world.clear(px, pz, 0.8, y + 0.65, y + 2.4)) return false;
     }
-    // Nobody wants to stand up to the chest in grass there.
-    return !world.map.tall.some((t) => Math.hypot(t.x - x - fx * 1.5, t.z - z - fz * 1.5) < 4.5);
+    // Nobody wants to stand up to the chest in grass or in a bush there.
+    const near = (t: { x: number; z: number }) => Math.hypot(t.x - x - fx * 1.5, t.z - z - fz * 1.5) < 4.5;
+    return !world.map.tall.some(near) && (bushes || !world.map.bushes.some(near));
   };
   // Indoors the place was picked by hand.
   if (world.map.id === "library") return stage;
-  for (let d = 0; d <= 60; d += 2) for (let i = 0, n = d ? 12 : 1; i < n; i++) {
+  // Where every open place has a bush, one with a bush has to do.
+  for (const bushes of [false, true]) for (let d = 0; d <= 60; d += 2) for (let i = 0, n = d ? 12 : 1; i < n; i++) {
     const a = (i / n) * Math.PI * 2, x = stage.x + Math.cos(a) * d, z = stage.z + Math.sin(a) * d;
-    if (open(x, z)) return { x, z, yaw };
+    if (open(x, z, bushes)) return { x, z, yaw };
   }
   return stage;
 }

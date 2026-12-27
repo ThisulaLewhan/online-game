@@ -16,6 +16,7 @@ import { TEAM_COLORS } from "../screens/MatchSetup";
 import { BackBtn, Btn, FullscreenBtn, TurnPhone, clock } from "../ui";
 import { Icon } from "./icons";
 import { ItemImage, PickupCard, Taken } from "./items";
+import LoadoutPanel from "./LoadoutPanel";
 import MapView, { FullMap } from "./MapView";
 import { Board, Leaderboard, Progress } from "./Scores";
 import { Dot, Scope } from "./Scope";
@@ -28,7 +29,7 @@ export default function Hud() {
   const inv = useGame((s) => s.inv);
   const phase = useGame((s) => s.lobby?.phase);
   const dead = useGame((s) => s.dead);
-  const mapOpen = useGame((s) => s.mapOpen);
+  const mapOpen = useGame((s) => s.mapOpen), kitOpen = useGame((s) => s.kitOpen), crew = useGame((s) => s.lobby?.players);
   const showFps = useSettings((s) => s.showFps);
   const touch = useTouch(), portrait = usePortrait();
   const board = useGame((s) => s.board), bag = useGame((s) => s.bag);
@@ -98,10 +99,12 @@ export default function Hud() {
       <HitMark />
       <Hurt />
 
-      {phase === "countdown" && (
-        <div className="absolute inset-x-0 top-[30%] text-center">
-          <p className="text-2xl font-semibold touch:px-6 touch:text-lg">{royale ? "Get ready to jump. Open the map to pick a place" : mode.summary}</p>
+      {phase === "countdown" && !kitOpen && (
+        <div className={`absolute inset-x-0 text-center ${mode.loadout ? "top-[22%]" : "top-[30%]"}`}>
+          {!mode.loadout && <p className="text-2xl font-semibold touch:px-6 touch:text-lg">{royale ? "Get ready to jump. Open the map to pick a place" : mode.summary}</p>}
           <p className="font-stencil text-[10rem] leading-none touch:text-8xl">{Math.max(1, Math.ceil(hud.zoneTime))}</p>
+          {mode.loadout && crew && <p className="text-xl font-semibold touch:text-base" data-testid="chosen">{crew.filter((p) => p.ready).length} of {crew.length} ready</p>}
+          {mode.loadout && <ChangeWeapons touch={touch} className="mt-3 touch:mt-2" />}
         </div>
       )}
       {phase === "playing" && alive && hud.safe && <p className="absolute inset-x-0 top-[60%] text-center text-xl font-semibold touch:text-base" data-testid="safe">Protected until you shoot</p>}
@@ -162,13 +165,25 @@ export default function Hud() {
           <p className="font-stencil text-7xl leading-none touch:text-5xl">ELIMINATED</p>
           <p className="mt-2 text-2xl font-semibold touch:text-lg">{dead.weapon === "zone" ? "The zone got you" : dead.weapon === "fall" ? "You fell" : dead.weapon === "bleed" ? "Nobody reached you in time" : dead.weapon === "water" ? "You drowned" : dead.by ? (dead.weapon === "crash" ? `${dead.by} ran you over` : `${dead.by} got you with ${causeName(dead.weapon)}`) : dead.weapon === "crash" ? "You crashed" : `You were caught by ${causeName(dead.weapon)}`}. {dead.place > 0 && <>You placed {ordinal(dead.place)}.</>}</p>
           {dead.back && phase === "playing" && <p className="mt-6 text-3xl font-semibold tabular-nums touch:mt-2 touch:text-xl" data-testid="back">Back in {Math.max(1, Math.ceil(hud.back))}</p>}
+          {dead.back && phase === "playing" && mode.loadout && <ChangeWeapons touch={touch} className="mt-4 touch:mt-2" />}
           {hud.watching && !dead.back && phase === "playing" && <p className="mt-6 text-xl touch:mt-2 touch:text-lg">Watching <b>{hud.watching}</b>.{!touch && " Press A or D to switch."}</p>}
         </div>
       )}
       {board && !royale && !mapOpen && <Board hud={hud} />}
       {bag && alive && !mapOpen && inv && <Bag inv={inv} hud={hud} touch={touch} />}
       {mapOpen && <FullMap touch={touch} />}
+      {kitOpen && <LoadoutPanel start={phase === "countdown" ? hud.zoneTime : null} back={dead?.back ? hud.back : null} touch={touch} />}
       <Pause touch={touch} />
+    </div>
+  );
+}
+
+/** Opens the choice of weapons: a button for a thumb, a key while the mouse belongs to the game. */
+function ChangeWeapons({ touch, className }: { touch: boolean; className: string }) {
+  return (
+    <div className={`flex justify-center ${className}`}>
+      {touch ? <button type="button" className="pointer-events-auto h-12 bg-bone px-5 text-lg font-bold text-ink [text-shadow:none] active:bg-ember" onClick={() => useGame.getState().set({ kitOpen: true })}>Change weapons</button>
+        : <p className="flex items-stretch bg-ink/80 text-xl font-semibold"><kbd className="flex w-10 items-center justify-center bg-bone py-1.5 font-bold text-ink [text-shadow:none]">L</kbd><span className="px-4 py-1.5">Change weapons</span></p>}
     </div>
   );
 }
@@ -391,7 +406,7 @@ function KillFeed() {
 }
 
 function Pause({ touch }: { touch: boolean }) {
-  const paused = useGame((s) => s.paused);
+  const paused = useGame((s) => s.paused), loadout = useGame((s) => !!s.lobby && rulesOf(s.lobby).loadout);
   const [settings, setSettings] = useState(false);
   const [sure, setSure] = useState(false);
   useEffect(() => { if (!paused) { setSettings(false); setSure(false); } }, [paused]);
@@ -407,6 +422,7 @@ function Pause({ touch }: { touch: boolean }) {
           <>
             <Btn main className="h-14 w-full text-2xl" onClick={() => input.lock()}>{touch ? "Resume" : "Click to play"}</Btn>
             <p className="pb-2 text-ash">The match keeps running while this is open.</p>
+            {touch && loadout && <Btn className="w-full" onClick={() => { input.lock(); useGame.getState().set({ kitOpen: true }); }}>Change weapons</Btn>}
             <Btn className="w-full" onClick={() => setSettings(true)}>Settings</Btn>
             <FullscreenBtn className="w-full" />
             {sure ? <Btn className="w-full !border-blood !bg-blood" onClick={() => void net.leave()}>Leave for good? You will be eliminated</Btn> : <Btn className="w-full" onClick={() => setSure(true)}>Leave match</Btn>}

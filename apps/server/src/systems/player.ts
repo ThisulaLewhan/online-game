@@ -1,5 +1,6 @@
 import type { Client } from "@colyseus/core";
 import {
+  FIRST_LOADOUT, type Loadout,
   AMMO, ARMOR_ABSORB, BTN, FLAG, HELMET_ABSORB, MAX_HP, MODE, STEP_HZ, TICK_HZ, WEAPONS, heightOf, lerp, newMoveState,
   type GunId, type KillCause, type InputTuple, type InvMsg, type MoveState, type WeaponDef, type World,
 } from "@dropzone/shared";
@@ -60,6 +61,8 @@ export class Combatant {
   loadSince = 0;
   /** main gun of the previous life, so the next one differs */
   lastGun: GunId | null = null;
+  /** the guns this player wants where the mode lets them choose */
+  kit: Loadout = FIRST_LOADOUT;
   /** things this player put down, which are not picked up again by themselves */
   shun = new Set<string>();
   invDirty = true;
