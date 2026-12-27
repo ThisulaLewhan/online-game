@@ -68,7 +68,7 @@ export class Post {
 
   constructor(private gl: THREE.WebGLRenderer, rich: boolean, samples: number) {
     this.rich = rich;
-    this.main = new THREE.WebGLRenderTarget(4, 4, { ...hdr, depthBuffer: true, stencilBuffer: true, samples });
+    this.main = new THREE.WebGLRenderTarget(4, 4, { ...hdr, depthBuffer: true, stencilBuffer: true, samples, resolveStencilBuffer: false });
     if (rich) this.main.depthTexture = new THREE.DepthTexture(4, 4, THREE.UnsignedInt248Type, undefined, undefined, undefined, undefined, undefined, undefined, THREE.DepthStencilFormat);
     const grey = { type: THREE.UnsignedByteType, format: THREE.RedFormat, depthBuffer: false } as const;
     this.ao = new THREE.WebGLRenderTarget(4, 4, grey); this.soft = new THREE.WebGLRenderTarget(4, 4, grey); this.rays = new THREE.WebGLRenderTarget(4, 4, grey);
@@ -101,6 +101,9 @@ export class Post {
   render(scene: THREE.Scene, cam: THREE.PerspectiveCamera) {
     this.resize();
     const { gl, main, mips } = this, texel = (v: THREE.Vector2, t: THREE.WebGLRenderTarget) => v.set(1 / t.width, 1 / t.height);
+    // Only the scene itself uses the stencil. Copying it out of the antialiased target takes longer than drawing the
+    // whole scene on Windows (Direct3D has no fast way), so it stays behind, and so does the depth when nobody reads it.
+    main.resolveDepthBuffer = this.rich;
     gl.setRenderTarget(main); gl.render(scene, cam); this.calls = gl.info.render.calls;
     // full-screen passes must not redraw the shadow map
     const auto = gl.shadowMap.autoUpdate; gl.shadowMap.autoUpdate = false;

@@ -2,13 +2,17 @@ import { type GameMap } from "@dropzone/shared";
 import { isTouch } from "@/lib/device";
 import { themeOf } from "@/game/world/themes";
 
-const cache = new Map<string, HTMLCanvasElement>();
+const cache = new Map<string, HTMLCanvasElement[]>();
 /** Colour of the open sea, past the edge of the drawing. */
 export const SEA = "rgb(36,72,92)";
 const hex = (tint: number, k: number, grey = 0) => { const m = ((tint >> 16) + ((tint >> 8) & 255) + (tint & 255)) / 3, f = (v: number) => Math.max(0, Math.min(255, Math.round((v + (m - v) * grey) * k))); return `rgb(${f(tint >> 16)},${f((tint >> 8) & 255)},${f(tint & 255)})`; };
 
-/** Relief picture of the whole map, drawn once from the same data the world is built from. */
-export function mapImage(map: GameMap) {
+/**
+ * Relief picture of the whole map, drawn once from the same data the world is built from. Comes in several sizes, each
+ * half the one before. Shrinking the large one well enough takes the browser longer than a frame, and the small map
+ * is redrawn many times a second, so it has to start from a picture that is already about the right size.
+ */
+export function mapImage(map: GameMap): HTMLCanvasElement[] {
   const have = cache.get(map.key);
   if (have) return have;
   const { chart, beach } = themeOf(map), { span, half, cell, n: N } = map.grid, touch = isTouch(), large = map.size === "L";
@@ -80,6 +84,11 @@ export function mapImage(map: GameMap) {
   c.lineCap = "butt"; for (const [col, w] of [["#26261f", 2.4], ["#d9d3bf", -1]] as const) for (const b of map.bridges) { c.strokeStyle = col; c.lineWidth = (b.w + w) * k; path([[b.ax, b.az], [b.bx, b.bz]]); }
   // Two maps are enough to keep: the one in play and the next.
   if (cache.size > 1) cache.delete(cache.keys().next().value!);
-  cache.set(map.key, cv);
-  return cv;
+  const sizes = [cv];
+  for (let s = S / 2; s >= 300; s /= 2) {
+    const less = document.createElement("canvas"); less.width = less.height = Math.round(s);
+    less.getContext("2d")!.drawImage(sizes[sizes.length - 1], 0, 0, less.width, less.height); sizes.push(less);
+  }
+  cache.set(map.key, sizes);
+  return sizes;
 }

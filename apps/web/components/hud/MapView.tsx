@@ -21,7 +21,7 @@ export default function MapView({ size, span, follow, look, className = "" }: { 
     if (!ready) return;
     const cv = ref.current!, c = cv.getContext("2d")!, dpr = Math.min(2, window.devicePixelRatio), S = size * dpr;
     cv.width = cv.height = S;
-    const map = session.world.map, img = mapImage(map);
+    const map = session.world.map, sizes = mapImage(map);
     const { half, span: whole } = map.grid;
     let raf = 0, last = 0;
     const draw = (t: number) => {
@@ -34,7 +34,9 @@ export default function MapView({ size, span, follow, look, className = "" }: { 
       if (!me.alive) { const w = [...s.players.values()].find((p) => p.name === watchName()); if (w) { x = w.x; z = w.z; } }
       const v = look?.current, zoom = v?.zoom ?? 1, cx = follow ? x : v?.x ?? 0, cz = follow ? z : v?.z ?? 0, k = (S / span) * zoom;
       const px = (v: number) => (v - cx) * k + S / 2, pz = (v: number) => (v - cz) * k + S / 2;
-      c.fillStyle = SEA; c.fillRect(0, 0, S, S); c.imageSmoothingQuality = "high";
+      c.fillStyle = SEA; c.fillRect(0, 0, S, S);
+      // the smallest picture that still has a pixel for every pixel shown
+      let img = sizes[0]; for (const i of sizes) if (i.width >= whole * k) img = i;
       c.drawImage(img, px(-half), pz(-half), whole * k, whole * k);
       // a square is 100 m, or 250 m on the large map seen as a whole
       const sq = !follow && whole > 1000 && zoom < 2.5 ? 250 : 100;

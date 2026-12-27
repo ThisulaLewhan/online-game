@@ -3,6 +3,7 @@ import {
   BREATH_S, BTN, DOOR, FLAG, HEAL_MS, MODE, PICKUP_RANGE, REVIVE_MS, REVIVE_RANGE, RIDE_RANGE, TEAM_NAMES, THROWS, VEHICLES, WEAPONS, canReach, canUseDoor, seatAt, byRank, clamp, goalOf, LADDER, MAPS, rulesOf, heightOf, lerp, pelletDirs, heatNow, heatUp, recoilOf, flightAt, shotOrigin, smoothstep, EMOTE_S, type ResultMsg, spreadFor, stanceOf, dialZoom, nextMark, turnDial, submerged, wrapAngle, zoomFov, WATER_LEVEL, isMapSize, mapKey, MAX_HP, SIGHTS,
   type DropWhat, type FireMsg, type MapId, type MapSize, type Phase, type SightId, type VehicleKind, type WeaponId,
 } from "@dropzone/shared";
+import { mapImage } from "@/components/hud/mapImage";
 import { net, type NetPlayer, type NetState } from "@/lib/net";
 import { EMPTY_HUD, useGame, type Hud, type Use } from "@/stores/game";
 import { isTouch } from "@/lib/device";
@@ -68,7 +69,7 @@ export class Engine {
 
   private camDist = 2.7; private camSide = 0.55; private stepY = 0; private punch = 0; private recoil = 0; private fov = FOV;
   private nextFire = 0; private shotSeq = 0; private dryAt = 0; private lastWeapon: WeaponId = "fists"; private reloadAsked = 0;
-  private hudAt = 0; private watch = ""; private frames = 0; private fpsAt = 0; private fps = 60; private slow = 0; private scale = 1; private lastCount = 9; private lastStage = "";
+  private hudAt = 0; private watch = ""; private frames = 0; private fpsAt = 0; private fps = 60; private slow = 0; private scale = 1; private best = 1; private raised = false; private lastCount = 9; private lastStage = "";
   /** heading of the vehicle last frame, to turn the view along with it */
   private rideYaw: number | null = null;
   /** auto scope: raised by the trigger, and whether a shot waits for the glass to come up */
@@ -196,6 +197,8 @@ export class Engine {
       if (this.dead) return false;
       this.building = null;
       g.set({ loaded: 1, mapReady: key, mapLoading: null });
+      // The picture for the small map, drawn while people are still in the lobby and not as the match begins.
+      setTimeout(() => { if (!this.dead && this.built?.key === key) mapImage(map); }, 900);
       return true;
     } catch (e) {
       this.building = null;
@@ -316,7 +319,7 @@ export class Engine {
     // Every map gets a fresh chance: what was too slow on the last one, or while this one was being prepared, does not count.
     const key = this.built?.key ?? "", moment = `${key} ${net.state?.phase}`;
     if (moment !== this.moment) {
-      if (!this.moment.startsWith(`${key} `)) { this.steady = false; if (this.scale !== 1) { this.scale = 1; setDpr(Math.min(this.q.dpr, window.devicePixelRatio)); } }
+      if (!this.moment.startsWith(`${key} `)) { this.steady = false; this.best = 1; this.raised = false; if (this.scale !== 1) { this.scale = 1; setDpr(Math.min(this.q.dpr, window.devicePixelRatio)); } }
       this.moment = moment; this.settling = 6; this.slow = 0;
     }
     if (this.settling > 0) { this.settling--; return; }
@@ -325,10 +328,15 @@ export class Engine {
     if (!cfg.adaptive) { if (this.scale !== 1) { this.scale = 1; setDpr(max); } return; }
     this.slow = this.fps < goal * 0.75 ? this.slow + 1 : this.fps > goal * 0.94 ? this.slow - 0.25 : this.slow * 0.5;
     if (this.slow >= 2 && this.post?.rich) { this.post.rich = false; this.slow = 0; }
-    else if (this.slow >= 2 && this.scale > 0.56) { this.scale -= 0.15; this.slow = 0; setDpr(max * this.scale); }
+    // A blurry picture is only worth it for a machine that is far behind.
+    else if (this.slow >= 2 && this.scale > (this.fps < goal * 0.55 ? 0.56 : 0.71)) {
+      // Too much again right after going up: this is as sharp as it gets here, and going back and forth would show.
+      if (this.raised) this.best = this.scale - 0.15;
+      this.scale -= 0.15; this.raised = false; this.slow = 0; setDpr(max * this.scale);
+    }
     // A phone that is still behind, or has heated up, does better at an even 30 than an uneven 40.
     else if (this.slow >= 3 && isTouch()) { this.steady = true; this.slow = 0; }
-    else if (this.slow <= -4 && this.scale < 1) { this.scale = Math.min(1, this.scale + 0.15); this.slow = 0; setDpr(max * this.scale); }
+    else if (this.slow <= -4 && this.scale < this.best - 0.01) { this.scale = Math.min(1, this.scale + 0.15); this.raised = true; this.slow = 0; setDpr(max * this.scale); }
   }
 
   // ---------------------------------------------------------------- menu and lobby
