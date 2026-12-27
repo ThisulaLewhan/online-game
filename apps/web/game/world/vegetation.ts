@@ -209,18 +209,21 @@ export function makeVegetation(map: GameMap, tex: Textures, q: QualitySpec, them
     m.castShadow = m.receiveShadow = true; m.frustumCulled = false; group.add(m);
   }
 
-  let last = new V(1e9, 0, 0), fwd = new V();
+  let last = new V(1e9, 0, 0), fwd = new V(), lastZoom = 1;
   const dir = new V();
   /** Re-sorts trees into near and far detail, dropping the ones behind the camera beyond shadow reach. */
-  const update = (cam: THREE.Camera, force = false) => {
+  const update = (cam: THREE.Camera, force = false, zoom = 1) => {
     cam.getWorldDirection(dir);
-    if (!force && cam.position.distanceToSquared(last) < 6 && dir.dot(fwd) > 0.985) return;
+    // Through a scope, distant trees in view need the detail of near ones.
+    zoom = zoom > 1.9 ? Math.min(6, Math.round(zoom)) : 1;
+    if (!force && zoom === lastZoom && cam.position.distanceToSquared(last) < 6 && dir.dot(fwd) > (zoom > 1 ? 0.9995 : 0.985)) return;
+    lastZoom = zoom;
     last.copy(cam.position); fwd.copy(dir);
     const near2 = q.treeNear * q.treeNear, count = [[0, 0], [0, 0], [0, 0]];
     for (let i = 0; i < N; i++) {
       const t = map.trees[i], dx = t.x - last.x, dz = t.z - last.z, d2 = dx * dx + dz * dz;
       if (d2 > 1600 && dx * dir.x + dz * dir.z < -Math.abs(dir.y) * 200 - 10) continue;
-      const lod = d2 < near2 ? 0 : 1, s = kinds[t.kind]![lod], j = count[t.kind][lod]++;
+      const lod = d2 < near2 || (zoom > 1 && d2 < near2 * zoom * zoom && (dx * dir.x + dz * dir.z) ** 2 > d2 * 0.93 && dx * dir.x + dz * dir.z > 0) ? 0 : 1, s = kinds[t.kind]![lod], j = count[t.kind][lod]++;
       s.leaves.setMatrixAt(j, M[i]); s.wood.setMatrixAt(j, M[i]); s.leaves.setColorAt(j, tint[i]);
     }
     kinds.forEach((k, a) => k?.forEach((s, b) => {

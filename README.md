@@ -62,6 +62,22 @@ Tall grass hides you lying down and bushes hide you crouching: opponents further
 
 Players have 150 health. A vest protects the body, a helmet the head, and both wear out. The server works out all damage.
 
+## Aiming and scopes
+
+| Sight | Zoom | Found on |
+| --- | --- | --- |
+| Iron sights | 1.35x | VK-47, shotguns, pistols, machine gun |
+| Red dot | 1.5x | Most guns except marksman and sniper rifles |
+| Holographic | 1.7x | Rifles, submachine guns, automatic shotgun, machine gun |
+| 2x | 2x | Rifles, Wasp 9, machine gun, marksman rifle |
+| 4x | 4x | KR-7, machine gun, marksman and sniper rifles |
+| 6x | 6x | Marksman and sniper rifles |
+| 8x | 8x | Sniper rifles |
+
+Turn the mouse wheel while aiming to change the sight, or press `Q` at any time. The game remembers the choice for each weapon. Settings can reverse the wheel or turn it off, set a separate sensitivity for scopes, and move the view for low-power sights back over the shoulder.
+
+Scopes of 4x and more sway slightly with breathing, less when crouched or lying down. Hold `Shift` while aiming to hold your breath for about four seconds. Shots always go where the reticle points. Sights change only your own view, never damage or accuracy, and other players see the weapon's standard sight.
+
 ## Phones and tablets
 
 The game picks touch controls and lighter graphics by itself when a finger is the main pointer.
@@ -71,11 +87,16 @@ The game picks touch controls and lighter graphics by itself when a finger is th
 | Left thumb | Move. Push up fully to sprint, further to keep running |
 | Drag anywhere else | Look around |
 | Bullets (right or left) | Shoot. Drag from the right one to track a target |
-| Crosshair | Aim on or off |
+| Crosshair | Aim on or off, or while held (Settings) |
+| Number or sight name | Change the sight while aiming |
+| Wave | Hold your breath in a scope of 4x or more |
+| Two arrows, circular arrow, cross | Switch weapon, reload, use a med kit |
 | Weapon boxes, Med box | Switch weapon, heal |
 | Down arrow, flat figure | Crouch, lie down. Tap again to get up |
 | Item card | Pick up the nearest item |
 | Small map | Open the full map |
+
+**Customize controls** in Settings, also reachable from the menu during a match, moves, resizes and fades every control and switches between right- and left-handed. A control dropped on the map, the weapon panel or another control slides to the nearest free place. Upright and sideways each keep their own layout. Layouts are saved on the device; Reset followed by Save brings back the defaults.
 
 Android Chrome goes full screen and landscape when you ready up. iPhone Safari does not allow either, so turn the phone yourself, and use Share, Add to Home Screen to lose the browser bars. The back gesture opens the menu instead of leaving the match.
 

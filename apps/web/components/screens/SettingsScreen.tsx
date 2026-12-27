@@ -1,9 +1,11 @@
 "use client";
 
+import { useState } from "react";
 import { useTouch } from "@/lib/device";
 import { useGame } from "@/stores/game";
 import { useSettings, type Quality } from "@/stores/settings";
-import { Choice, FullscreenBtn, Sheet } from "../ui";
+import { Btn, Choice, FullscreenBtn, Sheet } from "../ui";
+import ControlsEditor from "./ControlsEditor";
 
 function Slider({ label, value, min, max, step, onChange, show }: { label: string; value: number; min: number; max: number; step: number; onChange: (v: number) => void; show: (v: number) => string }) {
   return (
@@ -25,9 +27,17 @@ export function SettingsForm() {
   const s = useSettings();
   const touch = useTouch();
   const inMatch = useGame((g) => g.screen === "lobby" && g.lobby?.phase === "playing");
+  const [editing, setEditing] = useState(false);
   const pct = (v: number) => `${Math.round(v * 100)}%`;
   return (
     <div className="space-y-6">
+      {touch && (
+        <div>
+          <Btn className="w-full" onClick={() => setEditing(true)}>Customize controls</Btn>
+          <p className="mt-2 text-ash">Move, resize and fade the on-screen buttons, or switch to left-handed.</p>
+          {editing && <ControlsEditor onClose={() => setEditing(false)} />}
+        </div>
+      )}
       <div>
         <Choice<Quality> label="Graphics" value={s.quality ?? "medium"} options={[{ id: "low", name: "Low" }, { id: "medium", name: "Medium" }, { id: "high", name: "High" }]} onChange={(quality) => s.set({ quality })} />
         <p className="mt-2 text-ash">{inMatch ? "Changing this rebuilds the map and takes a few seconds. You can still be shot." : touch ? "Low is the coolest and longest-lasting. High adds shadows and more grass, and warms the phone up." : "Low removes short grass and shadows. Medium adds both, with bloom and colour grading. High adds contact shading, sun shafts and denser grass. Tall grass to hide in is the same on every setting."}</p>
@@ -39,6 +49,12 @@ export function SettingsForm() {
         ? <Slider label="Look sensitivity" value={s.touchSensitivity} min={0.3} max={3} step={0.05} show={(v) => v.toFixed(2)} onChange={(touchSensitivity) => s.set({ touchSensitivity })} />
         : <Slider label="Mouse sensitivity" value={s.sensitivity} min={0.2} max={3} step={0.05} show={(v) => v.toFixed(2)} onChange={(sensitivity) => s.set({ sensitivity })} />}
       <Slider label="Aiming sensitivity" value={s.aimSensitivity} min={0.2} max={2} step={0.05} show={(v) => v.toFixed(2)} onChange={(aimSensitivity) => s.set({ aimSensitivity })} />
+      <Slider label="Scope sensitivity, 2x and up" value={s.scopeSensitivity} min={0.3} max={2} step={0.05} show={(v) => v.toFixed(2)} onChange={(scopeSensitivity) => s.set({ scopeSensitivity })} />
+      <Choice<"sight" | "shoulder"> label="Aiming without a scope" value={s.sightView} options={[{ id: "sight", name: "Through the sight" }, { id: "shoulder", name: "Over the shoulder" }]} onChange={(sightView) => s.set({ sightView })} />
+      {touch
+        ? <Choice<"tap" | "hold"> label="Aim button" value={s.aimHold ? "hold" : "tap"} options={[{ id: "tap", name: "Tap on, tap off" }, { id: "hold", name: "While held" }]} onChange={(v) => s.set({ aimHold: v === "hold" })} />
+        : <Choice<"up" | "down" | "off"> label="Mouse wheel while aiming" value={s.wheel} options={[{ id: "up", name: "Up zooms in" }, { id: "down", name: "Down zooms in" }, { id: "off", name: "Off" }]} onChange={(wheel) => s.set({ wheel })} />}
+      {touch && <Toggle label="Vibrate on button presses" on={s.haptics} onChange={(haptics) => s.set({ haptics })} />}
       <Toggle label="Aim assist" on={s.aimAssist} onChange={(aimAssist) => s.set({ aimAssist })} />
       <Toggle label="Invert vertical look" on={s.invertY} onChange={(invertY) => s.set({ invertY })} />
       <Slider label="Volume" value={s.volume} min={0} max={1} step={0.02} show={pct} onChange={(volume) => s.set({ volume })} />

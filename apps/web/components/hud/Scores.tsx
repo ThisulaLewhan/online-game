@@ -10,7 +10,7 @@ export function Leaderboard({ hud, touch }: { hud: Hud; touch: boolean }) {
   const me = useGame((s) => s.me);
   const teams = MODES[hud.mode].teams;
   return (
-    <ol data-testid="ranks" className="w-56 bg-ink/60 py-1 touch:w-[7.4rem]">
+    <ol data-testid="ranks" className="w-56 bg-ink/60 py-1 touch:w-[min(7.4rem,calc(50vw-var(--sl)-232px))] tall:w-[7.4rem]">
       {hud.ranks.map((p, i) => (
         <li key={p.id} className={`flex items-center gap-2 px-3 text-lg leading-7 touch:gap-1 touch:px-1.5 touch:text-sm touch:leading-5 ${p.id === me ? "bg-bone/20 font-bold" : "font-medium"} ${p.alive ? "" : "opacity-55"}`}>
           {!touch && <span className="w-4 text-ash tabular-nums">{i + 1}</span>}
@@ -49,19 +49,6 @@ export function Board({ hud }: { hud: Hud }) {
           <tr key={p.id} className={p.id === me ? "bg-steel" : ""}><td className="px-4 py-1.5"><i className="mr-3 inline-block h-4 w-1.5" style={{ background: teams ? TEAM_COLORS[p.team] : SLOT_COLORS[p.slot] }} />{p.name}</td><td className="text-right tabular-nums">{p.score}</td><td className="text-right tabular-nums">{p.kills}</td><td className="pr-4 text-right tabular-nums">{p.deaths}</td></tr>
         ))}</tbody>
       </table>
-    </div>
-  );
-}
-
-/** Scope view: everything outside the glass is dark. */
-export function Scope({ hot }: { hot: boolean }) {
-  const col = hot ? "#e0402a" : "#0d0f0b";
-  return (
-    <div className="absolute inset-0" data-testid="scope" aria-hidden style={{ background: "radial-gradient(circle at center, transparent 0, transparent 39vmin, rgb(8 9 6 / 0.75) 41.5vmin, #080906 43vmin)" }}>
-      <svg className="absolute left-1/2 top-1/2 h-[84vmin] w-[84vmin] -translate-x-1/2 -translate-y-1/2" viewBox="-100 -100 200 200">
-        <g stroke={col} fill="none"><path strokeWidth="1.6" d="M-98 0H-34M34 0H98M0 98V34" /><path strokeWidth="0.45" d="M-34 0H-2M2 0H34M0 -98V-2M0 2V34" /><path strokeWidth="0.45" d="M-3 10H3M-2 18H2M-3 26H3M-20 -2V2M-10 -2V2M10 -2V2M20 -2V2" /></g>
-        <circle r="0.7" fill={col} />
-      </svg>
     </div>
   );
 }

@@ -97,6 +97,8 @@ class Sfx {
   }
   dry() { const c = this.ctx; if (c) this.click(this.dest(null, 0.5), c.currentTime, 2500, 0.6); }
   swap() { const c = this.ctx; if (!c) return; const d = this.dest(null, 0.45); this.burst(d, c.currentTime, 0.14, "bandpass", 700, 1500, 0.35, 0.8); this.click(d, c.currentTime + 0.12, 1700, 0.5); }
+  /** the click of a scope ring or sight */
+  dial() { const c = this.ctx; if (!c) return; const d = this.dest(null, 0.4), t = c.currentTime; this.click(d, t, 2900, 0.5); this.click(d, t + 0.045, 2100, 0.35); }
   pickup() { const c = this.ctx; if (!c) return; const d = this.dest(null, 0.5), t = c.currentTime; this.burst(d, t, 0.12, "bandpass", 600, 1300, 0.4, 0.8); this.click(d, t + 0.07, 1900, 0.5); }
   heal() { const c = this.ctx; if (!c) return; const d = this.dest(null, 0.4), t = c.currentTime; for (let i = 0; i < 4; i++) this.burst(d, t + i * 0.8, 0.35, "bandpass", 1900, 900, 0.24, 0.7); }
   hurt() { const c = this.ctx; if (!c) return; const d = this.dest(null, 0.7), t = c.currentTime; this.tone(d, t, 0.16, 170, 60, 0.9); this.burst(d, t, 0.09, "lowpass", 1100, 250, 0.7); }

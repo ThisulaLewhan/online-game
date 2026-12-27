@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  BTN, GUNS, MODE, MODES, World, allowedGuns, damageAt, defaultSettings, mergeSettings, ZONE_STAGES, buildMap, dropPoint, makeRng, newMoveState, pelletDirs, planZones, rayPlayer, MAPS, MAP_IDS, MAX_HP, getWorld, heightOf, stanceOf, FLAG, CROUCH_HEIGHT, WEAPONS, zoneAt, PLAYER_RADIUS, CELL, GRID_N, MAP_HALF,
+  SIGHTS, stepSight, zoomFov, BTN, GUNS, MODE, MODES, World, allowedGuns, damageAt, defaultSettings, mergeSettings, ZONE_STAGES, buildMap, dropPoint, makeRng, newMoveState, pelletDirs, planZones, rayPlayer, MAPS, MAP_IDS, MAX_HP, getWorld, heightOf, stanceOf, FLAG, CROUCH_HEIGHT, WEAPONS, zoneAt, PLAYER_RADIUS, CELL, GRID_N, MAP_HALF,
 } from "../src";
 
 const map = buildMap();
@@ -233,5 +233,24 @@ describe("weapons and modes", () => {
   it("ignores malformed settings", () => {
     const d = defaultSettings("ffa");
     for (const bad of [null, 5, "x", [], { mode: "toString" }, { duration: NaN }, { weapons: 1 << 9 }, { area: 7 }, { map: "toString" }, { map: 3 }]) expect(mergeSettings(d, bad)).toEqual(d);
+  });
+});
+
+describe("sights", () => {
+  it("gives every weapon a default that it can mount, ordered by zoom", () => {
+    for (const w of Object.values(WEAPONS)) {
+      expect(w.sights, w.id).toContain(w.sight);
+      const z = w.sights.map((s) => SIGHTS[s].zoom); expect(z, w.id).toEqual([...z].sort((a, b) => a - b));
+    }
+    for (const id of ["scout", "sniper"] as const) expect(WEAPONS[id].sights).toEqual(["x4", "x6", "x8"]);
+  });
+  it("magnifies by the number on the scope", () => {
+    const half = (deg: number) => Math.tan((deg * Math.PI) / 360);
+    for (const s of Object.values(SIGHTS)) expect(half(62) / half(zoomFov(62, s.zoom))).toBeCloseTo(s.zoom, 6);
+  });
+  it("stops at the ends, or goes round when asked to", () => {
+    const w = WEAPONS.sniper;
+    expect(stepSight(w, "x8", 1)).toBe("x8"); expect(stepSight(w, "x4", -1)).toBe("x4");
+    expect(stepSight(w, "x8", 1, true)).toBe("x4"); expect(stepSight(w, "x4", 1)).toBe("x6");
   });
 });

@@ -35,9 +35,38 @@ export interface WeaponDef {
   falloffMin: number;
   /** camera kick in radians per shot */
   kick: number;
-  aimFov: number;
-  /** aiming looks through a scope instead of over the shoulder */
-  scope?: boolean;
+  /** sights this weapon takes, weakest first. The player switches between them. */
+  sights: readonly SightId[];
+  /** the one it is found with */
+  sight: SightId;
+}
+
+export type SightId = "iron" | "reddot" | "holo" | "x2" | "x4" | "x6" | "x8";
+export interface SightDef {
+  name: string;
+  /** what the player reads next to the reticle */
+  short: string;
+  /** how much larger things look than from the hip */
+  zoom: number;
+  /** a tube to look through: the view around it goes dark */
+  tube: boolean;
+}
+/** Sights only change the view. Spread and damage stay the same with each, so the server has nothing to check. */
+export const SIGHTS: Record<SightId, SightDef> = {
+  iron: { name: "Iron sights", short: "Iron", zoom: 1.35, tube: false },
+  reddot: { name: "Red dot", short: "1x dot", zoom: 1.5, tube: false },
+  holo: { name: "Holographic", short: "1x holo", zoom: 1.7, tube: false },
+  x2: { name: "2x scope", short: "2x", zoom: 2, tube: true },
+  x4: { name: "4x scope", short: "4x", zoom: 4, tube: true },
+  x6: { name: "6x scope", short: "6x", zoom: 6, tube: true },
+  x8: { name: "8x scope", short: "8x", zoom: 8, tube: true },
+};
+/** Vertical field of view, in degrees, that shows things `zoom` times larger than `base` does. */
+export const zoomFov = (base: number, zoom: number) => (Math.atan(Math.tan((base * Math.PI) / 360) / zoom) * 360) / Math.PI;
+/** The next sight up or down, stopping at the ends. `wrap` starts over instead, for controls with one direction. */
+export function stepSight(w: WeaponDef, now: SightId, by: 1 | -1, wrap = false): SightId {
+  const n = w.sights.length, i = w.sights.indexOf(now) + by;
+  return w.sights[wrap ? (i + n) % n : clamp(i, 0, n - 1)];
 }
 
 const deg = Math.PI / 180;
@@ -46,67 +75,67 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
   fists: {
     id: "fists", name: "Fists", kind: "Unarmed", cls: "melee", damage: 32, pellets: 1, headMult: 1.4, interval: 600, auto: true,
     mag: 0, reloadMs: 0, ammo: null, range: 2.1, hipSpread: 0, aimSpread: 0,
-    falloffStart: 99, falloffEnd: 100, falloffMin: 1, kick: 0, aimFov: 60,
+    falloffStart: 99, falloffEnd: 100, falloffMin: 1, kick: 0, sights: ["iron"], sight: "iron",
   },
   rifle: {
     id: "rifle", name: "KR-7", kind: "Assault rifle", cls: "assault", damage: 26, pellets: 1, headMult: 1.8, interval: 95, auto: true,
     mag: 30, reloadMs: 2300, ammo: "ammo556", range: 420, hipSpread: 2.4 * deg, aimSpread: 0.3 * deg,
-    falloffStart: 90, falloffEnd: 240, falloffMin: 0.6, kick: 0.0105, aimFov: 38,
+    falloffStart: 90, falloffEnd: 240, falloffMin: 0.6, kick: 0.0105, sights: ["reddot", "holo", "x2", "x4"], sight: "reddot",
   },
   ak: {
     id: "ak", name: "VK-47", kind: "Heavy assault rifle", cls: "assault", damage: 32, pellets: 1, headMult: 1.8, interval: 125, auto: true,
     mag: 30, reloadMs: 2500, ammo: "ammo762", range: 420, hipSpread: 2.9 * deg, aimSpread: 0.45 * deg,
-    falloffStart: 80, falloffEnd: 220, falloffMin: 0.6, kick: 0.017, aimFov: 42,
+    falloffStart: 80, falloffEnd: 220, falloffMin: 0.6, kick: 0.017, sights: ["iron", "reddot", "holo", "x2"], sight: "reddot",
   },
   smg: {
     id: "smg", name: "Wasp 9", kind: "Submachine gun", cls: "smg", damage: 20, pellets: 1, headMult: 1.6, interval: 70, auto: true,
     mag: 35, reloadMs: 1900, ammo: "ammo9", range: 220, hipSpread: 1.9 * deg, aimSpread: 0.75 * deg,
-    falloffStart: 30, falloffEnd: 100, falloffMin: 0.5, kick: 0.0062, aimFov: 46,
+    falloffStart: 30, falloffEnd: 100, falloffMin: 0.5, kick: 0.0062, sights: ["reddot", "holo", "x2"], sight: "holo",
   },
   pdw: {
     id: "pdw", name: "Hornet", kind: "Personal defence weapon", cls: "smg", damage: 15.5, pellets: 1, headMult: 1.6, interval: 52, auto: true,
     mag: 45, reloadMs: 2100, ammo: "ammo9", range: 180, hipSpread: 2.2 * deg, aimSpread: 1 * deg,
-    falloffStart: 18, falloffEnd: 70, falloffMin: 0.45, kick: 0.0052, aimFov: 48,
+    falloffStart: 18, falloffEnd: 70, falloffMin: 0.45, kick: 0.0052, sights: ["reddot", "holo"], sight: "reddot",
   },
   shotgun: {
     id: "shotgun", name: "Breacher 12", kind: "Shotgun", cls: "shotgun", damage: 13.5, pellets: 9, headMult: 1.4, interval: 820, auto: false,
     mag: 6, reloadMs: 2700, ammo: "shells", range: 70, hipSpread: 3.6 * deg, aimSpread: 2.6 * deg,
-    falloffStart: 10, falloffEnd: 38, falloffMin: 0.2, kick: 0.045, aimFov: 48,
+    falloffStart: 10, falloffEnd: 38, falloffMin: 0.2, kick: 0.045, sights: ["iron", "reddot"], sight: "iron",
   },
   auto12: {
     id: "auto12", name: "Mauler", kind: "Automatic shotgun", cls: "shotgun", damage: 8, pellets: 8, headMult: 1.3, interval: 340, auto: true,
     mag: 10, reloadMs: 3100, ammo: "shells", range: 55, hipSpread: 4.6 * deg, aimSpread: 3.6 * deg,
-    falloffStart: 8, falloffEnd: 30, falloffMin: 0.2, kick: 0.028, aimFov: 50,
+    falloffStart: 8, falloffEnd: 30, falloffMin: 0.2, kick: 0.028, sights: ["iron", "reddot", "holo"], sight: "reddot",
   },
   pistol: {
     id: "pistol", name: "M19", kind: "Pistol", cls: "pistol", damage: 25, pellets: 1, headMult: 1.8, interval: 150, auto: false,
     mag: 15, reloadMs: 1500, ammo: "ammo9", range: 160, hipSpread: 1.5 * deg, aimSpread: 0.5 * deg,
-    falloffStart: 25, falloffEnd: 80, falloffMin: 0.5, kick: 0.016, aimFov: 48,
+    falloffStart: 25, falloffEnd: 80, falloffMin: 0.5, kick: 0.016, sights: ["iron", "reddot"], sight: "iron",
   },
   magnum: {
     id: "magnum", name: "Judge", kind: "Heavy pistol", cls: "pistol", damage: 52, pellets: 1, headMult: 1.9, interval: 400, auto: false,
     mag: 6, reloadMs: 2300, ammo: "ammo9", range: 190, hipSpread: 2 * deg, aimSpread: 0.4 * deg,
-    falloffStart: 30, falloffEnd: 100, falloffMin: 0.55, kick: 0.04, aimFov: 44,
+    falloffStart: 30, falloffEnd: 100, falloffMin: 0.55, kick: 0.04, sights: ["iron", "reddot"], sight: "iron",
   },
   lmg: {
     id: "lmg", name: "Bulwark", kind: "Light machine gun", cls: "lmg", damage: 23, pellets: 1, headMult: 1.6, interval: 78, auto: true,
     mag: 90, reloadMs: 4800, ammo: "ammo556", range: 420, hipSpread: 3.9 * deg, aimSpread: 0.6 * deg,
-    falloffStart: 90, falloffEnd: 240, falloffMin: 0.65, kick: 0.0095, aimFov: 42,
+    falloffStart: 90, falloffEnd: 240, falloffMin: 0.65, kick: 0.0095, sights: ["iron", "reddot", "holo", "x2", "x4"], sight: "holo",
   },
   dmr: {
     id: "dmr", name: "Marksman 14", kind: "Marksman rifle", cls: "dmr", damage: 50, pellets: 1, headMult: 1.9, interval: 290, auto: false,
     mag: 12, reloadMs: 2700, ammo: "ammo762", range: 500, hipSpread: 3.6 * deg, aimSpread: 0.12 * deg,
-    falloffStart: 160, falloffEnd: 400, falloffMin: 0.75, kick: 0.022, aimFov: 24, scope: true,
+    falloffStart: 160, falloffEnd: 400, falloffMin: 0.75, kick: 0.022, sights: ["x2", "x4", "x6"], sight: "x4",
   },
   scout: {
     id: "scout", name: "Fieldfare", kind: "Light sniper rifle", cls: "sniper", damage: 78, pellets: 1, headMult: 2.1, interval: 950, auto: false,
     mag: 8, reloadMs: 2800, ammo: "ammo762", range: 560, hipSpread: 4 * deg, aimSpread: 0.05 * deg,
-    falloffStart: 250, falloffEnd: 520, falloffMin: 0.8, kick: 0.034, aimFov: 18, scope: true,
+    falloffStart: 250, falloffEnd: 520, falloffMin: 0.8, kick: 0.034, sights: ["x4", "x6", "x8"], sight: "x4",
   },
   sniper: {
     id: "sniper", name: "Longreach", kind: "Bolt-action sniper", cls: "sniper", damage: 115, pellets: 1, headMult: 2.4, interval: 1500, auto: false,
     mag: 5, reloadMs: 3500, ammo: "ammo762", range: 620, hipSpread: 5.5 * deg, aimSpread: 0.02 * deg,
-    falloffStart: 400, falloffEnd: 620, falloffMin: 0.9, kick: 0.055, aimFov: 12, scope: true,
+    falloffStart: 400, falloffEnd: 620, falloffMin: 0.9, kick: 0.055, sights: ["x4", "x6", "x8"], sight: "x6",
   },
 };
 

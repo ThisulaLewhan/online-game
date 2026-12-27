@@ -158,11 +158,12 @@ export function* makeStructures(map: GameMap, tex: Textures, detailRange: number
   }
   for (const [k, g] of geos) add(g.build(), paint, k.endsWith("1"));
 
-  let lx = 1e9, lz = 1e9;
-  const update = (x: number, z: number) => {
-    if (Math.hypot(x - lx, z - lz) < 4) return;
-    lx = x; lz = z;
-    for (const d of details) d.mesh.visible = Math.hypot(d.x - x, d.z - z) - d.r < detailRange;
+  let lx = 1e9, lz = 1e9, last = 1;
+  const update = (x: number, z: number, zoom = 1) => {
+    zoom = Math.round(Math.min(zoom, 4));
+    if (zoom === last && Math.hypot(x - lx, z - lz) < 4) return;
+    lx = x; lz = z; last = zoom;
+    for (const d of details) d.mesh.visible = Math.hypot(d.x - x, d.z - z) - d.r < detailRange * zoom;
   };
   return { group, update };
 }

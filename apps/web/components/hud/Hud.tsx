@@ -12,7 +12,8 @@ import { SettingsForm } from "../screens/SettingsScreen";
 import { Btn, FullscreenBtn, clock } from "../ui";
 import { ItemImage, PickupCard, Taken } from "./items";
 import MapView from "./MapView";
-import { Board, Leaderboard, Progress, Scope } from "./Scores";
+import { Board, Leaderboard, Progress } from "./Scores";
+import { Dot, Scope } from "./Scope";
 import TouchControls from "./TouchControls";
 
 const POINTS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
@@ -29,7 +30,8 @@ export default function Hud() {
   const alive = !dead, mode = MODES[hud.mode], royale = mode.royale;
   return (
     <div className="hud-shadow pointer-events-none absolute inset-0 z-10 font-display">
-      {alive && hud.scoped && <Scope hot={hud.onTarget} />}
+      {alive && <Scope />}
+      {alive && hud.sighted && <Dot sight={hud.sight} hot={hud.onTarget} />}
       {touch && <TouchControls alive={alive} playing={phase === "playing"} />}
       {/* top centre: match */}
       <div className="absolute inset-x-0 top-4 flex flex-col items-center touch:top-[calc(var(--st)+6px)] tall:left-[116px] tall:right-1 tall:top-[calc(var(--st)+62px)]">
@@ -69,7 +71,7 @@ export default function Hud() {
         </>
       ) : <div className="absolute bottom-5 right-5 border border-ink/80"><MapView size={196} span={210} follow /></div>}
 
-      {alive && phase !== "countdown" && hud.altitude === null && !hud.scoped && <Crosshair spread={hud.spread} aiming={hud.aiming} blocked={hud.blocked} hot={hud.onTarget} />}
+      {alive && phase !== "countdown" && hud.altitude === null && !hud.scoped && !hud.sighted && <Crosshair spread={hud.spread} aiming={hud.aiming} blocked={hud.blocked} hot={hud.onTarget} />}
       <HitMark />
       <Hurt />
 

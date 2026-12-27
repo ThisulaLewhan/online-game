@@ -26,10 +26,13 @@ class Input {
   onTarget = false;
   /** look speed multiplier while looking through a scope */
   zoom = 1;
+  /** the on-screen control for holding one's breath is down */
+  touchSteady = false;
+  private wheelAt = 0;
   private touch = false;
   private keys = new Set<string>();
   private el: HTMLElement | null = null;
-  onAction: ((a: "reload" | "slot0" | "slot1" | "pickup" | "heal" | "next" | "prev") => void) | null = null;
+  onAction: ((a: "reload" | "slot0" | "slot1" | "pickup" | "heal" | "next" | "prev" | "sightUp" | "sightDown" | "sight" | "swap") => void) | null = null;
 
   attach(el: HTMLElement) {
     this.el = el;
@@ -53,6 +56,15 @@ class Input {
       if (e.button === 0) { this.fire = true; this.clicked = true; }
       if (e.button === 2) this.aim = true;
     };
+    // One notch, one step. Trackpads send a stream of small moves, so those are added up.
+    const wheel = (e: WheelEvent) => {
+      const way = useSettings.getState().wheel;
+      if (!this.locked || this.touch || !this.aim || way === "off") return;
+      const d = e.deltaMode ? e.deltaY * 40 : e.deltaY;
+      this.wheelAt = Math.sign(d) === Math.sign(this.wheelAt) ? this.wheelAt + d : d;
+      if (Math.abs(this.wheelAt) < 50) return;
+      this.onAction?.(this.wheelAt < 0 === (way === "up") ? "sightUp" : "sightDown"); this.wheelAt = 0;
+    };
     const up = (e: MouseEvent) => { if (this.touch) return; if (e.button === 0) this.fire = false; if (e.button === 2) this.aim = false; };
     const kd = (e: KeyboardEvent) => {
       if (!this.locked) return;
@@ -60,7 +72,7 @@ class Input {
       if (e.repeat) return;
       if (e.code === "Tab") useGame.getState().set({ board: true });
       this.keys.add(e.code);
-      const a = ({ KeyR: "reload", Digit1: "slot0", Digit2: "slot1", KeyE: "pickup", KeyF: "pickup", KeyH: "heal", KeyD: "next", KeyA: "prev" } as const)[e.code as "KeyR"];
+      const a = ({ KeyR: "reload", Digit1: "slot0", Digit2: "slot1", KeyE: "pickup", KeyF: "pickup", KeyH: "heal", KeyQ: "sight", KeyD: "next", KeyA: "prev" } as const)[e.code as "KeyR"];
       if (a) this.onAction?.(a);
       if (e.code === "KeyC") this.toggle(1);
       if (e.code === "KeyZ") this.toggle(2);
@@ -70,10 +82,10 @@ class Input {
     const ku = (e: KeyboardEvent) => { this.keys.delete(e.code); if (e.code === "Space") this.rising = false; if (e.code === "Tab") useGame.getState().set({ board: false }); };
     const blur = () => this.release();
     const menu = (e: Event) => e.preventDefault();
-    document.addEventListener("pointerlockchange", lock); document.addEventListener("mousemove", move); document.addEventListener("mousedown", down); document.addEventListener("mouseup", up);
+    document.addEventListener("pointerlockchange", lock); document.addEventListener("mousemove", move); document.addEventListener("mousedown", down); document.addEventListener("mouseup", up); document.addEventListener("wheel", wheel, { passive: true });
     window.addEventListener("keydown", kd); window.addEventListener("keyup", ku); window.addEventListener("blur", blur); el.addEventListener("contextmenu", menu);
     return () => {
-      document.removeEventListener("pointerlockchange", lock); document.removeEventListener("mousemove", move); document.removeEventListener("mousedown", down); document.removeEventListener("mouseup", up);
+      document.removeEventListener("pointerlockchange", lock); document.removeEventListener("mousemove", move); document.removeEventListener("mousedown", down); document.removeEventListener("mouseup", up); document.removeEventListener("wheel", wheel);
       window.removeEventListener("keydown", kd); window.removeEventListener("keyup", ku); window.removeEventListener("blur", blur); el.removeEventListener("contextmenu", menu);
       this.release();
     };
@@ -112,7 +124,9 @@ class Input {
   jumpPad(down: boolean) { if (down) { this.pressJump(); this.touchButtons |= BTN.JUMP; } else { this.rising = false; this.touchButtons &= ~BTN.JUMP; } }
   stand() { this.stance = 0; this.rising = false; }
   get stanceBits() { return this.stance === 2 ? BTN.PRONE : this.stance ? BTN.CROUCH : 0; }
-  private release() { this.keys.clear(); useGame.getState().set({ board: false }); this.touchButtons = 0; this.fire = this.aim = this.clicked = false; }
+  /** Shift only sprints while not aiming, so behind a scope it holds the breath. */
+  get steady() { return this.touchSteady || this.keys.has("ShiftLeft") || this.keys.has("ShiftRight"); }
+  private release() { this.touchSteady = false; this.keys.clear(); useGame.getState().set({ board: false }); this.touchButtons = 0; this.fire = this.aim = this.clicked = false; }
   get buttons() {
     const k = this.keys;
     const b = (k.has("KeyW") ? BTN.FWD : 0) | (k.has("KeyS") ? BTN.BACK : 0) | (k.has("KeyA") ? BTN.LEFT : 0) | (k.has("KeyD") ? BTN.RIGHT : 0)

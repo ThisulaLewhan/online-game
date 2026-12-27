@@ -33,11 +33,11 @@ export function PickupCard({ touch }: { touch?: boolean }) {
   return (
     <>
       {!touch && <kbd className="flex w-10 shrink-0 items-center justify-center self-stretch bg-bone text-2xl font-bold text-ink [text-shadow:none]">E</kbd>}
-      <ItemImage kind={loot.kind} className={touch ? "h-11 w-18 shrink-0" : "h-16 w-28 shrink-0"} />
-      <span className="min-w-0 text-left">
-        <span className={`block font-semibold leading-tight ${touch ? "text-base" : "text-xl"}`} data-testid="loot-name">{touch && "Take "}{lootLabel(loot.kind)}{isAmmo(loot.kind) && ` x${loot.n}`}</span>
+      <ItemImage kind={loot.kind} className={touch ? "h-[78%] w-14 shrink-0" : "h-16 w-28 shrink-0"} />
+      <span className="min-w-0 flex-1 text-left">
+        <span className={`block font-semibold leading-tight ${touch ? "truncate text-base" : "text-xl"}`} data-testid="loot-name">{touch && "Take "}{lootLabel(loot.kind)}{isAmmo(loot.kind) && ` x${loot.n}`}</span>
         {!touch && <span className="block text-base leading-snug">{facts}</span>}
-        <span className={`block leading-snug ${touch ? "text-sm" : "text-base text-ash"}`}>{note}</span>
+        <span className={`block leading-snug ${touch ? "truncate text-sm" : "text-base text-ash"}`}>{note}</span>
       </span>
     </>
   );

@@ -6,14 +6,14 @@ import { useGame } from "@/stores/game";
 import { Sheet } from "../ui";
 
 export const KEYS: [string, string][] = [
-  ["W A S D", "Move"], ["Shift", "Sprint"], ["Space", "Jump"], ["C", "Crouch on or off"], ["Z", "Lie down or get up"], ["Mouse", "Look"],
+  ["W A S D", "Move"], ["Shift", "Sprint, or hold breath in a scope"], ["Mouse wheel", "Change sight while aiming"], ["Q", "Next sight"], ["Space", "Jump"], ["C", "Crouch on or off"], ["Z", "Lie down or get up"], ["Mouse", "Look"],
   ["Left click", "Shoot"], ["Right click", "Aim"], ["R", "Reload"], ["1 / 2", "Switch weapon"], ["E", "Pick up"],
   ["H", "Use med kit"], ["M", "Map"], ["Tab", "Scores"], ["Esc", "Menu"],
 ];
 
 const TOUCH: [string, string][] = [
   ["Left thumb", "Move"], ["Push stick up", "Sprint"], ["Push further up", "Keep running"], ["Drag right side", "Look"],
-  ["Bullets", "Shoot, drag to track"], ["Crosshair", "Aim on or off"], ["Up arrows", "Jump"], ["Down arrow", "Crouch on or off"], ["Flat figure", "Lie down or get up"], ["Circle arrow", "Reload"],
+  ["Bullets", "Shoot, drag to track"], ["Crosshair", "Aim on or off"], ["1.5x, 4x ...", "Change sight while aiming"], ["Wave", "Hold breath in a scope"], ["Up arrows", "Jump"], ["Down arrow", "Crouch on or off"], ["Flat figure", "Lie down or get up"], ["Circle arrow", "Reload"],
   ["Weapon boxes", "Switch weapon"], ["Med box", "Use med kit"], ["Item card", "Pick up"], ["Small map", "Open map"],
 ];
 
