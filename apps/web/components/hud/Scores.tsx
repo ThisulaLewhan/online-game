@@ -2,6 +2,8 @@
 
 import { DOWN_HP, MAX_HP, TEAM_NAMES, rulesOf } from "@dropzone/shared";
 import { useGame, type Hud } from "@/stores/game";
+import { mateColor, mateNumber } from "@/lib/mates";
+import { net } from "@/lib/net";
 import { TEAM_COLORS } from "../screens/MatchSetup";
 import { SLOT_COLORS } from "../ui";
 
@@ -9,6 +11,7 @@ import { SLOT_COLORS } from "../ui";
 export function Leaderboard({ hud, touch }: { hud: Hud; touch: boolean }) {
   const me = useGame((s) => s.me);
   const { teams } = rulesOf(hud), mine = hud.ranks.find((r) => r.id === me)?.team;
+  const no = (id: string) => mateNumber(net.state?.players.values() ?? [], id);
   let list = teams ? [...hud.ranks.filter((r) => r.team === mine), ...hud.ranks.filter((r) => r.team !== mine)] : hud.ranks;
   // A phone has room for three lines between the map and the controls.
   if (touch) list = teams ? list.filter((r) => r.team === mine).slice(0, 3) : list.length > 3 ? [...list.slice(0, 3 - Number(list.findIndex((r) => r.id === me) > 2)), ...list.filter((r, i) => r.id === me && i > 2)] : list;
@@ -16,7 +19,9 @@ export function Leaderboard({ hud, touch }: { hud: Hud; touch: boolean }) {
     <ol data-testid="ranks" className="w-full bg-ink/65 py-0.5 touch:py-0">
       {list.map((p) => (
         <li key={p.id} className={`relative flex items-center gap-2 px-2 text-lg leading-7 touch:gap-1 touch:px-1 touch:text-xs touch:leading-[17px] ${p.id === me ? "bg-bone/20 font-bold" : "font-medium"} ${p.alive ? "" : "opacity-50"}`}>
-          <i className="h-4 w-1.5 shrink-0 touch:h-2.5 touch:w-1" style={{ background: teams ? TEAM_COLORS[p.team] : SLOT_COLORS[p.slot] }} />
+          {teams && p.team === mine
+            ? <b className="flex h-5 w-5 shrink-0 items-center justify-center text-base font-bold leading-none text-ink [text-shadow:none] touch:h-3.5 touch:w-3.5 touch:text-[11px]" style={{ background: mateColor(no(p.id)) }}>{no(p.id)}</b>
+            : <i className="h-4 w-1.5 shrink-0 touch:h-2.5 touch:w-1" style={{ background: teams ? TEAM_COLORS[p.team] : SLOT_COLORS[p.slot] }} />}
           <span className={`min-w-0 flex-1 truncate ${p.alive ? "" : "line-through"}`}>{p.name}</span>
           {p.down && <span className="text-base text-ember touch:text-xs">Down</span>}
           <span className="tabular-nums" aria-label={`Score ${p.score}`}>{p.score}</span>

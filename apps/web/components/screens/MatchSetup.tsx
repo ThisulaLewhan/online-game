@@ -3,7 +3,7 @@
 import { MODES, RESPAWN_S, SQUAD_NAMES, goalOf, type GameModeId, type MatchSettings } from "@dropzone/shared";
 import { SLOT_COLORS } from "../ui";
 
-export const TEAM_COLORS = [SLOT_COLORS[0], SLOT_COLORS[1], SLOT_COLORS[2], SLOT_COLORS[3]];
+export const TEAM_COLORS = [SLOT_COLORS[0], SLOT_COLORS[1], SLOT_COLORS[2], SLOT_COLORS[3], SLOT_COLORS[5]];
 /** Taken in the game itself by scripts/render-previews.mjs. */
 export function ModeImage({ id, className = "" }: { id: GameModeId; className?: string }) {
   // eslint-disable-next-line @next/next/no-img-element -- already sized and compressed

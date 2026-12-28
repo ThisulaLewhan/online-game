@@ -37,6 +37,7 @@ const SHAPES = {
   leave: <><path d="M4 4h13v24H4z" strokeWidth="2.600" /><path d="M12 16h13" strokeWidth="3" /><path d="M22 9.500l8 6.500-8 6.500z" {...solid} /></>,
   door: <><path d="M7 29V4h13v25" strokeWidth="2.800" /><path d="M7 4l9 3.500V29L7 29z" {...solid} /><path d="M3 29.500h26" strokeWidth="2.400" /></>,
   fuel: <><path d="M6 9h17l3 3v17H6z" {...solid} /><path d="M9 9V4.500h9V9" strokeWidth="2.400" /><path d="M23 9l4-5" strokeWidth="3" /><path d="M10 14l11 11M21 14L10 25" stroke="rgb(20 23 15 / .7)" strokeWidth="1.800" /></>,
+  lamp: <><path d="M3 12.500h11l5-4.500v16l-5-4.500H3z" {...solid} /><path d="M23 16h7M22.500 9.500l5.500-3.500M22.500 22.500l5.500 3.500" strokeWidth="2.800" /></>,
   bag: <><path d="M7 13q0-6 9-6t9 6v16H7z" {...solid} /><path d="M12.500 7V4.500q0-1.500 1.500-1.500h4q1.500 0 1.500 1.500V7" strokeWidth="2.200" /><path d="M10.500 19h11v6.500h-11zM14 14h4" stroke="rgb(20 23 15 / .75)" strokeWidth="1.700" /></>,
   help: <><path d="M4 11h5l12-7v24l-12-7H4z" {...solid} /><path d="M25 11q3 5 0 10" strokeWidth="2.800" /></>,
 } satisfies Record<string, ReactNode>;

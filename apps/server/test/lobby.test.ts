@@ -9,19 +9,19 @@ beforeAll(async () => { srv = await startServer(2601); }, 20000);
 afterAll(() => void srv.kill());
 const err = (p: Promise<unknown>) => p.then(() => null, (e) => e);
 
-it("creates a coded room, fills to six, and explains refusals", async () => {
+it("creates a coded room, fills to ten, and explains refusals", async () => {
   const host = await new Bot(URL_, "Host").create({ mode: "classic", duration: 15 });
   const code = host.state.code;
   expect(code).toHaveLength(CODE_LENGTH);
   expect(host.room.roomId).toBe(code);
   expect(host.state.mode).toBe("classic");
-  const guests = await Promise.all([1, 2, 3, 4, 5].map((i) => new Bot(URL_, i < 3 ? "Same" : `G${i}`).join(code)));
-  await until(() => host.state.players.size === 6);
-  expect(new Set(host.others.map((p) => p.name)).size).toBe(5);
-  expect(new Set([...host.state.players.values()].map((p: any) => p.slot)).size).toBe(6);
+  const guests = await Promise.all([1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => new Bot(URL_, i < 3 ? "Same" : `G${i}`).join(code)));
+  await until(() => host.state.players.size === 10);
+  expect(new Set(host.others.map((p) => p.name)).size).toBe(9);
+  expect(new Set([...host.state.players.values()].map((p: any) => p.slot)).size).toBe(10);
   expect((await err(new Bot(URL_, "Late").join(code)))?.code).toBe(SERVER_ERR.FULL);
   expect((await err(new Bot(URL_, "Lost").join("ZZZZZ")))?.code).toBeTruthy();
-  expect(await (await fetch(`${URL_}/rooms/${code}`)).json()).toEqual({ code, players: 6, max: 6, started: false });
+  expect(await (await fetch(`${URL_}/rooms/${code}`)).json()).toEqual({ code, players: 10, max: 10, started: false, mode: "classic", back: null });
   expect((await fetch(`${URL_}/rooms/ZZZZZ`)).status).toBe(404);
 
   // everybody chooses their own character and the others see it; nonsense is ignored
@@ -37,6 +37,8 @@ it("creates a coded room, fills to six, and explains refusals", async () => {
   await until(() => host.notices.length);
   expect(host.notices[0]).toMatch(/Waiting for/);
 
+  for (const g of guests.splice(5)) await g.room.leave();
+  await until(() => host.state.players.size === 6);
   host.room.send("kick", guests[4].room.sessionId);
   await until(() => guests[4].left !== null);
   expect(guests[4].left).toBe(LEAVE_KICKED);
@@ -58,7 +60,8 @@ it("creates a coded room, fills to six, and explains refusals", async () => {
   expect(next.state.startAt).toBe(startAt);
   for (const g of guests.slice(0, 4)) await g.room.leave();
   await sleep(300);
-  expect((await fetch(`${URL_}/rooms/${code}`)).status).toBe(404);
+  // the match is kept for a while in case somebody returns; rejoin.test.ts covers what happens then
+  expect((await fetch(`${URL_}/rooms/${code}`)).status).toBe(200);
 }, 20000);
 
 it("recovers a dropped connection mid-match and frees the seat of someone who never returns", async () => {

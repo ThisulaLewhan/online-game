@@ -12,7 +12,9 @@ export function spawnPoint(world: World, team: number, foes: Combatant[], crew: 
       near = Math.min(near, l);
       if (world.raycast(s.x, s.y + 1.5, s.z, dx / l, dy / l, dz / l, l) >= l - 0.5) seen++;
     }
-    const taken = crew.some((q) => Math.hypot(q.move.x - s.x, q.move.z - s.z) < 1.5), score = near - seen * 25 - (taken ? 60 : 0) + rng.next() * 12;
+    // A place somebody stands on is the last choice, however many opponents can see the free ones.
+    const here = (q: Combatant) => Math.hypot(q.move.x - s.x, q.move.z - s.z) < 1.5 && Math.abs(q.move.y - s.y) < 2;
+    const taken = crew.some(here) || foes.some(here), score = near - seen * 25 - (taken ? 1000 : 0) + rng.next() * 12;
     if (score > top) { top = score; best = s; }
   }
   return [best!.x, best!.y, best!.z];

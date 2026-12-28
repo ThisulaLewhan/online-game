@@ -108,11 +108,19 @@ export interface SpawnMsg { x: number; y: number; z: number; yaw: number }
 export interface PickedMsg { kind?: string; n?: number; why?: string }
 
 export const LEAVE_KICKED = 4100;
+/** The same player came back to the match from somewhere else. */
+export const LEAVE_MOVED = 4101;
 
 export type JoinErrorCode = "NOT_FOUND" | "FULL" | "STARTED" | "UNREACHABLE" | "INVALID";
 export const SERVER_ERR = { FULL: 4201, STARTED: 4202 } as const;
 
-export interface RoomInfo { code: string; players: number; max: number; started: boolean }
+/** Header in which the player's own seat is asked about. The site is on another host than the server, and the server lets browsers send this one. */
+export const SEAT_HEADER = "authorization";
+export interface RoomInfo {
+  code: string; players: number; max: number; started: boolean; mode: GameModeId;
+  /** for the owner of a seat in the running match: milliseconds left to come back, 0 until the match ends, or null without a seat */
+  back: number | null;
+}
 
 /** Stance as a number, from the public flags: 0 standing, 1 crouched, 2 prone. */
 export const stanceOf = (flags: number) => (flags & FLAG.PRONE ? 2 : flags & FLAG.CROUCH ? 1 : 0);

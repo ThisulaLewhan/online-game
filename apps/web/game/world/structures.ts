@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { gableWalls, type Box, type Gable, type GameMap, type MatId, type Prop } from "@dropzone/shared";
 import { Floats, Geo } from "./geo";
+import { lampLight, noBulbs, type Lamps } from "./lamps";
 import type { TexName, Textures } from "./textures";
 
 /** metres covered by one texture repeat */
@@ -15,6 +16,9 @@ class Buf {
   p = new Floats(); n = new Floats(); u = new Floats(); c = new Floats(); i: number[] = [];
   /** the texture of what is added next */
   layer = -1;
+  /** lamps that light each corner, on maps that get dark */
+  l = new Floats();
+  constructor(readonly lamps: Lamps | null = null) {}
 }
 const col = new THREE.Color(), NONE = new Buf();
 
@@ -22,6 +26,7 @@ function quad(b: Buf, v: number[][], n: number[], uv: number[][], shade: number[
   const o = b.p.n / 3;
   for (let k = 0; k < 4; k++) { const q = v[k], s = shade[k]; b.p.push3(q[0], q[1], q[2]); b.n.push3(n[0], n[1], n[2]); b.u.push3(uv[k][0], uv[k][1], b.layer); b.c.push3(col.r * s, col.g * s, col.b * s); }
   b.i.push(o, o + 1, o + 2, o, o + 2, o + 3);
+  if (b.lamps) { const [s, t] = b.lamps.pick(v, n[0], n[1], n[2]); for (let k = 0; k < 4; k++) b.l.push2(s, t); }
 }
 /** Takes over painted furniture. */
 function pour(b: Buf, g: Geo) {
@@ -29,6 +34,13 @@ function pour(b: Buf, g: Geo) {
   b.p.room(n * 3).set(g.pos.a.subarray(0, n * 3), o * 3); b.n.room(n * 3).set(g.nor.a.subarray(0, n * 3), o * 3); b.c.room(n * 3).set(g.col.a.subarray(0, n * 3), o * 3);
   b.p.n = b.n.n = b.c.n = (o + n) * 3;
   for (let i = 0; i < n; i++) { b.u.push3(0, 0, -1); b.i.push(o + i); }
+  if (!b.lamps) return;
+  // Small enough to be lit as one: by what reaches the space above it.
+  let x = 0, y = -1e9, z = 0;
+  for (let i = o * 3; i < b.p.n; i += 3) { x += b.p.a[i]; y = Math.max(y, b.p.a[i + 1]); z += b.p.a[i + 2]; }
+  x /= n; z /= n; y += 0.05;
+  const [s, t] = b.lamps.pick([[x - 0.1, y, z + 0.1], [x + 0.1, y, z + 0.1], [x + 0.1, y, z - 0.1], [x - 0.1, y, z - 0.1]], 0, 1, 0);
+  for (let i = 0; i < n; i++) b.l.push2(s, t);
 }
 
 /** One quad on the local +z face: painted-on windows of buildings nobody can enter. */
@@ -88,6 +100,7 @@ function pushGable(all: Buf, layer: (m: MatId) => number, g: Gable) {
         const o = wall.p.n / 3, q = s > 0 ? 0.95 : 0.7;
         const at = N(nx * s, 0, nz * s);
         pts.forEach((v, i) => { wall.p.push3(v[0], v[1], v[2]); wall.n.push3(at[0], at[1], at[2]); wall.u.push3(uv[i][0] * w, uv[i][1] * w, wall.layer); wall.c.push3(col.r * q, col.g * q, col.b * q); });
+        if (wall.lamps) { const [a, b] = wall.lamps.pick([pts[0], pts[1], pts[pts.length - 2], pts[pts.length - 1]], at[0], at[1], at[2]); for (let i = 0; i < pts.length; i++) wall.l.push2(a, b); }
         for (let i = 1; i < pts.length - 1; i++) if (s > 0) wall.i.push(o, o + i, o + i + 1); else wall.i.push(o, o + i + 1, o + i);
       }
     };
@@ -123,7 +136,7 @@ export function surfacesOf(map: GameMap): { walls: TexName[]; nature: TexName[] 
  * One material for everything built: all wall textures sit in one stack and every corner says which it wants, so a
  * whole neighbourhood is one draw call instead of one per texture.
  */
-function wallMaterial(tex: Textures) {
+function wallMaterial(tex: Textures, lamps: Lamps | null) {
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true }), names = tex.walls.names, normals = !!tex.walls.n;
   const look = names.map((n) => { const l = LOOK[n === "boulder" ? "stone" : (n as MatId)]; return new THREE.Vector2(l.rough, l.metal); });
   const is = (m: MatId) => { const i = names.indexOf(skin(m)); return i < 0 ? "false" : `abs(vT.z - ${i}.0) < 0.5`; };
@@ -155,8 +168,9 @@ function wallMaterial(tex: Textures) {
     if (normals) s.fragmentShader = s.fragmentShader.replace("#include <normal_fragment_maps>", `
         vec3 bump = texture(tWallN, vec3(vT.xy, layer)).xyz*2.0 - 1.0; mat3 frame = wallFrame(-vViewPosition, normal, vT.xy);
         if (!plain) normal = normalize(frame*bump);`);
+    noBulbs(s); if (lamps) lampLight(s, lamps);
   };
-  mat.customProgramCacheKey = () => `walls-${normals}-${names}`;
+  mat.customProgramCacheKey = () => `walls-${!!lamps}-${normals}-${names}`;
   return mat;
 }
 
@@ -167,12 +181,12 @@ const SMALL = new Set(["bed", "table", "shelf", "sofa", "barrel"]);
  * Buildings, cut into squares so whole neighbourhoods behind the camera are skipped. Trim, frames and furniture
  * live in separate meshes that `update` switches off with distance.
  */
-export function* makeStructures(map: GameMap, tex: Textures, detailRange: number) {
+export function* makeStructures(map: GameMap, tex: Textures, detailRange: number, lamps: Lamps | null = null) {
   const AREA = map.size === "L" || map.size === "XL" ? 116 : 88, HALF = map.grid.half + 20;
   const group = new THREE.Group(), details: { mesh: THREE.Mesh; x: number; z: number; r: number }[] = [];
   const area = (x: number, z: number) => `${Math.floor((x + HALF) / AREA)},${Math.floor((z + HALF) / AREA)}`;
   const bufs = new Map<string, Buf>(), names = tex.walls.names, layer = (m: MatId) => names.indexOf(skin(m));
-  const cell = (a: string, small = false) => { const k = `${a}|${small ? 1 : 0}`; let b = bufs.get(k); if (!b) bufs.set(k, (b = new Buf())); return b; };
+  const cell = (a: string, small = false) => { const k = `${a}|${small ? 1 : 0}`; let b = bufs.get(k); if (!b) bufs.set(k, (b = new Buf(lamps))); return b; };
   const get = (m: MatId, a: string, small = false) => { const b = cell(a, small); b.layer = layer(m); return b; };
   /** Where the corners of every light wooden thing are, so one can be folded away when it breaks. */
   const weak = new Map<number, { buf: Buf; from: number; to: number; at?: THREE.BufferAttribute; old?: Float32Array }[]>();
@@ -181,7 +195,7 @@ export function* makeStructures(map: GameMap, tex: Textures, detailRange: number
   const late = () => performance.now() > due, rested = () => { due = performance.now() + SLICE; };
   for (const b of map.boxes) {
     if (!b.vis) continue;
-    if (++n % 200 === 0 && late()) { yield; rested(); }
+    if (++n % (lamps ? 25 : 200) === 0 && late()) { yield; rested(); }
     const small = !b.solid && b.hx * b.hy * b.hz < 0.4, buf = get(b.mat, area(b.x, b.z), small && !b.flat), from = buf.p.n;
     if (b.flat && !b.weak) { pushFlat(buf, b); continue; }
     pushBox(buf, b, map.height(b.x, b.z));
@@ -203,12 +217,13 @@ export function* makeStructures(map: GameMap, tex: Textures, detailRange: number
     pour(cell(area(l.x, l.z)), geo);
   }
 
-  const mat = wallMaterial(tex), where = new Map<Buf, THREE.BufferAttribute>();
+  const mat = wallMaterial(tex, lamps), where = new Map<Buf, THREE.BufferAttribute>();
   for (const [k, b] of bufs) {
     if (late()) { yield; rested(); }
     const small = k.endsWith("1"), g = new THREE.BufferGeometry(), at = b.p.done(3);
     where.set(b, at);
     g.setAttribute("position", at); g.setAttribute("normal", b.n.done(3)); g.setAttribute("aTex", b.u.done(3)); g.setAttribute("color", b.c.done(3));
+    if (lamps) g.setAttribute("aLamp", new THREE.BufferAttribute(new Uint16Array(b.l.a.subarray(0, b.l.n)), 2));
     g.setIndex(b.i); g.computeBoundingSphere();
     const mesh = new THREE.Mesh(g, mat);
     mesh.castShadow = !small; mesh.receiveShadow = true; mesh.matrixAutoUpdate = false;

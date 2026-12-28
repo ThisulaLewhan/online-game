@@ -12,7 +12,7 @@ export const metadata: Metadata = {
 
 const ASKED: [string, string][] = [
   ["Is DropZone free?", "Yes. There is nothing to buy, no account and no download. Pick a nickname and play."],
-  ["How do I play with friends?", "Create a room and send the link, or read out the room code. Up to six people fit in a room, and one is enough to start."],
+  ["How do I play with friends?", "Create a room and send the link, or read out the room code. Up to ten people fit in a room, and one is enough to start."],
   ["Does it work on a phone?", "Yes, in the browser, held sideways. Buttons can be moved and resized in Settings, and the game can be added to the home screen."],
   ["What happens outside the zone?", `You lose health, a little at first and a lot by the end. The zone closes ${ZONE_STAGES.length} times and the map shows in white where it goes next.`],
 ];
@@ -51,7 +51,7 @@ export default function HowToPlayPage() {
       <div className="mx-auto max-w-4xl px-6 py-12 lg:py-16">
         <a href="/" className="font-stencil text-4xl leading-none">DropZone</a>
         <h1 className="mt-10 font-display text-5xl font-bold uppercase leading-none">How to play</h1>
-        <p className="mt-4 max-w-2xl text-xl">DropZone is a battle royale for one to six friends that runs in the browser. Jump from the plane, find a gun, stay inside the closing zone and be the last team standing.</p>
+        <p className="mt-4 max-w-2xl text-xl">DropZone is a battle royale for one to ten friends that runs in the browser. Jump from the plane, find a gun, stay inside the closing zone and be the last team standing.</p>
         <a href="/" className="btn btn-main mt-8 h-14 px-10 text-2xl">Play</a>
 
         <h2 className={H2}>Game modes</h2>
@@ -63,7 +63,10 @@ export default function HowToPlayPage() {
           <li>A plane crosses the map. Jump where you like and steer the fall; the parachute opens by itself.</li>
           <li>Weapons, vests, helmets and med kits lie inside buildings. A few rare things are hidden outdoors, on roofs and in tall grass.</li>
           <li>Once or twice a plane drops a crate with the best equipment. Look for red smoke.</li>
-          <li>Jeeps, buggies and motorcycles need fuel. The driver steers, the passengers shoot.</li>
+          <li>Jeeps, buggies and motorcycles need fuel, and a full tank lasts for about a minute of full throttle. The driver steers, the passengers shoot. You can carry one fuel can at a time.</li>
+          <li>On the extra large map a match starts at noon, goes through a night and ends in the morning. Houses light up by themselves. V, or the lamp button on a phone, turns on your head lamp, which others can see too.</li>
+          <li>A grenade icon near the middle of the screen means one is about to go off on that side. Run the other way.</li>
+          <li>Left or lost the connection? Press Rejoin match in the main menu. In Classic royale this works for the first 5 minutes, in the other modes until the match ends.</li>
           <li>In teams, a player who runs out of health is knocked down first and can be helped up.</li>
         </ol>
 

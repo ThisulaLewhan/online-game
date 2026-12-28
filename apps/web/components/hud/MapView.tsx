@@ -7,7 +7,8 @@ import { session } from "@/game/systems/session";
 import { isTouch } from "@/lib/device";
 import { net } from "@/lib/net";
 import { useGame } from "@/stores/game";
-import { PIN_COLOR, PIN_TEAM, setPin } from "@/game/systems/pins";
+import { mateColor } from "@/lib/mates";
+import { numberOf, setPin } from "@/game/systems/pins";
 import { TEAM_COLORS } from "../screens/MatchSetup";
 import { SEA, mapImage } from "./mapImage";
 
@@ -80,25 +81,30 @@ export default function MapView({ size, span, follow, look, className = "" }: { 
         for (const [i, [a, b]] of PLANE.entries()) c[i ? "lineTo" : "moveTo"](a * r, b * r);
         c.closePath(); c.fillStyle = "#f1eee2"; c.strokeStyle = "#14170f"; c.lineWidth = 1.5 * dpr; c.fill(); c.stroke(); c.restore();
       }
-      if (rulesOf(s).teams) for (const p of s.players.values()) if (p.team === me.team && p.id !== me.id && p.alive && !(p.flags & FLAG.PLANE)) {
-        const X = px(p.x), Z = pz(p.z), down = p.flags & FLAG.DOWN;
-        c.fillStyle = down ? "#ff6a4a" : "#a9d06a"; c.beginPath(); c.arc(X, Z, (down ? 5.5 : 3.5) * dpr, 0, 7); c.fill();
-        if (down) { const q = 3 * dpr; c.strokeStyle = "#fff"; c.lineWidth = 1.8 * dpr; c.beginPath(); c.moveTo(X - q, Z); c.lineTo(X + q, Z); c.moveTo(X, Z - q); c.lineTo(X, Z + q); c.stroke(); }
-      }
       const pins = useGame.getState().pins;
       for (const id in pins) {
-        const own = id === net.id, p = pins[id]; if (!own && !s.players.has(id)) continue;
+        const own = id === net.id, p = pins[id], no = numberOf(id), col = mateColor(no); if (!own && !s.players.has(id)) continue;
         const X = px(x), Z = pz(z), dx = px(p.x) - X, dz = pz(p.z) - Z;
         // Past the edge of the small map the mark waits on the rim, in the right direction.
         const lim = S / 2 - 8 * dpr, t = follow ? Math.min(1, lim / Math.max(Math.abs(dx), Math.abs(dz), 1)) : 1, mx = X + dx * t, mz = Z + dz * t;
-        if (own && me.alive) for (const [w, col] of [[5, "rgba(20,23,15,0.75)"], [3, PIN_COLOR]] as const) {
-          c.lineCap = "round"; c.setLineDash([0.1, 7 * dpr]); c.lineWidth = w * dpr; c.strokeStyle = col; c.beginPath(); c.moveTo(mx, mz); c.lineTo(X, Z); c.stroke(); c.setLineDash([]); c.lineCap = "butt";
+        if (own && me.alive) for (const [w, ink] of [[5, "rgba(20,23,15,0.75)"], [3, col]] as const) {
+          c.lineCap = "round"; c.setLineDash([0.1, 7 * dpr]); c.lineWidth = w * dpr; c.strokeStyle = ink; c.beginPath(); c.moveTo(mx, mz); c.lineTo(X, Z); c.stroke(); c.setLineDash([]); c.lineCap = "butt";
         }
-        const r = (follow ? 5 : 8) * dpr;
+        const r = (follow ? (no ? 6 : 5) : 9) * dpr;
         c.beginPath(); c.moveTo(mx, mz); c.lineTo(mx - r * 0.8, mz - r * 1.35); c.arc(mx, mz - r * 1.8, r, Math.PI * 0.8, Math.PI * 0.2); c.closePath();
-        c.fillStyle = own ? PIN_COLOR : PIN_TEAM; c.fill(); c.lineWidth = 1.5 * dpr; c.strokeStyle = "#14170f"; c.stroke();
-        c.beginPath(); c.arc(mx, mz - r * 1.8, r * 0.36, 0, 7); c.fillStyle = "#14170f"; c.fill();
+        c.fillStyle = col; c.fill(); c.lineWidth = 1.5 * dpr; c.strokeStyle = "#14170f"; c.stroke();
+        if (no) digit(c, no, mx, mz - r * 1.8, r * 1.5); else { c.beginPath(); c.arc(mx, mz - r * 1.8, r * 0.36, 0, 7); c.fillStyle = "#14170f"; c.fill(); }
         if (!follow && !own) { c.textAlign = "center"; c.font = `600 ${14 * dpr}px sans-serif`; c.lineWidth = 3 * dpr; c.fillStyle = "#f1eee2"; const n = s.players.get(id)!.name; c.strokeText(n, mx, mz + 15 * dpr); c.fillText(n, mx, mz + 15 * dpr); }
+      }
+      if (rulesOf(s).teams) for (const p of s.players.values()) if (p.team === me.team && p.id !== me.id && p.inMatch && p.alive && !(p.flags & FLAG.PLANE)) {
+        // Off the edge of the small map a team mate waits on the rim, smaller, in the right direction.
+        const X = px(x), Z = pz(z), dx = px(p.x) - X, dz = pz(p.z) - Z, big = (follow ? 7.5 : 11) * dpr, lim = S / 2 - big - dpr, t = follow ? Math.min(1, lim / Math.max(Math.abs(dx), Math.abs(dz), 1)) : 1;
+        const no = numberOf(p.id), down = p.flags & FLAG.DOWN, r = t < 1 ? big * 0.86 : big, mx = X + dx * t, mz = Z + dz * t, yaw = session.sample(p.id)?.yaw ?? p.yaw;
+        // where they look, or the way to them from the rim
+        const a = t < 1 ? Math.atan2(dz, dx) : -yaw - Math.PI / 2;
+        c.fillStyle = down ? "#ff6a4a" : mateColor(no);
+        c.beginPath(); c.moveTo(mx + Math.cos(a) * r * 1.6, mz + Math.sin(a) * r * 1.6); c.arc(mx, mz, r, a + 0.7, a - 0.7 + Math.PI * 2); c.closePath(); c.lineWidth = 4 * dpr; c.strokeStyle = "#14170f"; c.stroke(); c.lineWidth = 1.8 * dpr; c.strokeStyle = "#fff"; c.stroke(); c.fill();
+        digit(c, no, mx, mz, r * 1.5);
       }
       if (session.cur.mode === MODE.PLANE && me.alive) return;
       c.save(); c.translate(px(x), pz(z)); c.rotate(-input.yaw);
@@ -113,6 +119,10 @@ export default function MapView({ size, span, follow, look, className = "" }: { 
   return <canvas ref={ref} style={{ width: size, height: size }} className={className} aria-label="Map" />;
 }
 
+/** The number of a team mate, dark on their colour. */
+function digit(c: CanvasRenderingContext2D, n: number, x: number, y: number, size: number) {
+  c.font = `700 ${size}px sans-serif`; c.textAlign = "center"; c.textBaseline = "middle"; c.fillStyle = "#14170f"; c.fillText(String(n), x, y + size * 0.06); c.textBaseline = "alphabetic";
+}
 /** Small places with something to discover, as the map calls them. */
 const SIGHTSEEING: Record<string, string> = { temple: "Old temple", arena: "Amphitheatre", underground: "Bunker", wreck: "Crash site", cave: "Cave", ruins: "Ruins", stones: "Standing stones" };
 /** Outline of the plane on the map, nose up. */
@@ -164,6 +174,7 @@ export function FullMap({ touch }: { touch: boolean }) {
     else if (Math.max(Math.abs(at.x), Math.abs(at.z)) <= session.world.map.radius) setPin(at);
   };
   const close = () => useGame.getState().set({ mapOpen: false });
+  const team = numberOf(net.id) ? " for your team" : "";
   const button = "flex h-12 items-center justify-center border border-line bg-steel px-3 font-display text-lg font-semibold hover:bg-line active:bg-ember active:text-ink";
   return (
     <div className="pointer-events-auto absolute inset-0 z-20 flex items-center justify-center gap-4 bg-ink/70 touch:gap-3" data-testid="full-map">
@@ -177,7 +188,7 @@ export function FullMap({ touch }: { touch: boolean }) {
         <button type="button" className={button} onClick={() => go(0, 0, 1)}>Whole map</button>
         <button type="button" className={`${button} disabled:pointer-events-none disabled:opacity-40`} disabled={!marked} onClick={() => setPin(null)}>Remove mark</button>
         <button type="button" className={button} onClick={close}>Close</button>
-        <p className="mt-2 text-base leading-snug text-ash">{touch ? "Tap to mark a place. Drag to move, pinch to zoom." : "Click to mark a place. Drag to move, wheel to zoom. M closes. W A S D still walks."}</p>
+        <p className="mt-2 text-base leading-snug text-ash">{touch ? `Tap to mark a place${team}. Drag to move, pinch to zoom.` : `Click to mark a place${team}. Drag to move, wheel to zoom. M closes. W A S D still walks.`}</p>
       </div>
     </div>
   );

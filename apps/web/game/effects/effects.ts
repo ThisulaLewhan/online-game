@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { daylight } from "../world/day";
 import { SMOKE_GROW_MS, SMOKE_MS, SMOKE_R } from "@dropzone/shared";
 import type { NetSmoke, NetState } from "@/lib/net";
 import { isTouch } from "@/lib/device";
@@ -37,9 +38,9 @@ export class Effects {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute("position", new THREE.BufferAttribute(this.P, 3)); geo.setAttribute("aCol", new THREE.BufferAttribute(this.A, 4)); geo.setAttribute("aSize", new THREE.BufferAttribute(this.S, 1));
     this.pt = new THREE.Points(geo, new THREE.ShaderMaterial({
-      transparent: true, depthWrite: false,
+      transparent: true, depthWrite: false, uniforms: { uTint: daylight.tint },
       vertexShader: "attribute vec4 aCol; attribute float aSize; varying vec4 vC; void main(){ vC=aCol; vec4 p=modelViewMatrix*vec4(position,1.0); gl_Position=projectionMatrix*p; gl_PointSize=min(aSize*projectionMatrix[1][1]*420.0/max(-p.z,0.2),420.0); }",
-      fragmentShader: "varying vec4 vC; void main(){ vec2 d=gl_PointCoord-0.5; float a=smoothstep(0.5,0.1,length(d)); if(vC.a*a<0.01) discard; gl_FragColor=vec4(vC.rgb,vC.a*a);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}",
+      fragmentShader: "varying vec4 vC; uniform vec3 uTint; void main(){ vec2 d=gl_PointCoord-0.5; float a=smoothstep(0.5,0.1,length(d)); if(vC.a*a<0.01) discard; /* flames keep their own light */ gl_FragColor=vec4(vC.rgb*mix(max(uTint, vec3(0.05)), vec3(1.0), smoothstep(0.9, 1.2, max(vC.r, vC.g))),vC.a*a);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}",
     }));
     this.pt.frustumCulled = false; this.pt.renderOrder = 8;
     this.group.add(this.tm, this.pt);
@@ -192,9 +193,9 @@ export class SmokeView {
     const n = clouds * SmokeView.PER, g = new THREE.PlaneGeometry(1, 1);
     this.info = new THREE.InstancedBufferAttribute(new Float32Array(n * 2), 2); g.setAttribute("aInfo", this.info);
     const mat = new THREE.ShaderMaterial({
-      transparent: true, depthWrite: false,
+      transparent: true, depthWrite: false, uniforms: { uTint: daylight.tint },
       vertexShader: "attribute vec2 aInfo; varying vec2 vU; varying vec2 vI; void main(){ vU = uv; vI = aInfo; vec4 c = viewMatrix*instanceMatrix*vec4(0.0,0.0,0.0,1.0); float s = length(instanceMatrix[0].xyz), a = aInfo.x*6.28; c.xy += mat2(cos(a),sin(a),-sin(a),cos(a))*position.xy*s; vI.y *= smoothstep(0.6, 3.2, -c.z); gl_Position = projectionMatrix*c; }",
-      fragmentShader: `${noiseGLSL} varying vec2 vU, vI; void main(){ vec2 q = vU-0.5; float r = length(q)*2.0, n = vnoise(vU*3.5+vI.x*40.0)*0.6+vnoise(vU*9.0+vI.x*90.0)*0.4; float a = smoothstep(1.0,0.45,r+(n-0.5)*0.5)*vI.y; if (a < 0.01) discard; vec3 c = mix(vec3(0.34,0.36,0.38), vec3(0.72,0.73,0.72), clamp(q.y+0.45+n*0.35,0.0,1.0)); gl_FragColor = vec4(c, a);
+      fragmentShader: `${noiseGLSL} varying vec2 vU, vI; uniform vec3 uTint; void main(){ vec2 q = vU-0.5; float r = length(q)*2.0, n = vnoise(vU*3.5+vI.x*40.0)*0.6+vnoise(vU*9.0+vI.x*90.0)*0.4; float a = smoothstep(1.0,0.45,r+(n-0.5)*0.5)*vI.y; if (a < 0.01) discard; vec3 c = mix(vec3(0.34,0.36,0.38), vec3(0.72,0.73,0.72), clamp(q.y+0.45+n*0.35,0.0,1.0)); gl_FragColor = vec4(c*uTint, a);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,

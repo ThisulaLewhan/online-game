@@ -33,6 +33,21 @@ class Sfx {
     const lfo = c.createOscillator(), lg = c.createGain(); lfo.frequency.value = 0.11; lg.gain.value = 110; lfo.connect(lg).connect(this.windLp.frequency); lfo.start();
     n.connect(this.windLp).connect(hp).connect(this.wind).connect(this.out); n.start();
   };
+  private bugs: GainNode | null = null;
+  /** Crickets after dark, 0..1. */
+  night(k: number) {
+    const c = this.ctx; if (!c || (k <= 0 && !this.bugs)) return;
+    if (!this.bugs) {
+      this.bugs = c.createGain(); this.bugs.gain.value = 0; this.bugs.connect(this.out);
+      // Two of them, a little apart in pitch and pace: a high tone cut into chirps, which come and go.
+      for (const [pitch, pace, turn] of [[4350, 27, 0.9], [4720, 31, 0.63]]) {
+        const tone = c.createOscillator(), chirp = c.createGain(), rest = c.createGain(), a = c.createOscillator(), b = c.createOscillator(), ka = c.createGain(), kb = c.createGain();
+        tone.frequency.value = pitch; a.frequency.value = pace; b.frequency.value = turn; chirp.gain.value = 0.5; rest.gain.value = 0.35; ka.gain.value = 0.5; kb.gain.value = 0.35;
+        a.connect(ka).connect(chirp.gain); b.connect(kb).connect(rest.gain); tone.connect(chirp).connect(rest).connect(this.bugs); tone.start(); a.start(); b.start();
+      }
+    }
+    this.bugs.gain.setTargetAtTime(k * 0.011, c.currentTime, 0.8);
+  }
   /** The theme of the menu, the lobby and the loading screens. Fades out when the match takes over. */
   music(on: boolean) { if (on !== this.songOn) { this.songOn = on; this.tune(); } }
   private tune() {
@@ -145,6 +160,7 @@ class Sfx {
   /** a short two-note whistle from a teammate who is down */
   callout(at: [number, number, number]) { const c = this.ctx; if (!c) return; const d = this.dest(at, 0.9, 30, 0.5), t = c.currentTime; for (const k of [0, 0.42]) { this.tone(d, t + k, 0.16, 1150, 1720, 0.5); this.tone(d, t + k + 0.17, 0.2, 1720, 1280, 0.5); } }
   clink(at: [number, number, number]) { const c = this.ctx; if (!c) return; const d = this.dest(at, 0.5, 4, 1.3), t = c.currentTime; this.tone(d, t, 0.06, 1900 + Math.random() * 500, 1500, 0.4, "triangle"); this.burst(d, t, 0.05, "bandpass", 3000, 1500, 0.4, 2); }
+  lamp() { const c = this.ctx; if (c) this.click(this.dest(null, 0.3), c.currentTime, 2400, 0.5); }
   pin() { const c = this.ctx; if (!c) return; const d = this.dest(null, 0.45), t = c.currentTime; this.click(d, t, 3100, 0.7); this.tone(d, t + 0.05, 0.12, 2700, 2500, 0.2, "triangle"); }
   whoosh() { const c = this.ctx; if (!c) return; this.burst(this.dest(null, 0.5), c.currentTime, 0.22, "bandpass", 500, 1500, 0.6, 0.8); }
   busy(k: string) {

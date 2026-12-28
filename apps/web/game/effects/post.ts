@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { beam } from "../world/day";
 import { SUN_DIR, type Theme } from "../world/themes";
 
 const vertexShader = "varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }";
@@ -83,9 +84,7 @@ export class Post {
   theme(t: Theme) {
     const u = this.final.uniforms;
     u.lift.value.set(...t.grade.lift); u.gain.value.set(...t.grade.gain); u.sat.value = t.grade.saturation; u.con.value = t.grade.contrast;
-    this.warm.set(t.sunColor);
   }
-  private warm = new THREE.Color();
 
   private resize() {
     this.gl.getDrawingBufferSize(this.size);
@@ -121,7 +120,7 @@ export class Post {
       at.copy(SUN_DIR).multiplyScalar(100).add(cam.position).project(cam);
       cam.getWorldDirection(look);
       const facing = Math.max(0, look.dot(SUN_DIR));
-      u.ray.value.set(this.warm.r, this.warm.g, this.warm.b).multiplyScalar(0.16 * facing * facing);
+      u.ray.value.set(beam.color.r, beam.color.g, beam.color.b).multiplyScalar(0.16 * facing * facing * beam.k);
       this.shafts.uniforms.d.value = main.depthTexture; this.shafts.uniforms.sun.value.set(at.x * 0.5 + 0.5, at.y * 0.5 + 0.5);
       if (facing > 0.05) this.run(this.shafts, this.rays);
     }

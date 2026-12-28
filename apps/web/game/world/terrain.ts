@@ -1,20 +1,23 @@
 import * as THREE from "three";
 import { type GameMap } from "@dropzone/shared";
 import type { QualitySpec } from "@/stores/settings";
+import { daylight } from "./day";
 import { time as grassTime } from "./env";
+import { WARM, noBulbs, type Lamps } from "./lamps";
 import { TERRAIN_LAYERS, noiseGLSL, type Textures } from "./textures";
 import { type Theme } from "./themes";
 
 /** The safe zone drawn on the ground: middle, radius and whether it is on. Where the next one goes is only shown on the maps. */
 export const zoneRing = { now: { value: new THREE.Vector4() } };
 
-export function makeTerrain(map: GameMap, tex: Textures, mask: THREE.Texture, q: QualitySpec, theme: Theme) {
+export function makeTerrain(map: GameMap, tex: Textures, mask: THREE.Texture, q: QualitySpec, theme: Theme, lamps: Lamps | null = null) {
   const { n: N, cell: CELL, half: MAP_HALF, span } = map.grid, CHUNKS = { S: 8, L: 10, XL: 14, A: 8 }[map.size], H = map.heights, group = new THREE.Group();
   const at = (x: number, z: number) => H[Math.min(N - 1, Math.max(0, z)) * N + Math.min(N - 1, Math.max(0, x))];
   const mat = new THREE.MeshStandardMaterial({ roughness: 0.96, metalness: 0 });
   mat.onBeforeCompile = (s) => {
     s.uniforms.tD = { value: tex.terrainD }; if (q.terrainNormals) s.uniforms.tN = { value: tex.terrainN }; s.uniforms.tMask = { value: mask };
     s.uniforms.uZone = zoneRing.now;
+    if (lamps) { s.uniforms.tPool = { value: lamps.pool }; s.uniforms.uLamps = daylight.lamps; s.uniforms.uWarm = { value: WARM }; }
     const t = theme.tints, v3 = (c: number[]) => ({ value: new THREE.Vector3(...c) });
     Object.assign(s.uniforms, { uGround: v3(t.ground), uUnder: v3(t.under), uDirt: v3(t.dirt), uRoad: v3(t.road), uRock: v3(t.rock), uLayers: { value: new THREE.Vector2(theme.ground, theme.under) }, uMoss: { value: theme.moss }, uLevels: { value: new THREE.Vector4(theme.beach, theme.snow, theme.paved, theme.dry) } });
     s.vertexShader = s.vertexShader
@@ -23,7 +26,7 @@ export function makeTerrain(map: GameMap, tex: Textures, mask: THREE.Texture, q:
     s.fragmentShader = s.fragmentShader
       .replace("#include <common>", `#include <common>
         precision highp sampler2DArray;
-        uniform sampler2DArray tD; ${q.terrainNormals ? "uniform sampler2DArray tN;" : ""} uniform sampler2D tMask;
+        uniform sampler2DArray tD; ${q.terrainNormals ? "uniform sampler2DArray tN;" : ""} uniform sampler2D tMask; ${lamps ? "uniform sampler2D tPool; uniform float uLamps; uniform vec3 uWarm;" : ""}
         uniform vec3 uGround, uUnder, uDirt, uRoad, uRock; uniform vec2 uLayers; uniform vec4 uLevels, uZone; uniform float uMoss;
         varying vec3 vWp; varying vec3 vWn; varying vec2 vFor;
         ${noiseGLSL}
@@ -89,8 +92,11 @@ export function makeTerrain(map: GameMap, tex: Textures, mask: THREE.Texture, q:
           if (e > 0.0) diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb*vec3(0.55,0.78,1.35) + vec3(0.0,0.006,0.03), 0.75);
         }`)
       .replace("#include <aomap_fragment>", "reflectedLight.indirectDiffuse *= gShade; reflectedLight.indirectSpecular *= gShade*gShade;");
+    if (lamps) s.fragmentShader = s.fragmentShader.replace("#include <lights_fragment_end>", `#include <lights_fragment_end>
+        if (uLamps > 0.0) reflectedLight.directDiffuse += diffuseColor.rgb*uWarm*texture2D(tPool, vWp.xz/${span.toFixed(1)}+0.5).r*uLamps*1.3;`);
+    noBulbs(s);
   };
-  mat.customProgramCacheKey = () => `terrain-${q.terrainNormals}-${TERRAIN_LAYERS.length}-${span}`;
+  mat.customProgramCacheKey = () => `terrain-${!!lamps}-${q.terrainNormals}-${TERRAIN_LAYERS.length}-${span}`;
 
   const n = (N - 1) / CHUNKS;
   for (let cz = 0; cz < CHUNKS; cz++) for (let cx = 0; cx < CHUNKS; cx++) {
@@ -121,7 +127,7 @@ export function makeTerrain(map: GameMap, tex: Textures, mask: THREE.Texture, q:
 }
 
 /** Real blades around the camera. Instances wrap as the camera moves, so the field is endless but cheap. */
-export function makeGrass({ span, n: N, cell }: GameMap["grid"], heightTex: THREE.Texture, mask: THREE.Texture, count: number, range: number, theme: Theme) {
+export function makeGrass({ span, n: N, cell }: GameMap["grid"], heightTex: THREE.Texture, mask: THREE.Texture, count: number, range: number, theme: Theme, lamps: Lamps | null = null) {
   const g = new THREE.InstancedBufferGeometry();
   const pos: number[] = [], tip: number[] = [];
   let seed = 11;
@@ -147,6 +153,7 @@ export function makeGrass({ span, n: N, cell }: GameMap["grid"], heightTex: THRE
   mat.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, { uCam: cam, uH: { value: heightTex }, uM: { value: mask }, uT: { value: null }, uRootC: { value: new THREE.Vector3(...theme.blades.root) }, uTipC: { value: new THREE.Vector3(...theme.blades.tip) }, uDryC: { value: new THREE.Vector3(...theme.blades.dry) }, uLv: { value: new THREE.Vector2(theme.beach, theme.snow) } });
     s.uniforms.uT = grassTime;
+    if (lamps) { s.uniforms.tPool = { value: lamps.pool }; s.uniforms.uLamps = daylight.lamps; s.uniforms.uWarm = { value: WARM }; }
     s.vertexShader = s.vertexShader
       .replace("#include <common>", `#include <common>
         attribute float aTip; attribute vec4 aOff; uniform vec3 uCam; uniform sampler2D uH, uM; uniform float uT; uniform vec3 uRootC, uTipC, uDryC; uniform vec2 uLv; varying vec3 vG;
@@ -175,8 +182,13 @@ export function makeGrass({ span, n: N, cell }: GameMap["grid"], heightTex: THRE
       .replace("#include <color_fragment>", "diffuseColor.rgb = vG;")
       // Both faces take light from above; a thin blade has no dark side.
       .replace("#include <normal_fragment_begin>", "vec3 normal = normalize((viewMatrix*vec4(0.0,1.0,0.0,0.0)).xyz); vec3 nonPerturbedNormal = normal;");
+    if (lamps) {
+      s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nuniform sampler2D tPool; uniform float uLamps; varying float vPool;").replace("float gust =", "vPool = uLamps > 0.0 ? uLamps*texture2D(tPool, uv).r : 0.0;\n        float gust =");
+      s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\nuniform vec3 uWarm; varying float vPool;").replace("#include <lights_fragment_end>", "#include <lights_fragment_end>\nreflectedLight.directDiffuse += diffuseColor.rgb*uWarm*vPool*1.3;");
+    }
+    noBulbs(s);
   };
-  mat.customProgramCacheKey = () => `grass-${span}-${range}`;
+  mat.customProgramCacheKey = () => `grass-${!!lamps}-${span}-${range}`;
   const m = new THREE.Mesh(g, mat);
   m.frustumCulled = false; m.receiveShadow = true;
   return { mesh: m, cam };

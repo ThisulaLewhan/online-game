@@ -57,6 +57,12 @@ export class Combatant {
   drown = 0;
   /** when a vehicle may run them over again */
   bumped = 0;
+  /** what only this player's own browser knows; whoever brings it gets this player back */
+  seat = "";
+  /** left the match for now: nobody is connected and no connection is waited for */
+  away = false;
+  /** ends the wait for a dropped connection */
+  letGo: (() => void) | null = null;
   /** when this player was last asked to load a map */
   loadSince = 0;
   /** main gun of the previous life, so the next one differs */

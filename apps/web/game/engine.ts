@@ -1,20 +1,22 @@
 import * as THREE from "three";
 import {
-  BREATH_S, BTN, DOOR, FLAG, HEAL_MS, MODE, PICKUP_RANGE, REVIVE_MS, REVIVE_RANGE, RIDE_RANGE, TEAM_NAMES, THROWS, VEHICLES, WEAPONS, canReach, canUseDoor, seatAt, byRank, clamp, goalOf, LADDER, MAPS, rulesOf, heightOf, lerp, pelletDirs, heatNow, heatUp, recoilOf, flightAt, shotOrigin, smoothstep, EMOTE_S, type ResultMsg, spreadFor, stanceOf, dialZoom, nextMark, turnDial, submerged, wrapAngle, zoomFov, WATER_LEVEL, isMapSize, mapKey, MAX_HP, SIGHTS,
-  type DropWhat, type FireMsg, type MapId, type MapSize, type Phase, type SightId, type VehicleKind, type WeaponId,
+  BREATH_S, BTN, DOOR, FLAG, HEAL_MS, MODE, PICKUP_RANGE, REVIVE_MS, REVIVE_RANGE, RIDE_RANGE, TEAM_NAMES, THROWS, VEHICLES, WEAPONS, canReach, canUseDoor, seatAt, byRank, clamp, clockText, dayAt, dayOf, hasNight, BOOMS, goalOf, LADDER, MAPS, rulesOf, heightOf, lerp, pelletDirs, heatNow, heatUp, recoilOf, flightAt, shotOrigin, smoothstep, EMOTE_S, type ResultMsg, spreadFor, stanceOf, dialZoom, nextMark, turnDial, submerged, wrapAngle, zoomFov, WATER_LEVEL, isMapSize, mapKey, MAX_HP, SIGHTS,
+  type DropWhat, type Daytime, type FireMsg, type MapId, type MapSize, type Phase, type SightId, type VehicleKind, type WeaponId,
 } from "@dropzone/shared";
 import { mapImage } from "@/components/hud/mapImage";
 import { net, type NetPlayer, type NetState } from "@/lib/net";
 import { EMPTY_HUD, useGame, type Hud, type Use } from "@/stores/game";
 import { isTouch } from "@/lib/device";
-import { lineup } from "@/lib/lineup";
+import { lineup, standing } from "@/lib/lineup";
 import { qualitySpec, useSettings, type Quality } from "@/stores/settings";
 import { sfx } from "./audio";
+import { TEAM_BANDS } from "./characters/parts";
 import { OWN, Soldier, type Pose, type Seat, type View } from "./characters/soldier";
 import { Effects, SmokeView, makeHoldMark, makeZoneWall } from "./effects/effects";
 import { NadeView } from "./effects/grenades";
 import { dial, eye, glass as rim } from "./systems/glass";
-import { setPin } from "./systems/pins";
+import { numberOf, setPin } from "./systems/pins";
+import { mateBadge } from "./effects/badge";
 import { input, type Action } from "./systems/input";
 import { session, type Car, type CarPose } from "./systems/session";
 import { PlaneView } from "./vehicles/plane";
@@ -23,6 +25,9 @@ import { makeDoors } from "./world/doors";
 import { Post } from "./effects/post";
 import { makeEnvironment, makeSky, makeWater, paintSky, time, UNDER } from "./world/env";
 import { LootView } from "./world/loot";
+import { aimDay, daylight, paintDay } from "./world/day";
+import { hangLamps } from "./world/lamps";
+import { NightLights, type Beam } from "./world/nightlights";
 import { fetchWorld } from "./world/fetchWorld";
 import { makeStructures, surfacesOf } from "./world/structures";
 import { makeGrass, makeTerrain } from "./world/terrain";
@@ -35,6 +40,8 @@ import { makeVegetation } from "./world/vegetation";
 
 const V = THREE.Vector3;
 const FOV = 62;
+/** How far a gun can reach before something is in its way. */
+const free = (o: THREE.Vector3, d: THREE.Vector3, max: number) => session.world.raycast(o.x, o.y, o.z, d.x, d.y, d.z, max, false);
 /** Everything that belongs to one map and goes away with it. */
 interface Built {
   /** map and size in one word */
@@ -46,6 +53,11 @@ export class Engine {
   private q;
   private sun!: THREE.DirectionalLight;
   private hemi!: THREE.HemisphereLight;
+  private lights!: NightLights;
+  /** time of day in a match that has one, and the moment the shadows were last turned to */
+  private day: Daytime | null = null; private turned = -1; private beams: Beam[] = []; private lit: { x: number; y: number; z: number }[] = []; private told2 = 0;
+  /** share of the match to show instead of the real one, for looking at a time of day */
+  dayTest: number | null = null;
   private sky!: THREE.Mesh;
   private built: Built | null = null;
   private building: string | null = null;
@@ -105,6 +117,7 @@ export class Engine {
     }
     this.hemi = new THREE.HemisphereLight();
     this.sky = makeSky();
+    this.lights = new NightLights(this.touch || !q.post); scene.add(this.lights.group);
     this.loot = new LootView(); this.nades = new NadeView(); this.cars = new VehicleView(q.shadow > 0); this.plane = new PlaneView(); this.drops = new DropView(q.shadow > 0); scene.add(this.drops.group, this.stage.group);
     scene.add(this.sun, this.sun.target, this.hemi, this.sky, this.loot.group, this.fx.group, this.wall.mesh, this.hold.group, this.smoke.mesh, this.nades.group, this.cars.group, this.plane.group);
     // Someone who joins a room meanwhile gets the map of that room first.
@@ -151,10 +164,12 @@ export class Engine {
       if (await step(0.6)) return drop();
       const hTex = heightTexture(map, map.grid.n), mask = groundMask(map, map.grid.span, (this.touch ? 1024 : 2048) * (size === "L" || size === "XL" ? 2 : 1));
       own.push(hTex, mask);
-      group.add(makeTerrain(map, tex, mask, q, theme));
+      const lamps = size === "XL" ? hangLamps(map, world) : null;
+      if (lamps) own.push(lamps.tex, lamps.pool);
+      group.add(makeTerrain(map, tex, mask, q, theme, lamps));
       group.add(makeWater(hTex, map.grid.span, 5000));
       if (await step(0.68)) return drop();
-      const parts = makeStructures(map, tex, q.detail);
+      const parts = makeStructures(map, tex, q.detail, lamps);
       let made = parts.next();
       for (let i = 1; !made.done; made = parts.next(), i++) if (await step(Math.min(0.84, 0.68 + i * 0.015))) return drop();
       const structures = made.value;
@@ -162,7 +177,7 @@ export class Engine {
       const doors = makeDoors(map); group.add(doors.group);
       const veg = makeVegetation(map, tex, q, theme); group.add(veg.group);
       if (await step(0.9)) return drop();
-      const grass = q.grass ? makeGrass(map.grid, hTex, mask, Math.round(q.grass * Math.min(1, theme.blades.density)), q.grassRange, theme) : null;
+      const grass = q.grass ? makeGrass(map.grid, hTex, mask, Math.round(q.grass * Math.min(1, theme.blades.density)), q.grassRange, theme, lamps) : null;
       if (grass) group.add(grass.mesh);
       const env = makeEnvironment(gl, theme); own.push(env);
 
@@ -170,9 +185,8 @@ export class Engine {
       if (await step(0.92)) { if (this.built) applyTheme(this.built.theme); return drop(); }
       paintSky(this.sky.material as THREE.ShaderMaterial, theme);
       gl.toneMappingExposure = theme.exposure;
-      this.murk(false, theme);
-      this.sun.color.set(theme.sunColor); this.sun.intensity = theme.sunPower;
-      this.hemi.color.set(theme.skyLight); this.hemi.groundColor.set(theme.groundLight); this.hemi.intensity = theme.fill;
+      this.turned = -1; this.day = null; aimDay(null, theme); this.light(theme); this.murk(false, theme);
+      this.lights.use(lamps, theme.fog);
       scene.environment = env.texture;
       this.post?.theme(theme);
       const old = this.built;
@@ -270,9 +284,12 @@ export class Engine {
     // shared follow-ups
     const low = this.cam.position.y < WATER_LEVEL && session.world.map.height(this.cam.position.x, this.cam.position.z) < WATER_LEVEL;
     if (low !== this.under) this.murk(low);
+    this.dawn(inMatch ? s : null);
+    if (this.day || this.under) (this.scene.fog as THREE.FogExp2).color.copy(this.under ? tmpC.copy(UNDER).multiply(daylight.tint.value) : HAZE);
+    this.carry(dt, inMatch ? s : null);
     this.sky.position.copy(this.cam.position);
     // The box and its contents must move together, so both wait for the same frame.
-    if (this.tick++ % this.q.shadowEvery === 0) { this.sunFollow(); if (this.q.shadowEvery > 1) this.gl.shadowMap.needsUpdate = true; }
+    if (this.tick++ % this.q.shadowEvery === 0) { this.turnSun(); this.sunFollow(); if (this.q.shadowEvery > 1) this.gl.shadowMap.needsUpdate = true; }
     const { veg, grass, structures } = this.built;
     const zoom = this.through ? Math.tan((FOV * Math.PI) / 360) / Math.tan((this.fov * Math.PI) / 360) : 1;
     this.loot.near(this.cam.position, zoom, this.touch ? 70 : 130); this.built.doors.near(this.cam.position, zoom, this.touch ? 40 : 80);
@@ -291,9 +308,53 @@ export class Engine {
     this.under = under;
     fog.color.copy(under ? UNDER : HAZE); fog.density = under ? 0.055 : theme.fog;
     this.sky.visible = !under; this.scene.background = under ? UNDER : null;
-    this.sun.intensity = theme.sunPower * (under ? 0.45 : 1);
+    this.light(theme);
     sfx.muffle(under);
   }
+  private light(theme = this.built!.theme) { paintDay(this.day, theme, { lift: this.post ? 1 : 1.45, sun: this.sun, hemi: this.hemi, scene: this.scene, sky: this.sky.material as THREE.ShaderMaterial }, this.under); }
+  /** The time of day. Everybody reads it off the clock of the room, so it is equally dark for all. */
+  private dawn(s: NetState | null) {
+    const was = this.day;
+    this.day = s && hasNight(s) ? (this.dayTest !== null ? dayAt(this.dayTest) : s.phase === "ended" && was ? was : dayOf(s, session.serverNow())) : null;
+    if (this.day || was) this.light();
+    if (was && !this.day) this.turned = -1;
+    sfx.night(this.day && !this.under ? daylight.stars.value : 0);
+    const me = s?.players.get(net.id);
+    // Said once, when it is dark enough to want it.
+    if (this.day && me?.alive && s!.phase === "playing" && this.told2 !== s!.startAt && this.day.t < 0.5 && this.day.night > 0.4) { this.told2 = s!.startAt; if (!me.lamp) useGame.getState().toast(this.touch ? "It is getting dark. The lamp button turns on your light" : "It is getting dark. V turns on your lamp"); }
+  }
+  /** The sun moves too little in a second to see, but its shadows would shiver if they followed every frame. */
+  private turnSun() {
+    const at = this.day ? Math.round(this.day.t * 1800) + (this.day.moonlight > 0 ? 1e4 : 0) : -2;
+    if (at !== this.turned) { this.turned = at; aimDay(this.day, this.built!.theme); }
+  }
+  /** Head lamps, headlights, and who stands near a lamp in a house. */
+  private carry(dt: number, s: NetState | null) {
+    const { beams, lit } = this; beams.length = lit.length = 0;
+    if (s && this.day) {
+      const from = (x: number, y: number, z: number, yaw: number, pitch: number, own: boolean, car: boolean) => { const c = Math.cos(pitch); beams.push({ x, y, z, dx: -Math.sin(yaw) * c, dy: Math.sin(pitch), dz: -Math.cos(yaw) * c, own, car }); };
+      for (const [id, a] of this.actors) {
+        const p = s.players.get(id), own = id === net.id;
+        if (!p?.alive || (!a.group.visible && !own)) continue;
+        const { x, y, z } = a.group.position, car = p.ride ? session.cars.get(p.ride) : null, st = own ? session.cur.stance : this.stances.get(id) ?? 0;
+        if (own || this.cam.position.distanceTo(a.group.position) < 70) { if (own) lit.unshift({ x, y, z }); else lit.push({ x, y, z }); }
+        if (!p.lamp) continue;
+        if (car && p.seat === 0) {
+          const c = session.carPose(car), k = car.net.kind, sn = Math.sin(c.yaw), cs = Math.cos(c.yaw), nose = k === "bike" ? 0.75 : k === "buggy" ? 1.5 : 2.05, up = k === "bike" ? 1.02 : k === "buggy" ? 0.72 : 0.92;
+          for (const side of k === "bike" ? [0] : [-0.62, 0.62]) from(c.x - sn * nose + cs * side, c.y + up + Math.sin(c.pitch) * nose, c.z - cs * nose - sn * side, c.yaw, c.pitch - 0.06, own, true);
+          continue;
+        }
+        const yaw = own ? input.yaw : session.sample(id)?.yaw ?? p.yaw, pitch = own ? input.pitch : session.sample(id)?.pitch ?? p.pitch, flat = Math.max(0, st - 1) * 0.75 + 0.14;
+        // Through a sight the light comes from the eye, so it falls where the weapon points.
+        if (own && this.through) from(this.cam.position.x, this.cam.position.y, this.cam.position.z, yaw, pitch, true, false);
+        else from(x - Math.sin(yaw) * flat, y + (car ? 1.35 : heightOf(st) - 0.09), z - Math.cos(yaw) * flat, yaw, pitch, own, false);
+      }
+    }
+    if (this.day || beams.length) this.lights.update(dt, beams, lit, this.cam.position, this.gl.domElement.height);
+    else if (this.lampsOn) this.lights.update(dt, beams, lit, this.cam.position, this.gl.domElement.height);
+    this.lampsOn = !!this.day;
+  }
+  private lampsOn = false;
   /** how deep in smoke the camera is, 0..1 */
   private smokeIn = 0;
   /** Shadow box follows the view and snaps to texels so edges do not crawl. */
@@ -305,8 +366,10 @@ export class Engine {
     const { map } = session.world, edge = map.grid.half - 4;
     c.y = Math.max(WATER_LEVEL - 2, map.height(clamp(c.x, -edge, edge), clamp(c.z, -edge, edge)));
     const zA = SUN_DIR, xA = new V(0, 1, 0).cross(zA).normalize(), yA = new V().crossVectors(zA, xA);
+    // The grid starts close by: seen from the middle of the map, the smallest turn of the sun would move it by metres.
+    const o = tmp3.set(Math.round(c.x / 64) * 64, 0, Math.round(c.z / 64) * 64); c.sub(o);
     const px = Math.round(c.dot(xA) / texel) * texel, py = Math.round(c.dot(yA) / texel) * texel, pz = c.dot(zA);
-    this.sun.target.position.set(0, 0, 0).addScaledVector(xA, px).addScaledVector(yA, py).addScaledVector(zA, pz);
+    this.sun.target.position.copy(o).addScaledVector(xA, px).addScaledVector(yA, py).addScaledVector(zA, pz);
     this.sun.position.copy(this.sun.target.position).addScaledVector(SUN_DIR, 130);
   }
 
@@ -352,19 +415,19 @@ export class Engine {
   }
 
   private lobby(dt: number, s: NetState) {
-    const list = lineup(s.players.values(), net.id), n = 1 + 2 * Math.max(0, ...list.map((l) => Math.abs(l.place))), { x, z, yaw } = this.built!.theme.stage;
+    const list = lineup(s.players.values(), net.id), n = 1 + 2 * Math.max(0, ...list.map((l) => Math.abs(standing(l.place, list.length).side))), { x, z, yaw } = this.built!.theme.stage;
     const fx = -Math.sin(yaw), fz = -Math.cos(yaw), rx = Math.cos(yaw), rz = -Math.sin(yaw);
     this.syncActors(list.map(({ p }) => p.id), s);
     const upright = this.cam.aspect < 1, gap = upright ? 0.78 : 1.02;
-    const kit: WeaponId[] = ["rifle", "ak", "scar", "sniper", "pdw", "shotgun"];
+    const kit: WeaponId[] = ["rifle", "ak", "scar", "sniper", "pdw", "shotgun", "lmg", "dmr", "smg", "auto12"];
     list.forEach(({ p, place }) => {
-      const a = this.actors.get(p.id)!, o = -place * gap, back = Math.abs(o) * 0.22;
+      const a = this.actors.get(p.id)!, at = standing(place, list.length), o = -at.side * gap, back = Math.abs(o) * 0.22 + at.row * 1.15;
       const px = x + rx * o - fx * back, pz = z + rz * o - fz * back;
       a.group.position.set(px, session.world.groundAt(px, pz, 50), pz);
       a.group.visible = p.connected;
       // Bare-headed, so the person somebody chose can be seen.
       a.wear(OWN, 0);
-      a.update(dt, { ...STILL, yaw: yaw - o * 0.07, weapon: kit[p.slot], flags: FLAG.GROUND });
+      a.update(dt, { ...STILL, yaw: yaw - o * 0.07, weapon: kit[p.slot % kit.length], flags: FLAG.GROUND });
     });
     const y = session.world.map.height(x, z), sway = Math.sin(time.value * 0.23) * 0.12;
     // The squad has to fit between the panels of Lobby.tsx: beside the match card and the start button, or above them in a small window.
@@ -426,7 +489,7 @@ export class Engine {
 
   private syncActors(ids: string[], s: NetState) {
     // Everyone keeps their own outfit; team matches give both sides one colour of armband and helmet stripe.
-    const band = (p: NetPlayer) => (rulesOf(s).teams ? p.team : p.slot);
+    const band = (p: NetPlayer) => (rulesOf(s).teams ? TEAM_BANDS[p.team] : p.slot);
     for (const [id, a] of this.actors) { const p = s.players.get(id); if (!ids.includes(id) || !p || a.look !== p.slot || a.woman !== p.woman || a.band !== band(p)) { a.dispose(); this.actors.delete(id); } }
     for (const id of ids) if (!this.actors.has(id)) {
       const p = s.players.get(id)!, a = new Soldier(p.slot, band(p), this.q.shadow > 0, this.touch && !this.q.shadow, p.woman);
@@ -521,7 +584,7 @@ export class Engine {
         continue;
       }
       actor.group.position.set(p.x, p.y, p.z);
-      actor.update(dt, { vx: p.vx, vy: p.vy, vz: p.vz, yaw: p.flags & FLAG.CLIMB ? this.ladderYaw(p.x, p.z, p.yaw) : p.yaw, pitch: p.pitch, flags: p.flags, stance: this.ease(id, p.flags, dt), tilt: p.flags & FLAG.PRONE ? session.world.tilt(p, p.yaw) : 0, weapon: p.weapon, alive: p.alive });
+      actor.update(dt, { vx: p.vx, vy: p.vy, vz: p.vz, yaw: p.flags & FLAG.CLIMB ? this.ladderYaw(p.x, p.z, p.yaw) : p.yaw, pitch: p.pitch, flags: p.flags, stance: this.ease(id, p.flags, dt), tilt: p.flags & FLAG.PRONE ? session.world.tilt(p, p.yaw) : 0, weapon: p.weapon, alive: p.alive, room: actor.group.position.distanceToSquared(this.cam.position) < 3600 * (FOV / this.fov) ** 2 ? free : undefined });
     }
 
     this.markAllies(s, ids, me);
@@ -571,7 +634,7 @@ export class Engine {
       mine.wear(me.vest, me.lid, this.shag(me.suit, this.stepY, mine));
       mine.outline(play && alive && !close && !session.ride);
       const seat = car && pose ? seatPose(car.net.kind, session.seat, pose) : null, still = seat ? 0 : 1;
-      mine.update(dt, { ride: seat, cook: this.cooking, vx: b.vx * still, vy: b.vy, vz: b.vz * still, yaw: !alive ? me.yaw : seat && session.seat === 0 ? pose!.yaw : b.climb ? this.ladderYaw(b.x, b.z, input.yaw) : input.yaw + (close ? this.swayX : 0), pitch: input.pitch, flags: this.selfFlags(), stance: b.stance, tilt: b.stance > 1 && !seat ? session.world.tilt(b, input.yaw) : 0, weapon: this.weapon, alive }, view);
+      mine.update(dt, { ride: seat, cook: this.cooking, vx: b.vx * still, vy: b.vy, vz: b.vz * still, yaw: !alive ? me.yaw : seat && session.seat === 0 ? pose!.yaw : b.climb ? this.ladderYaw(b.x, b.z, input.yaw) : input.yaw + (close ? this.swayX : 0), pitch: input.pitch, flags: this.selfFlags(), stance: b.stance, tilt: b.stance > 1 && !seat ? session.world.tilt(b, input.yaw) : 0, weapon: this.weapon, alive, room: free }, view);
     }
     if (!alive || !play) input.onTarget = false;
     if (alive && play) { this.findAim(s, ids, b); this.throwing(now, mine, armed); this.shooting(now, w, mine, px - e.x, py - e.y, pz - e.z, armed); } else { this.nades.aim(null, 0, 0, 0, NONE); this.cooking = false; input.cook = input.hurl = null; }
@@ -780,7 +843,7 @@ export class Engine {
   }
 
   private marks = new Map<string, THREE.Mesh>();
-  /** A small arrow over team mates, visible through walls. */
+  /** The number of a team mate over their head, visible through walls. */
   private markAllies(s: NetState, ids: string[], me: NetPlayer) {
     const teams = rulesOf(s).teams;
     if (!teams && !this.marks.size) return;
@@ -790,13 +853,14 @@ export class Engine {
       const p = s.players.get(id)!, show = id !== net.id && p.team === me.team && p.alive;
       let m = this.marks.get(id);
       if (!m) {
-        m = new THREE.Mesh(new THREE.CircleGeometry(0.16, 3).rotateZ(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: "#a9d06a", depthTest: false, transparent: true, fog: false }));
+        m = new THREE.Mesh(new THREE.PlaneGeometry(0.44, 0.55), new THREE.MeshBasicMaterial({ map: mateBadge(1, false), depthTest: false, transparent: true, fog: false }));
         m.renderOrder = 20; this.marks.set(id, m); this.scene.add(m);
       }
-      (m.material as THREE.MeshBasicMaterial).color.set(p.flags & FLAG.DOWN ? ((session.calls.get(id) ?? 0) > performance.now() && performance.now() % 400 < 200 ? "#ffffff" : "#ff6a4a") : "#a9d06a");
+      const down = !!(p.flags & FLAG.DOWN), mat = m.material as THREE.MeshBasicMaterial;
+      mat.map = mateBadge(numberOf(id), down); mat.opacity = down && (session.calls.get(id) ?? 0) > performance.now() && performance.now() % 400 < 200 ? 0.25 : 1;
       const a = this.actors.get(id)!.group;
       m.visible = show && a.visible;
-      m.position.copy(a.position); m.position.y += 2.25;
+      m.position.copy(a.position); m.position.y += 2.35;
       m.quaternion.copy(this.cam.quaternion);
       m.scale.setScalar(Math.max(1, m.position.distanceTo(this.cam.position) / 18));
     }
@@ -930,6 +994,7 @@ export class Engine {
       return;
     }
     if (a === "jump") { if (session.cur.mode === MODE.PLANE) { session.flush(); net.send("jump"); } }
+    else if (a === "lamp") { if (hasNight(s)) { net.send("lamp", !me.lamp); sfx.lamp(); } }
     else if (a === "reload") this.reload(performance.now());
     else if (a === "slot0" || a === "slot1") { const n = a === "slot0" ? 0 : 1; if (g.inv && g.inv.active !== n) net.send("switch", n); }
     else if (a === "swap") { if (g.inv) net.send("switch", g.inv.active ? 0 : 1); }
@@ -943,6 +1008,17 @@ export class Engine {
     else if (a === "heal") {
       if (!g.inv?.medkits) g.toast("No med kits", "bad"); else if (me.hp >= MAX_HP) g.toast("Health is full"); else net.send("heal");
     }
+  }
+
+  /** Frag grenades that would hurt here, a little beyond their blast because they roll. The closest three are plenty to run from. */
+  private nearNades(b: { x: number; y: number; z: number }): Hud["nades"] {
+    const R = BOOMS.frag.r + 2.5, out: (Hud["nades"][number] & { d: number })[] = [];
+    for (const f of session.nades) {
+      if (f.k !== "frag") continue;
+      const dx = f.n.x - b.x, dz = f.n.z - b.z, d = Math.hypot(dx, f.n.y - b.y - 0.8, dz);
+      if (d < R) out.push({ id: f.id, turn: wrapAngle(Math.atan2(-dx, -dz) - input.yaw), near: clamp(1 - d / R, 0, 1), d });
+    }
+    return out.length ? out.sort((p, q) => p.d - q.d).slice(0, 3) : NO_NADES;
   }
 
   private use(u: Use) { session.flush(); net.send("use", { k: u.k, id: u.id }); }
@@ -1026,11 +1102,14 @@ export class Engine {
       busy: session.busyEnd > now ? { text: session.busyKind === "refuel" ? "Refuelling" : "Reviving", t: 1 - (session.busyEnd - now) / (session.busyMs || 1) } : null,
       cook: this.cooking && input.cook ? { k: input.cook, p: this.power } : null,
       ride: car && car.net ? { kind: car.net.kind, name: car.def.name, speed: Math.round(Math.abs(car.id === session.ride && session.drive ? session.carPose(car).speed : car.net.speed) * 3.6), hp: Math.max(0, car.net.hp / car.def.hp), fuel: car.net.fuel / 100, seat: session.seat, seats: car.def.seats.length, taken: [car.net.s0, car.net.s1, car.net.s2, car.net.s3].slice(0, car.def.seats.length).map(Boolean) } : null,
+      day: this.day ? { clock: clockText(this.day.hour), night: Math.round(this.day.night * 20) / 20, lamp: me.lamp } : null,
+      nades: me.alive && phase === "playing" ? this.nearNades(b) : NO_NADES,
       fallen: mode.teams ? [...s.players.values()].filter((p) => p.id !== net.id && p.alive && p.team === me.team && p.flags & FLAG.DOWN).map((p) => ({ name: p.name, far: Math.round(Math.hypot(p.x - b.x, p.z - b.z)) })) : [],
     };
     useGame.getState().set({ hud });
   }
 }
+const NO_NADES: Hud["nades"] = [], tmpC = new THREE.Color();
 const tmp = new V(), tmp2 = new V(), tmp3 = new V(), hand = new V();
 const NONE = { x: 0, y: 0, z: 0 };
 /** How somebody sits, per vehicle and seat. */

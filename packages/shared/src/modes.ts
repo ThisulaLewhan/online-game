@@ -42,8 +42,8 @@ export const MODES: Record<GameModeId, GameMode> = {
 /** Players in one team of a royale. 0 is two teams of any size. */
 export const SQUADS = [1, 2, 3, 4, 0] as const;
 export const SQUAD_NAMES: Record<number, string> = { 1: "Solo", 2: "Duo", 3: "Trio", 4: "Squad", 0: "Two teams" };
-/** Room for everybody in teams of that size, and for pairs also a team more, so that friends can play one against two. */
-const SQUAD_SIDES: Record<number, number> = { 2: 4, 3: 3, 4: 2, 0: 2 };
+/** Room for everybody in teams of that size. */
+const SQUAD_SIDES: Record<number, number> = { 2: 5, 3: 4, 4: 3, 0: 2 };
 const royales = new Map<number, GameMode>(SQUADS.map((n) => [n, n === 1 ? { ...MODES.classic, teams: false } : { ...MODES.classic, sides: SQUAD_SIDES[n], crew: n }]));
 /** A mode as this room plays it: the host picks how large the teams of a royale are. */
 export const rulesOf = (s: { mode: string; squad: number }): GameMode => (s.mode === "classic" && royales.get(s.squad)) || MODES[s.mode as GameModeId];
@@ -132,7 +132,7 @@ export const LADDER: GunId[] = ["rifle", "smg", "ak", "scar", "pdw", "lmg", "sho
 /** Score that ends the match, or 0. */
 export const goalOf = (s: Pick<MatchSettings, "mode" | "target">) => (s.mode === "gungame" ? LADDER.length : MODES[s.mode].hasTarget ? s.target : 0);
 
-export const TEAM_NAMES = ["Orange", "Blue", "Green", "Red"] as const;
+export const TEAM_NAMES = ["Orange", "Blue", "Green", "Red", "Purple"] as const;
 export const sidesLabel = (m: GameMode) => (!m.teams ? "Everyone for themselves" : m.crew ? `Teams of ${["", "", "two", "three", "four"][m.crew]}` : "Two teams");
 /** The next team with a free place for someone in team `mine`, or null. `all` holds everyone's team, theirs included. */
 export function nextTeam(m: GameMode, all: number[], mine: number): number | null {

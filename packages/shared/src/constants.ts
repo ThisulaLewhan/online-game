@@ -1,5 +1,5 @@
 export const ROOM_NAME = "dropzone";
-export const MAX_PLAYERS = 6;
+export const MAX_PLAYERS = 10;
 export const CODE_LENGTH = 5;
 /** No 0/O/1/I/L: codes get read out loud. */
 export const CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
@@ -15,9 +15,13 @@ export const MAX_REWIND_MS = 450;
 
 export const LOBBY_RECONNECT_S = 20;
 export const MATCH_RECONNECT_S = 45;
+/** Whoever leaves a running match can come back until it ends. In a royale only during its first minutes; until then their character stays where it is. */
+export const REJOIN_MS = 5 * 60000;
+/** A match without opponents, or without anybody, waits this long for somebody to return. */
+export const ALONE_MS = 2 * 60000;
 
 /** Bumped whenever client and server must be deployed together. */
-export const PROTOCOL = 11;
+export const PROTOCOL = 12;
 
 export const MAX_HP = 250;
 /**

@@ -4,7 +4,7 @@ import { useState, type ReactNode } from "react";
 import { MAX_PLAYERS, TEAM_NAMES, nextTeam, rulesOf } from "@dropzone/shared";
 import { useCanFullscreen, useTouch } from "@/lib/device";
 import { sfx } from "@/game/audio";
-import { lineup } from "@/lib/lineup";
+import { inRows, lineup } from "@/lib/lineup";
 import { net } from "@/lib/net";
 import { useGame } from "@/stores/game";
 import { useSettings } from "@/stores/settings";
@@ -31,7 +31,7 @@ function Corner({ label, onClick, children }: { label: string; onClick: () => vo
 export default function LobbyView({ lobby, me, status, start }: { lobby: LobbyState; me: string | null; status: string; /** the one big button */ start: ReactNode }) {
   const go = useGame((s) => s.go), [picking, setPicking] = useState(false), [copied, setCopied] = useState<"code" | "link" | null>(null), [asked, setAsked] = useState<string | null>(null);
   const [full, toggleFull] = useFullscreen(), canFull = useCanFullscreen(), touch = useTouch();
-  const host = lobby.hostId === me, teams = rulesOf(lobby).teams, open = MAX_PLAYERS - lobby.players.length, url = `${window.location.origin}/join/${lobby.code}`;
+  const host = lobby.hostId === me, teams = rulesOf(lobby).teams, open = MAX_PLAYERS - lobby.players.length, many = lobby.players.length > 5, url = `${window.location.origin}/join/${lobby.code}`;
   const mine = lobby.players.find((p) => p.id === me);
   const other = mine && teams ? nextTeam(rulesOf(lobby), lobby.players.map((p) => p.team), mine.team) : null;
   const copy = async (what: "code" | "link") => {
@@ -64,8 +64,9 @@ export default function LobbyView({ lobby, me, status, start }: { lobby: LobbySt
           </div>
           {start}
         </section>
-        <ul className="flex min-w-0 flex-1 items-end justify-center gap-1.5 max-[740px]:grid max-[740px]:grid-cols-3 desk:max-lg:grid desk:max-lg:grid-cols-3 tall:grid tall:grid-cols-3 tall:items-stretch" aria-label="Players">
-          {lineup(lobby.players, me).map(({ p }) => <Slot key={p.id} p={p} me={p.id === me} isHost={p.id === lobby.hostId} color={teams ? TEAM_COLORS[p.team] : SLOT_COLORS[p.slot]} canKick={host && p.id !== me} asked={asked === p.id} onAsk={(on) => setAsked(on ? p.id : null)} />)}
+        <ul className={`min-w-0 flex-1 items-end justify-center gap-1.5 ${many ? "grid grid-cols-5 desk:min-[1024px]:[&>li]:max-w-none" : "flex"} max-[740px]:grid max-[740px]:grid-cols-3 desk:max-lg:grid desk:max-lg:grid-cols-3 tall:grid tall:grid-cols-3 tall:items-stretch`} aria-label="Players">
+          {many && mine && <li className="col-span-full flex justify-center"><Looks p={mine} /></li>}
+          {inRows(lineup(lobby.players, me)).map(({ p }) => <Slot key={p.id} p={p} me={p.id === me} looks={!many} isHost={p.id === lobby.hostId} color={teams ? TEAM_COLORS[p.team] : SLOT_COLORS[p.slot]} canKick={host && p.id !== me} asked={asked === p.id} onAsk={(on) => setAsked(on ? p.id : null)} />)}
           {open > 0 && (
             <li className="min-w-0 max-w-32 flex-1 max-[740px]:max-w-none tall:max-w-none desk:min-[741px]:max-w-44">
               <button type="button" onClick={invite} data-testid="invite" className="flex h-14 w-full items-center justify-center gap-2 border-2 border-dashed border-ash bg-ink/75 px-1 hover:bg-steel active:bg-steel desk:h-16">
@@ -81,7 +82,17 @@ export default function LobbyView({ lobby, me, status, start }: { lobby: LobbySt
   );
 }
 
-function Slot({ p, me, isHost, color, canKick, asked, onAsk }: { p: Member; me: boolean; isHost: boolean; color: string; canKick: boolean; asked: boolean; onAsk: (on: boolean) => void }) {
+/** Man or woman, for your own character. */
+function Looks({ p }: { p: Member }) {
+  return (
+    <div role="group" aria-label="Your character" className="flex w-full max-w-52">
+      {[false, true].map((w) => <button key={String(w)} type="button" aria-pressed={p.woman === w} onClick={() => { sfx.ui(); useSettings.getState().set({ woman: w }); net.send("woman", w); }}
+        className={`h-11 min-w-0 flex-1 font-display text-lg font-semibold ${p.woman === w ? "bg-bone text-ink" : "bg-ink/75 hover:bg-steel active:bg-steel"}`}>{w ? "Woman" : "Man"}</button>)}
+    </div>
+  );
+}
+
+function Slot({ p, me, looks, isHost, color, canKick, asked, onAsk }: { p: Member; me: boolean; looks: boolean; isHost: boolean; color: string; canKick: boolean; asked: boolean; onAsk: (on: boolean) => void }) {
   const [text, tone] = !p.connected ? ["Reconnecting", "text-blood"] : !p.loaded ? ["Loading", "text-ash"] : isHost ? ["Host", "text-ember"] : p.ready ? ["Ready", "text-olive"] : ["Not ready", "text-ash"];
   const face = (
     <>
@@ -93,11 +104,8 @@ function Slot({ p, me, isHost, color, canKick, asked, onAsk }: { p: Member; me: 
   const box = `block h-14 w-full border-t-4 px-2 pt-1 text-left desk:h-16 desk:px-3 ${canKick ? "hover:bg-steel" : ""} ${me ? "bg-steel/95" : "bg-ink/85"}`;
   return (
     <li className="relative min-w-0 max-w-32 flex-1 max-[740px]:max-w-none tall:max-w-none desk:min-[741px]:max-w-44">
-      {me && (
-        <div role="group" aria-label="Your character" className="mb-1.5 flex">
-          {[false, true].map((w) => <button key={String(w)} type="button" aria-pressed={p.woman === w} onClick={() => { sfx.ui(); useSettings.getState().set({ woman: w }); net.send("woman", w); }}
-            className={`h-11 min-w-0 flex-1 font-display text-lg font-semibold ${p.woman === w ? "bg-bone text-ink" : "bg-ink/75 hover:bg-steel active:bg-steel"}`}>{w ? "Woman" : "Man"}</button>)}
-        </div>
+      {me && looks && (
+        <div className="mb-1.5 flex"><Looks p={p} /></div>
       )}
       {canKick ? <button type="button" aria-expanded={asked} aria-label={`${p.name}, ${text}. Options`} onClick={() => onAsk(!asked)} className={box} style={{ borderColor: color }}>{face}</button> : <div className={box} style={{ borderColor: color }}>{face}</div>}
       {asked && canKick && <button type="button" onClick={() => { onAsk(false); net.send("kick", p.id); }} className="absolute inset-x-0 bottom-full mb-1.5 h-11 truncate bg-blood px-1 font-display text-lg font-semibold hover:brightness-110 active:brightness-90" aria-label={`Remove ${p.name}`}>Remove</button>}

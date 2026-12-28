@@ -2,10 +2,11 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Vector3 } from "three";
-import { AMMO, ARMOR_VALUE, BREATH_S, DOWN_HP, MAX_CANS, MAX_FRAGS, MAX_HP, MAX_MEDKITS, MAX_SMOKES, TEAM_NAMES, mayDrop, rulesOf, isAmmo, lootLabel, shown, WEAPONS, type DropWhat, type InvMsg, type KillMsg } from "@dropzone/shared";
+import { AMMO, ARMOR_VALUE, BREATH_S, DOWN_HP, MAX_CANS, MAX_FRAGS, MAX_HP, MAX_MEDKITS, MAX_SMOKES, REJOIN_MS, TEAM_NAMES, mayDrop, rulesOf, isAmmo, lootLabel, shown, WEAPONS, type DropWhat, type InvMsg, type KillMsg } from "@dropzone/shared";
 import { eye } from "@/game/systems/glass";
 import { BAG, BAG_KEYS, input } from "@/game/systems/input";
-import { PIN_COLOR, PIN_TEAM } from "@/game/systems/pins";
+import { numberOf } from "@/game/systems/pins";
+import { mateColor } from "@/lib/mates";
 import { session } from "@/game/systems/session";
 import { usePortrait, useTouch } from "@/lib/device";
 import { HINTS } from "@/lib/controlsHelp";
@@ -24,8 +25,8 @@ import { Dot, Scope } from "./Scope";
 import TouchControls from "./TouchControls";
 
 /** What the keys do, small in the corner, for people who are new to the game. */
-function Keys({ of, loadout }: { of: keyof typeof HINTS; loadout?: boolean }) {
-  const rows = loadout && of === "foot" ? [...HINTS.foot.slice(0, -1), ["L", "Next guns"], HINTS.foot[HINTS.foot.length - 1]] : HINTS[of], half = rows.length > 8 ? Math.ceil(rows.length / 2) : rows.length;
+function Keys({ of, loadout, dark }: { of: keyof typeof HINTS; loadout?: boolean; dark?: boolean }) {
+  const own = HINTS[of], more = [...(loadout && of === "foot" ? [["L", "Next guns"]] : []), ...(dark ? [["V", of === "driver" ? "Headlights" : "Head lamp"]] : [])], rows = [...own.slice(0, -1), ...more, own[own.length - 1]], half = rows.length > 8 ? Math.ceil(rows.length / 2) : rows.length;
   return (
     <dl className="absolute bottom-4 right-4 grid grid-flow-col gap-x-4 bg-ink/35 px-2.5 py-2 text-sm font-medium leading-none opacity-80" style={{ gridTemplateRows: `repeat(${half}, auto)` }} data-testid="keys">
       {rows.map(([key, does]) => (
@@ -55,7 +56,7 @@ export default function Hud() {
       <div className="absolute inset-0 transition-opacity duration-500" style={{ opacity: hud.outside && alive ? 1 : 0, background: "radial-gradient(circle at center, rgb(24 92 200 / 0.1) 35%, rgb(18 78 190 / 0.5) 100%)" }} data-testid="blue" data-on={hud.outside && alive} aria-hidden />
       <Pins />
       {alive && <Scope />}
-      {alive && hud.sighted && <Dot sight={hud.sight} hot={hud.onTarget} />}
+      {alive && hud.sighted && <Dot sight={hud.sight} />}
       {touch && <TouchControls alive={alive} playing={phase === "playing"} />}
       {/* top centre: match */}
       <div className="absolute inset-x-0 top-4 flex flex-col items-center touch:top-[calc(var(--st)+6px)]">
@@ -95,11 +96,12 @@ export default function Hud() {
       {/* top left: map, and under it who is with you */}
       <div className="absolute left-4 top-4 w-[212px] touch:left-[calc(var(--sl)+8px)] touch:top-[calc(var(--st)+6px)] touch:w-[108px]" data-testid="map-corner">
         {touch ? <button type="button" aria-label="Open map" className="pointer-events-auto block touch-none border border-ink/80" onPointerDown={() => useGame.getState().set({ mapOpen: true })}><MapView size={106} span={royale ? 250 : 120} follow /></button> : <div className="border border-ink/80"><MapView size={210} span={royale ? 330 : 150} follow /></div>}
+        {hud.day && <p className="bg-ink/60 px-2 text-base font-medium leading-7 tabular-nums touch:px-1.5 touch:text-sm touch:leading-5" data-testid="clock">{hud.day.clock}</p>}
         <Leaderboard hud={hud} touch={touch} />
       </div>
       {showFps && <span className="absolute bottom-3 left-4 text-base text-ash tabular-nums touch:bottom-auto touch:left-[calc(var(--sl)+124px)] touch:top-[calc(var(--st)+6px)] touch:text-sm">{hud.fps} fps, {hud.ping} ms</span>}
 
-      {!touch && keyHints && alive && !hud.down && !bag && !board && !kitOpen && !hud.plane && !hud.falling && <Keys of={hud.ride ? (driving ? "driver" : "rider") : "foot"} loadout={mode.loadout} />}
+      {!touch && keyHints && alive && !hud.down && !bag && !board && !kitOpen && !hud.plane && !hud.falling && <Keys of={hud.ride ? (driving ? "driver" : "rider") : "foot"} loadout={mode.loadout} dark={!!hud.day} />}
 
       {touch && (
         <>
@@ -107,12 +109,14 @@ export default function Hud() {
             <i className="h-0.5 w-5 bg-bone" /><i className="h-0.5 w-5 bg-bone" /><i className="h-0.5 w-5 bg-bone" />
           </button>
           {alive && !hud.down && <button type="button" aria-label="Bag" className="pointer-events-auto absolute right-[calc(var(--sr)+8px)] top-[calc(var(--st)+60px)] flex size-12 items-center justify-center bg-ink/60" onClick={() => useGame.getState().set({ bag: !bag })}><Icon id="bag" className="size-7" /></button>}
+          {alive && !hud.down && hud.day && (hud.day.night > 0.08 || hud.day.lamp) && <button type="button" aria-label={hud.ride ? "Headlights" : "Head lamp"} aria-pressed={hud.day.lamp} data-testid="lamp" className={`pointer-events-auto absolute right-[calc(var(--sr)+8px)] top-[calc(var(--st)+114px)] flex size-12 touch-none items-center justify-center ${hud.day.lamp ? "bg-bone text-ink" : "bg-ink/60"}`} onPointerDown={() => input.onAction?.("lamp")}><Icon id="lamp" className="size-7" /></button>}
         </>
       )}
 
-      {alive && phase !== "countdown" && hud.altitude === null && !driving && !hud.down && !hud.scoped && !hud.sighted && <Crosshair spread={hud.spread} aiming={hud.aiming} blocked={hud.blocked} hot={hud.onTarget} />}
+      {alive && phase !== "countdown" && hud.altitude === null && !driving && !hud.down && !hud.scoped && !hud.sighted && <Crosshair spread={hud.spread} aiming={hud.aiming} blocked={hud.blocked} />}
       <HitMark />
       <Hurt />
+      {alive && <Nades list={hud.nades} touch={touch} />}
 
       {phase === "countdown" && !kitOpen && (
         <div className={`absolute inset-x-0 text-center ${mode.loadout ? "top-[22%]" : "top-[30%]"}`}>
@@ -326,15 +330,15 @@ function Weapons({ inv, touch }: { inv: InvMsg; touch: boolean }) {
   );
 }
 
-function Crosshair({ spread, aiming, blocked, hot }: { spread: number; aiming: boolean; blocked: boolean; hot: boolean }) {
-  const g = Math.max(aiming ? 3 : 5, Math.min(90, spread)), l = aiming ? 6 : 9, col = hot ? "#e0402a" : "#fff";
+function Crosshair({ spread, aiming, blocked }: { spread: number; aiming: boolean; blocked: boolean }) {
+  const g = Math.max(aiming ? 3 : 5, Math.min(90, spread)), l = aiming ? 6 : 9, col = "#fff";
   return (
-    <svg className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2" width="240" height="240" viewBox="-120 -120 240 240" data-testid="crosshair" data-hot={hot} aria-hidden>
+    <svg className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2" width="240" height="240" viewBox="-120 -120 240 240" data-testid="crosshair" aria-hidden>
       {[["#000", 3.4, 0.45], [col, 1.7, 0.95]].map(([c, w, o]) => (
         <g key={String(c)} stroke={String(c)} strokeWidth={w} opacity={o}><path d={`M0 ${-g - l}V${-g}M0 ${g}V${g + l}M${-g - l} 0H${-g}M${g} 0H${g + l}`} /></g>
       ))}
       {/* something close by is in the way of the shot */}
-      {blocked && !hot ? <path d="M-4 -4L4 4M-4 4L4 -4" stroke={col} strokeWidth="1.5" opacity="0.7" /> : <circle r="1.3" fill={col} />}
+      {blocked ? <path d="M-4 -4L4 4M-4 4L4 -4" stroke={col} strokeWidth="1.5" opacity="0.7" /> : <circle r="1.3" fill={col} />}
     </svg>
   );
 }
@@ -358,7 +362,9 @@ function Pins() {
         const over = Math.max(Math.abs(x) / 0.84, y > 0 ? y / 0.62 : -y / 0.5), out = behind || over > 1;
         if (out) { x /= over; y /= over; }
         n.style.transform = `translate(${((x + 1) * W) / 2}px, ${((1 - y) * H) / 2}px)`;
-        (n.firstChild as HTMLElement).style.rotate = out ? `${Math.atan2(-y * H, x * W) - Math.PI / 2}rad` : "0rad";
+        const turn = out ? Math.atan2(-y * H, x * W) - Math.PI / 2 : 0, pin = n.firstChild as SVGElement;
+        // The number stays upright while its mark points somewhere else.
+        pin.style.rotate = `${turn}rad`; (pin.lastChild as SVGElement).style.rotate = `${-turn}rad`;
         const t = `${Math.round(Math.hypot(p.x - session.cur.x, p.z - session.cur.z))} m`; if (n.lastChild!.textContent !== t) n.lastChild!.textContent = t;
       }
     };
@@ -368,8 +374,8 @@ function Pins() {
   return (
     <div ref={box} className="absolute inset-0 overflow-hidden" data-testid="pins">
       {ids.map((id) => (
-        <div key={id} data-pin={id} className="absolute left-0 top-0 text-base font-semibold leading-none tabular-nums touch:text-sm" style={{ color: id === net.id ? PIN_COLOR : PIN_TEAM }}>
-          <svg viewBox="-12 -30 24 32" className="absolute -left-2.5 -top-6 h-7 w-5" style={{ transformOrigin: "50% 94%" }} aria-hidden><path d="M0 0L-7 -12A9 9 0 1 1 7 -12Z" fill="currentColor" stroke="#14170f" strokeWidth="1.5" /><circle cy="-18" r="3.2" fill="#14170f" /></svg>
+        <div key={id} data-pin={id} className="absolute left-0 top-0 text-base font-semibold leading-none tabular-nums touch:text-sm" style={{ color: mateColor(numberOf(id)) }}>
+          <svg viewBox="-12 -30 24 32" className="absolute -left-2.5 -top-6 h-7 w-5" style={{ transformOrigin: "50% 94%" }} aria-hidden><path d="M0 0L-7 -12A9 9 0 1 1 7 -12Z" fill="currentColor" stroke="#14170f" strokeWidth="1.5" />{numberOf(id) ? <text y="-13.4" textAnchor="middle" fontSize="13" fontWeight="700" fill="#14170f" style={{ transformOrigin: "0px -18px" }}>{numberOf(id)}</text> : <circle cy="-18" r="3.2" fill="#14170f" />}</svg>
           {id !== net.id && <span className="absolute top-1.5 max-w-24 -translate-x-1/2 truncate">{net.state?.players.get(id)?.name}</span>}
           <span className={`absolute -translate-x-1/2 whitespace-nowrap ${id === net.id ? "top-1.5" : "top-6"}`} />
         </div>
@@ -388,6 +394,20 @@ function HitMark() {
       <path d="M0 -20V-8M0 8V20M-20 0H-8M8 0H20" stroke={col} strokeWidth={hit.killed ? 4 : 2.6} />
     </svg>
   );
+}
+
+/** Grenades about to go off close by: a picture on a ring around the middle, on the side it lies. It grows and turns red the closer it is. */
+function Nades({ list, touch }: { list: HudState["nades"]; touch: boolean }) {
+  const r = touch ? 92 : 150;
+  return list.map((n) => {
+    const s = (touch ? 44 : 58) * (1 + n.near * 0.4), x = -Math.sin(n.turn) * r, y = -Math.cos(n.turn) * r;
+    return (
+      <div key={n.id} role="img" aria-label="Grenade close by" data-testid="nade" className="absolute left-1/2 top-1/2" style={{ width: s, height: s, transform: `translate(${x - s / 2}px, ${y - s / 2}px)`, transition: "transform 90ms linear" }}>
+        <svg viewBox="-40 -40 80 80" className="absolute -inset-[30%] size-[160%]" style={{ rotate: `${(-n.turn * 180) / Math.PI}deg` }} aria-hidden><path d="M-10 -28L0 -39L10 -28Z" fill={n.near > 0.45 ? "#e2492f" : "#f3efdf"} stroke="#14170f" strokeWidth="1.500" /></svg>
+        <div className={`flex size-full items-center justify-center rounded-full border-2 ${n.near > 0.45 ? "border-[#e2492f] bg-[#a82a17] text-white" : "border-bone bg-ink/80 text-bone"}`}><Icon id="frag" size="66%" /></div>
+      </div>
+    );
+  });
 }
 
 function Hurt() {
@@ -426,6 +446,8 @@ function Pause({ touch }: { touch: boolean }) {
   const [sure, setSure] = useState(false);
   useEffect(() => { if (!paused) { setSettings(false); setSure(false); } }, [paused]);
   if (!paused) return null;
+  // In a royale the way back closes some minutes after the start.
+  const gone = !!net.state && rulesOf(net.state).royale && session.serverNow() > net.state.startAt + REJOIN_MS;
   return (
     <div className="pointer-events-auto absolute inset-0 z-30 flex items-center bg-ink/60 touch:justify-center font-text [text-shadow:none]">
       <div className="panel ml-10 max-h-[92vh] w-full max-w-md space-y-3 overflow-y-auto p-7 touch:mx-4 touch:max-h-[94dvh] touch:overscroll-contain touch:p-5 short:space-y-2" data-scroll>
@@ -440,7 +462,7 @@ function Pause({ touch }: { touch: boolean }) {
             {touch && loadout && <Btn className="w-full" onClick={() => { input.lock(); useGame.getState().set({ kitOpen: true }); }}>Change weapons</Btn>}
             <Btn className="w-full" onClick={() => setSettings(true)}>Settings</Btn>
             <FullscreenBtn className="w-full" />
-            {sure ? <Btn className="w-full !border-blood !bg-blood" onClick={() => void net.leave()}>Leave for good? You will be eliminated</Btn> : <Btn className="w-full" onClick={() => setSure(true)}>Leave match</Btn>}
+            {sure ? <Btn className="w-full !border-blood !bg-blood" onClick={() => void net.leave()}>{gone ? "Leave now? You cannot rejoin" : "Leave now? You can rejoin from the menu"}</Btn> : <Btn className="w-full" onClick={() => setSure(true)}>Leave match</Btn>}
           </>
         )}
       </div>

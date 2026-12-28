@@ -76,7 +76,7 @@ export default function Results() {
             ))}
           </tbody>
         </table>
-        <div className="mt-6 flex gap-4 touch:sticky touch:bottom-0 touch:mt-4 touch:gap-3 touch:pb-[var(--sb)]">
+        <div className="sticky -bottom-8 -mb-8 mt-2 flex gap-4 bg-ink pb-8 pt-4 touch:-bottom-4 touch:-mb-4 touch:gap-3 touch:pb-[calc(var(--sb)+16px)] touch:pt-3">
           <Btn main className="h-14 px-6 text-2xl touch:h-11 touch:px-3 touch:text-lg" onClick={again}>Play again</Btn>
           <Btn className="h-14 px-6 text-2xl touch:h-11 touch:px-3 touch:text-lg" onClick={toLobby}>Return to lobby</Btn>
         </div>

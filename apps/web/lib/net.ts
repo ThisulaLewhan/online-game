@@ -2,8 +2,8 @@ import { type AirDrop, type Flight } from "@dropzone/shared";
 import { input } from "@/game/systems/input";
 import type { Client, Room } from "@colyseus/sdk";
 import {
-  CODE_ALPHABET, CODE_LENGTH, LEAVE_KICKED, PROTOCOL, ROOM_NAME, SERVER_ERR,
-  type AckMsg, type BoomMsg, type NadeMsg, type VehicleKind, type DamageMsg, type HitMsg, type InvMsg, type MatchSettings, type SpawnMsg, type JoinErrorCode, type KillMsg, type PickedMsg, type ResultMsg, type RoomInfo, type ShotMsg,
+  CODE_ALPHABET, CODE_LENGTH, LEAVE_KICKED, LEAVE_MOVED, SEAT_HEADER, PROTOCOL, ROOM_NAME, SERVER_ERR,
+  type AckMsg, type BoomMsg, type NadeMsg, type VehicleKind, type DamageMsg, type HitMsg, type GameModeId, type InvMsg, type MatchSettings, type SpawnMsg, type JoinErrorCode, type KillMsg, type PickedMsg, type ResultMsg, type RoomInfo, type ShotMsg,
 } from "@dropzone/shared";
 import { useGame, type LobbyInfo } from "@/stores/game";
 import { useSettings } from "@/stores/settings";
@@ -28,7 +28,7 @@ export interface NetPlayer {
   x: number; y: number; z: number; yaw: number; pitch: number; hp: number; armor: number; helmet: number; weapon: string; flags: number; kills: number;
   deaths: number; score: number; team: number; backAt: number; safe: boolean;
   /** worn vest and helmet: 0 none, 1 light, 2 heavy */
-  vest: number; lid: number; suit: boolean;
+  vest: number; lid: number; suit: boolean; /** head lamp or headlights on */ lamp: boolean;
   /** vehicle and seat, empty on foot */
   ride: string; seat: number;
   /** when the revive under way is done, 0 without one */
@@ -71,11 +71,12 @@ export interface NetEvents {
   reset(): void;
 }
 
-const ERRORS: Record<JoinErrorCode | "OUTDATED", string> = {
+const ERRORS: Record<JoinErrorCode | "OUTDATED" | "LATE", string> = {
   INVALID: `Room codes are ${CODE_LENGTH} letters and numbers. Check it and try again.`,
   NOT_FOUND: "No room has that code. It may have closed when everyone left.",
-  FULL: "That room already has six players.",
+  FULL: "That room already has ten players.",
   STARTED: "That match has already started. Ask your friends to invite you to the next one.",
+  LATE: "That match went on without you. A royale can only be rejoined during its first 5 minutes.",
   OUTDATED: "The game server is running a different version from this page. Reload; if that does not help, the server still has to be updated.",
   UNREACHABLE: "Can't reach the game server. It may be waking up, so try again in half a minute.",
 };
@@ -114,22 +115,36 @@ class Net {
   }
 
   async create(settings: MatchSettings) {
-    await this.enter("Creating room", async () => (await this.client()).create(ROOM_NAME, { ...who(), ...settings }));
+    const seat = newSeat();
+    await this.enter("Creating room", async () => (await this.client()).create(ROOM_NAME, { ...who(), ...settings, seat }), seat);
   }
 
   async join(raw: string) {
     const code = raw.trim().toUpperCase();
     if (code.length !== CODE_LENGTH || [...code].some((c) => !CODE_ALPHABET.includes(c))) return this.fail("INVALID");
+    const held = savedSeat(), mine = held?.code === code ? held.seat : null, seat = { now: newSeat() };
     await this.enter("Joining room", async () => {
       // Ask over plain HTTP first: it separates "no such room" from "server unreachable".
-      const res = await fetch(`${SERVER_URL}/rooms/${code}`, { signal: AbortSignal.timeout(20000) });
+      const res = await askRoom(code, mine);
       if (res.status === 404) throw new Refusal("NOT_FOUND");
       if (!res.ok) throw new Refusal("UNREACHABLE");
       const info = (await res.json()) as RoomInfo;
-      if (info.started) throw new Refusal("STARTED");
-      if (info.players >= info.max) throw new Refusal("FULL");
-      return (await this.client()).joinById(code, who());
-    });
+      // A match that is running only takes back the people who are part of it.
+      if (info.started && mine && info.back !== null) seat.now = mine;
+      else if (info.started) throw new Refusal(mine && info.mode === "classic" ? "LATE" : "STARTED");
+      else if (info.players >= info.max) throw new Refusal("FULL");
+      return (await this.client()).joinById(code, { ...who(), seat: seat.now });
+    }, () => seat.now);
+  }
+
+  /** The running match this player left or lost, if they can still get back into it. */
+  async comeback(): Promise<{ code: string; mode: GameModeId; until: number } | null> {
+    const held = savedSeat();
+    if (!held) return null;
+    const res = await askRoom(held.code, held.seat);
+    const info = res.ok ? ((await res.json()) as RoomInfo) : null;
+    if (!info || info.back === null) { if (info || res.status === 404) dropSeat(); return null; }
+    return { code: held.code, mode: info.mode, until: info.back && Date.now() + info.back };
   }
 
   /** After a page refresh, slip back into the seat the server is holding. */
@@ -139,7 +154,7 @@ class Net {
     sessionStorage.removeItem(TOKEN_KEY);
     try {
       useGame.getState().set({ busy: "Rejoining your room" });
-      this.bind(await (await this.client()).reconnect(token));
+      this.bind(await (await this.client()).reconnect(token), savedSeat()?.seat);
       return true;
     } catch {
       return false;
@@ -149,19 +164,20 @@ class Net {
   }
 
   async leave() {
-    const r = this.room;
+    const r = this.room, phase = this.state?.phase;
+    if (phase !== "playing" && phase !== "countdown") dropSeat();
     this.clear();
     useGame.getState().set({ screen: "menu", lobby: null, result: null, dead: null, paused: false, mapOpen: false, kitOpen: false, error: null });
     await r?.leave().catch(() => {});
   }
 
-  private async enter(label: string, open: () => Promise<Room<any, any>>) {
+  private async enter(label: string, open: () => Promise<Room<any, any>>, seat: string | (() => string)) {
     const g = useGame.getState();
     if (g.busy) return;
     g.set({ busy: label, error: null });
     try {
       if (!(await this.probe())) throw new Refusal("OUTDATED");
-      this.bind(await open());
+      this.bind(await open(), typeof seat === "string" ? seat : seat());
     } catch (e) {
       const code = (e as { code?: number }).code;
       if (e instanceof Refusal) this.fail(e.why);
@@ -175,9 +191,10 @@ class Net {
   }
   private fail(why: keyof typeof ERRORS) { useGame.getState().set({ error: ERRORS[why] }); }
 
-  private bind(room: Room<any, any>) {
+  private bind(room: Room<any, any>, seat?: string) {
     this.clear();
     this.room = room;
+    if (seat) keepSeat({ code: room.roomId, seat });
     const g = useGame.getState();
     g.set({ me: room.sessionId, screen: "lobby", result: null, dead: null, link: "ok", invite: null, error: null });
     // Friends often share the address bar, so keep it a working invite link without reloading the page.
@@ -210,9 +227,10 @@ class Net {
     room.onLeave((code) => {
       if (this.room !== room) return;
       this.clear();
+      if (code === LEAVE_KICKED || code === LEAVE_MOVED) dropSeat(code === LEAVE_MOVED);
       useGame.getState().set({
         screen: "menu", lobby: null, result: null, dead: null, paused: false, kitOpen: false, link: "ok",
-        error: code === LEAVE_KICKED ? "The host removed you from the room." : "You lost connection to the room.",
+        error: code === LEAVE_KICKED ? "The host removed you from the room." : code === LEAVE_MOVED ? "You are playing this match in another window now." : "You lost connection to the room.",
       });
     });
     this.pinger = setInterval(() => room.connection.isOpen && room.send("ping", performance.now()), 2000);
@@ -245,6 +263,20 @@ class Net {
 }
 /** What a room is told about whoever enters it. */
 const who = () => { const { nickname, woman, kit } = useSettings.getState(); return { nickname, woman, kit }; };
+/**
+ * The seat in the room: a random word that only this browser and the server know. Whoever has it can go back to the running match.
+ * Each tab keeps its own, and the latest one is also kept for a page that was closed.
+ */
+interface Held { code: string; seat: string }
+const SEAT_KEY = "dropzone:seat";
+const newSeat = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+function savedSeat(): Held | null {
+  try { const v = JSON.parse(sessionStorage.getItem(SEAT_KEY) ?? localStorage.getItem(SEAT_KEY) ?? "null") as Held | null; return v?.code && v.seat ? v : null; } catch { return null; }
+}
+function keepSeat(h: Held) { try { const v = JSON.stringify(h); sessionStorage.setItem(SEAT_KEY, v); localStorage.setItem(SEAT_KEY, v); } catch { /* storage is off: rejoining is not possible then */ } }
+/** `here` forgets it in this tab only: another one has taken it over. */
+function dropSeat(here = false) { try { const own = savedSeat(); sessionStorage.removeItem(SEAT_KEY); if (!here && own && (JSON.parse(localStorage.getItem(SEAT_KEY) ?? "null") as Held | null)?.seat === own.seat) localStorage.removeItem(SEAT_KEY); } catch { /* as above */ } }
+const askRoom = (code: string, seat: string | null) => fetch(`${SERVER_URL}/rooms/${code}`, { signal: AbortSignal.timeout(20000), headers: seat ? { [SEAT_HEADER]: seat } : undefined });
 class Refusal extends Error { constructor(public why: keyof typeof ERRORS) { super(why); } }
 
 export const net = new Net();

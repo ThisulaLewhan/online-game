@@ -1,0 +1,61 @@
+import * as THREE from "three";
+import type { Daytime } from "@dropzone/shared";
+import { HAZE, SUN_DIR, type Theme } from "./themes";
+
+/**
+ * Read by every shader that works out its own light. In full daylight they change nothing.
+ * `tint` dims what is not lit by the lamps of the scene, `sky` is where the sun really stands (it can be below the horizon,
+ * SUN_DIR is whatever throws the shadows), `glow` the light around it.
+ */
+export const daylight = {
+  tint: { value: new THREE.Color(1, 1, 1) }, sky: { value: new THREE.Vector3(...SUN_DIR) }, moon: { value: new THREE.Vector3(0, 1, 0) },
+  glow: { value: new THREE.Color(1, 1, 1) }, spark: { value: new THREE.Color(1, 1, 1) }, stars: { value: 0 }, lamps: { value: 0 },
+};
+
+const c3 = (r: number, g: number, b: number) => new THREE.Color(r, g, b), mix = THREE.MathUtils.lerp, soft = THREE.MathUtils.smoothstep;
+const NIGHT = { haze: c3(0.0085, 0.0135, 0.025), zen: [0.0022, 0.0045, 0.012], mid: [0.0055, 0.01, 0.021], tint: c3(0.05, 0.064, 0.095), sky: c3(0.3, 0.43, 0.75), ground: c3(0.12, 0.15, 0.22), moon: c3(0.5, 0.68, 1) };
+const DUSK = { haze: c3(0.62, 0.32, 0.19), mid: [0.42, 0.24, 0.2], sun: c3(1, 0.42, 0.14), tint: c3(0.75, 0.55, 0.45), glow: c3(1.3, 0.72, 0.42) };
+const WHITE = c3(1, 1, 1), tmp = new THREE.Color();
+
+export interface Lit {
+  /** 1, or more where the picture is not graded afterwards, so night is as dark on a phone as on a computer */
+  lift: number;
+  sun: THREE.DirectionalLight; hemi: THREE.HemisphereLight; scene: THREE.Scene; sky: THREE.ShaderMaterial;
+}
+/** The colour of what lights the scene and how strong it is, for the shafts of light. */
+export const beam = { color: new THREE.Color(), k: 1 };
+
+/** Colours and strengths for a moment of the day, or for plain daylight without one. Cheap enough for every frame. */
+export function paintDay(d: Daytime | null, theme: Theme, on: Lit, under: boolean) {
+  const { sun, hemi, scene, sky } = on, u = sky.uniforms, night = d?.night ?? 0;
+  // How much the low sun colours everything: most just above the horizon, gone well below it.
+  const low = d ? soft(0.62 - d.sun, 0, 0.6) * soft(d.sun, -0.4, 0.02) * (d.sun > 0.62 ? 0 : 1) : 0, deep = Math.pow(night, 0.75);
+  HAZE.set(theme.haze).lerp(DUSK.haze, low * 0.62).lerp(NIGHT.haze, deep);
+  for (const [i, k] of (["x", "y", "z"] as const).entries()) {
+    u.uZen.value[k] = mix(mix(theme.zenith[i], theme.zenith[i] * 0.45, low), NIGHT.zen[i], deep);
+    u.uMid.value[k] = mix(mix(theme.middle[i], DUSK.mid[i], low * 0.75), NIGHT.mid[i], deep);
+  }
+  daylight.tint.value.copy(WHITE).lerp(DUSK.tint, low).lerp(NIGHT.tint, deep);
+  daylight.glow.value.copy(WHITE).lerp(DUSK.glow, low).multiplyScalar(d ? soft(d.sun, -0.55, 0.05) : 1);
+  daylight.stars.value = soft(night, 0.55, 1); daylight.lamps.value = d?.lamps ?? 0;
+  const moonlit = !!d && d.moonlight > 0;
+  if (moonlit) { sun.color.copy(NIGHT.moon); sun.intensity = 0.45 * on.lift * d.moonlight; } else { sun.color.set(theme.sunColor).lerp(DUSK.sun, low * 0.8); sun.intensity = theme.sunPower * (d?.sunlight ?? 1); }
+  beam.color.copy(sun.color); beam.k = moonlit ? 0.12 * d.moonlight : d?.sunlight ?? 1;
+  daylight.spark.value.copy(moonlit ? NIGHT.moon : tmp.copy(WHITE).lerp(DUSK.glow, low)).multiplyScalar(moonlit ? 0.16 * d.moonlight : d?.sunlight ?? 1);
+  if (under) sun.intensity *= 0.45;
+  hemi.color.set(theme.skyLight).lerp(NIGHT.sky, deep); hemi.groundColor.set(theme.groundLight).lerp(NIGHT.ground, deep);
+  hemi.intensity = theme.fill * mix(1, 0.2 * on.lift, deep); scene.environmentIntensity = 0.8 * mix(1, 0.045, deep);
+}
+
+/** Turns the light. Called only when the shadows are drawn anew, so light and shadow always agree. */
+export function aimDay(d: Daytime | null, theme: Theme) {
+  const [x, y, z] = theme.sun, flat = Math.hypot(x, z), az = Math.atan2(z, x), up = Math.atan2(y, flat), { sky, moon } = daylight;
+  const at = (v: THREE.Vector3, a: number, e: number) => v.set(Math.cos(a) * Math.cos(e), Math.sin(e), Math.sin(a) * Math.cos(e));
+  if (!d) { SUN_DIR.set(x, y, z).normalize(); sky.value.copy(SUN_DIR); return; }
+  // It goes down on one side of the island and comes up on the other.
+  const way = d.t < 0.53 ? az + d.t * 1.5 : az + Math.PI - 0.5 + (d.t - 0.7) * 1.5, high = d.sun * up;
+  at(sky.value, way, high);
+  at(moon.value, az + 2.1 + (d.t - 0.36) * 2, 0.62 + 0.25 * Math.sin(((d.t - 0.36) / 0.34) * Math.PI));
+  // Shadows of a sun on the horizon would be endless. By then it gives hardly any light.
+  if (d.moonlight > 0) SUN_DIR.copy(moon.value); else at(SUN_DIR, way, Math.max(high, 0.13));
+}

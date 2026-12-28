@@ -94,7 +94,7 @@ export class Garage {
       if (taken.length >= n) break;
       if (taken.some((q) => Math.hypot(p.x - q.x, p.z - q.z) < 12)) continue;
       // The first three are one of each, then it is up to chance.
-      this.add(taken.length < 3 ? VEHICLE_IDS[taken.length] : rng.pick(VEHICLE_IDS), p.x, p.y, p.z, p.yaw + (rng.chance(0.5) ? Math.PI : 0), rng.range(35, 100));
+      this.add(taken.length < 3 ? VEHICLE_IDS[taken.length] : rng.pick(VEHICLE_IDS), p.x, p.y, p.z, p.yaw + (rng.chance(0.5) ? Math.PI : 0), rng.range(30, 80));
       taken.push(p);
     }
   }

@@ -7,7 +7,7 @@ import { dropSpot, fillDrop, hideaways, scatterLoot } from "../src/systems/loot"
 
 const URL_ = "http://localhost:2611";
 let srv: ChildProcess;
-beforeAll(async () => { srv = await startServer(2611, { DROPZONE_TEST: "1" }); }, 20000);
+beforeAll(async () => { srv = await startServer(2611, { DROPZONE_TEST: "1", DROPZONE_WAIT_SCALE: "0.001" }); }, 20000);
 afterAll(() => void srv.kill());
 
 async function match(n: number, mode: string, teams?: number[], map = "island") {
@@ -411,3 +411,26 @@ it.concurrent("gun game keeps its gun in the hand", async () => {
   a.room.send("drop", "slot0"); await sleep(400); expect(a.inv!.slots[0]?.w).toBe("rifle"); a.room.send("drop", "medkit"); await sleep(200);
   await leave(all);
 }, 20000);
+
+it("puts fuel cans on every map, and lets a player carry one at a time", async () => {
+  for (const [id, size] of royaleMaps()) {
+    let n = 0; const w = getWorld(id, size), of = { S: 4, L: 7, XL: 14, A: 0 }[size];
+    for (let i = 0; i < 6; i++) { const st = new RoomState(); scatterLoot(st, w, makeRng(i + 1), 0.9, [...GUNS]); n += [...st.loot.values()].filter((l) => l.kind === "fuelcan").length / 6; }
+    console.error("cans", id, size, n.toFixed(1)); expect(n, `${id} ${size}`).toBeGreaterThan(of);
+  }
+  const all = await match(2, "solo"), [a] = all, at = yard(a); a.test({ at, inv: { cans: 0 } }); await sleep(200);
+  const cans = () => [...a.state.loot.entries()].filter(([, l]: any) => l.kind === "fuelcan" && Math.hypot(l.x - at[0], l.z - at[2]) < 2).map(([k]) => k);
+  for (let i = 0; i < 2; i++) a.test({ loot: ["fuelcan", 1, at[0] + 0.5, at[1], at[2] + i * 0.4] });
+  await until(() => cans().length === 2); a.room.send("pickup", cans()[0]); await until(() => a.inv?.cans === 1);
+  a.room.send("pickup", cans()[0]); await sleep(400); expect(a.inv!.cans).toBe(1); expect(cans().length).toBe(1);
+  await leave(all);
+}, 40000);
+
+it.concurrent("shows a head lamp to everyone, only where it gets dark", async () => {
+  for (const size of ["XL", "S"]) {
+    const a = await new Bot(URL_, "A").create({ mode: "classic", map: "island", size }), b = await new Bot(URL_, "B").join(a.state.code), seen = () => b.state.players.get(a.room.sessionId).lamp;
+    b.room.send("ready", true); await until(() => a.others.length === 1 && a.others[0].ready); a.room.send("start"); await until(() => b.state.phase === "playing", 9000);
+    expect(seen()).toBe(false); a.room.send("lamp", "yes"); a.room.send("lamp", true); await sleep(300); expect(seen()).toBe(size === "XL");
+    a.room.send("lamp", false); await sleep(300); expect(seen()).toBe(false); await leave([a, b]);
+  }
+}, 40000);

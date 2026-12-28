@@ -4,6 +4,7 @@ import type { QualitySpec } from "@/stores/settings";
 import { time } from "./env";
 import { isTouch } from "@/lib/device";
 import { foliageTexture, type Textures } from "./textures";
+import { noBulbs } from "./lamps";
 import type { Theme } from "./themes";
 
 /**
@@ -111,6 +112,7 @@ function makeTall(map: GameMap, theme: Theme, a2c: boolean) {
   for (const t of map.tall) { const k = `${Math.floor(t.x / 50)},${Math.floor(t.z / 50)}`, l = cells.get(k); if (l) l.push(t); else cells.set(k, [t]); }
   const mat = cover(new THREE.MeshLambertMaterial({ map: foliageTexture("blade"), alphaTest: 0.4, side: THREE.DoubleSide, alphaToCoverage: a2c, vertexColors: true }));
   mat.onBeforeCompile = (s) => {
+    noBulbs(s);
     Object.assign(s.uniforms, { uT: time, uRoot: { value: new THREE.Color(theme.tall.root) }, uTip: { value: new THREE.Color(theme.tall.tip) } });
     s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nuniform float uT; varying float vUp; varying float vVar;").replace("#include <begin_vertex>", `
       vec3 transformed = position; vUp = color.r; vec2 at = instanceMatrix[3].xz; vVar = fract(sin(dot(floor(at*3.0), vec2(12.98,78.23)))*43758.5);
@@ -181,6 +183,7 @@ const KEEP = `{ vec2 a = dFdx(vMapUv*256.0), b = dFdy(vMapUv*256.0); diffuseColo
 
 function sway(mat: THREE.MeshStandardMaterial, amt: number) {
   mat.onBeforeCompile = (s) => {
+    noBulbs(s);
     s.uniforms.uT = time;
     s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nuniform float uT;").replace("#include <begin_vertex>", `
       vec3 transformed = position;
@@ -229,7 +232,7 @@ export function makeVegetation(map: GameMap, tex: Textures, q: QualitySpec, them
     }
   };
   const has = (k: number) => map.trees.some((t) => t.kind === k), leafTex = foliageTexture("leaf");
-  const bark = new THREE.MeshStandardMaterial({ map: tex.d.bark, normalMap: tex.n.bark ?? null, roughness: 0.95, color: "#d9c8b4" });
+  const bark = new THREE.MeshStandardMaterial({ map: tex.d.bark, normalMap: tex.n.bark ?? null, roughness: 0.95, color: "#d9c8b4" }); bark.onBeforeCompile = noBulbs;
   const N = map.trees.length;
   const shapes = [pine, broadleaf, palm], skins = [() => leafMat(foliageTexture("pine"), theme.needles, 0.006), () => leafMat(leafTex, theme.leaves, 0.012), () => leafMat(foliageTexture("palm"), theme.leaves, 0.01)];
   // Only the kinds of tree this map grows are built.
@@ -248,7 +251,7 @@ export function makeVegetation(map: GameMap, tex: Textures, q: QualitySpec, them
   shrubs.forEach(([geo, skin, high], v) => { const list = map.bushes.filter((b) => b.v === v); if (list.length) scatter(list, geo(), leafMat(skin, theme.leaves, 0.03), q.view * 0.6, (b) => new THREE.Matrix4().compose(new V(b.x, b.y, b.z), turn(b.yaw), new V(b.scale, b.scale * high, b.scale)), false); });
 
   // rocks
-  const rockMat = new THREE.MeshStandardMaterial({ map: tex.d.boulder, normalMap: tex.n.boulder ?? null, roughness: 0.94, color: theme.stone });
+  const rockMat = new THREE.MeshStandardMaterial({ map: tex.d.boulder, normalMap: tex.n.boulder ?? null, roughness: 0.94, color: theme.stone }); rockMat.onBeforeCompile = noBulbs;
   for (let v = 0; v < 3 && map.rocks.length; v++) scatter(map.rocks.filter((r) => r.v === v), rockGeo(v), rockMat, q.view, (r) => new THREE.Matrix4().compose(new V(r.x, r.y, r.z), turn(r.yaw), new V(r.sx, r.sy, r.sz)), true);
 
   let last = new V(1e9, 0, 0), fwd = new V(), lastZoom = 1;

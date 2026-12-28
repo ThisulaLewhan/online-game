@@ -6,7 +6,7 @@ import { useSettings } from "@/stores/settings";
 /** Radians per CSS pixel dragged. A swipe across half a phone turns roughly a third of a circle. */
 const TOUCH_LOOK = 0.0062;
 
-export type Action = "reload" | "slot0" | "slot1" | "pickup" | "heal" | "next" | "prev" | "sightUp" | "sightDown" | "sight" | "swap" | "use" | "also" | "seat" | "jump" | `drop:${DropWhat}`;
+export type Action = "reload" | "slot0" | "slot1" | "pickup" | "heal" | "next" | "prev" | "sightUp" | "sightDown" | "sight" | "swap" | "use" | "also" | "seat" | "jump" | "lamp" | `drop:${DropWhat}`;
 /** Rows of the bag, in the order it lists them. The number keys drop them while it is open. */
 export const BAG: DropWhat[] = ["slot0", "slot1", "vest", "helmet", "medkit", "frag", "smoke", "fuelcan", "ghillie", "ammo556", "ammo762", "ammo9", "ammo50", "shells"];
 /** The key that drops each line of the bag: the whole number row, then the two brackets. A kind of thing always keeps its key. */
@@ -105,7 +105,7 @@ class Input {
       if (e.repeat) return;
       if (e.code === "Tab") useGame.getState().set({ board: true });
       this.keys.add(e.code);
-      const a = ({ KeyR: "reload", Digit1: "slot0", Digit2: "slot1", KeyE: "pickup", KeyF: "use", KeyB: "also", KeyX: "seat", KeyH: "heal", KeyQ: "sight", KeyD: "next", KeyA: "prev" } as const)[e.code as "KeyR"];
+      const a = ({ KeyR: "reload", Digit1: "slot0", Digit2: "slot1", KeyE: "pickup", KeyF: "use", KeyB: "also", KeyX: "seat", KeyH: "heal", KeyQ: "sight", KeyV: "lamp", KeyD: "next", KeyA: "prev" } as const)[e.code as "KeyR"];
       const g = useGame.getState(), row = g.bag ? BAG_KEYS.findIndex(([code]) => code === e.code) : -1;
       if (row >= 0) { e.preventDefault(); this.onAction?.(`drop:${BAG[row]}`); return; }
       if (a) this.onAction?.(a);

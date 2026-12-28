@@ -19,7 +19,7 @@ export function dropLoot(state: RoomState, world: World, kind: LootKind, n: numb
 
 const TABLE: [LootKind, number][] = [
   ["rifle", 6], ["scar", 6], ["ak", 6], ["smg", 7], ["pdw", 6], ["shotgun", 6], ["auto12", 3], ["pistol", 7], ["magnum", 4], ["lmg", 4], ["dmr", 4], ["scout", 3], ["sniper", 2],
-  ["ammo556", 8], ["ammo762", 6], ["ammo9", 8], ["ammo50", 3], ["shells", 5], ["medkit", 15], ["frag", 7], ["smoke", 5], ["fuelcan", 6], ["vest1", 9], ["vest2", 5], ["helmet1", 8], ["helmet2", 4],
+  ["ammo556", 8], ["ammo762", 6], ["ammo9", 8], ["ammo50", 3], ["shells", 5], ["medkit", 15], ["frag", 7], ["smoke", 5], ["fuelcan", 9], ["vest1", 9], ["vest2", 5], ["helmet1", 8], ["helmet2", 4],
 ];
 const ARENA_TABLE: [LootKind, number][] = [...TABLE.filter(([k]) => isWeapon(k)), ["medkit", 20], ["frag", 7], ["smoke", 5], ["vest1", 10], ["vest2", 6], ["helmet1", 9], ["helmet2", 5]];
 const draw = (rng: Rng, table: [LootKind, number][]) => {

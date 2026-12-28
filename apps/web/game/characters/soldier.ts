@@ -32,7 +32,7 @@ export function parachute(band: number) {
     chuteGeo.setAttribute("position", new THREE.Float32BufferAttribute(p, 3)); chuteGeo.setAttribute("color", new THREE.Float32BufferAttribute(c, 3)); chuteGeo.setIndex(idx); chuteGeo.computeVertexNormals();
   }
   const g = new THREE.Group();
-  const col = new THREE.Color(BANDS[band % 6]);
+  const col = new THREE.Color(BANDS[band % BANDS.length]);
   const mat = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, roughness: 0.75, color: "#7c7a5c" });
   mat.onBeforeCompile = (s) => {
     s.uniforms.uBand = { value: col };
@@ -67,6 +67,8 @@ export interface Pose {
   /** slope of the ground under someone lying down */
   tilt?: number;
   weapon: WeaponId; alive: boolean;
+  /** metres free from a point along a direction, up to a limit: keeps the gun out of walls. Left out where nobody could see it. */
+  room?: (from: THREE.Vector3, way: THREE.Vector3, max: number) => number;
   /** sitting in a vehicle */
   ride?: Seat | null;
   /** a grenade is held ready */
@@ -77,7 +79,7 @@ export interface Pose {
 /** A seat, as the body needs to know it. Heights and places are relative to the point the server puts the player at. */
 export interface Seat { yaw: number; pitch: number; roll: number; /** height of the hips */ hip: number; foot: [number, number, number]; /** how far the knees point out */ wide: number; lean: number; /** where a driver's hands go: right, left */ grips?: [[number, number, number], [number, number, number]] }
 
-const t1 = new V(), t2 = new V(), t3 = new V(), t4 = new V(), mtx = new THREE.Matrix4(), q1 = new Q(), q2 = new Q(), q3 = new Q(), qa = new Q(), qb = new Q(), AXIS = new V(1, 0, 0), UP = new V(0, 1, 0), FORE = new V(0, 0, 1), eul = new THREE.Euler();
+const t1 = new V(), t2 = new V(), t3 = new V(), t4 = new V(), tA = new V(), tB = new V(), tC = new V(), mtx = new THREE.Matrix4(), q1 = new Q(), q2 = new Q(), q3 = new Q(), qa = new Q(), qb = new Q(), AXIS = new V(1, 0, 0), UP = new V(0, 1, 0), FORE = new V(0, 0, 1), eul = new THREE.Euler();
 const E = (x: number, y: number, z: number, o: THREE.EulerOrder = "YXZ") => q1.setFromEuler(eul.set(x, y, z, o));
 
 /** How a hand turns, relative to the gun: around an upright grip, under the barrel, over the other hand. */
@@ -155,6 +157,8 @@ export class Soldier {
   private chute: THREE.Group | null = null;
   private weapon: WeaponId = "fists"; private sight: SightId | null = null;
   private phase = 0; private aim = 0; private run = 0; private ground = 1; private legYaw = 0; private dead = 0; private kick = 0; private clock = Math.random() * 10;
+  /** how far the gun is held upright because something is in front of it */
+  private tuck = 0;
   private reload = 0; private heal = 0; private lean = 0; private strafe = 0; private busyAim = 0; private chuteOpen = 0;
   /** climbing over something: how much of the pose, whether it is under way, and the edge under the hands: height above the feet, distance gone past it, height at the start */
   private vault = 0; private over = false; private edge = 0; private gone = 0; private high = 0;
@@ -501,6 +505,25 @@ export class Soldier {
         const sink = local(new V(-model.eye.x + sw * 0.004 + view.lagX * 0.05 + busy * 0.03, -model.eye.y + hold - Math.abs(sw) * 0.004 - busy * 0.13 - this.dip * 0.2, -relief - model.eye.z + this.kick * (one ? 0.05 : 0.032)));
         gp.lerp(sink, vt); gq.slerp(vq, vt);
         shR.lerp(local(new V(0.2, -0.27, 0.1)), vt); shL.lerp(local(new V(-0.2, -0.27, 0.02)), vt);
+      }
+      // With a wall closer than the muzzle, the gun is drawn in and turned up as far as it takes to stay on this side of it.
+      let want = 0;
+      if (s.room && !ride && !(view && view.t > 0)) {
+        const world = (v: THREE.Vector3) => v.applyQuaternion(this.body.quaternion).add(this.body.position).applyQuaternion(this.group.quaternion).add(this.group.position);
+        const hold = world(tA.copy(gp)), tip = world(tB.copy(model.muzzle).applyQuaternion(gq).add(gp)), foot = this.group.position;
+        // from the middle of the body, at the height of the hands, out to the end of the barrel
+        const from = tC.set(foot.x, hold.y, foot.z), way = tip.sub(from), long = way.length() + 0.05, grip = Math.hypot(hold.x - foot.x, hold.z - foot.z);
+        // Two lines, one on each side: turning the gun up also moves it sideways a little, and a post beside it must not be in the way then.
+        way.divideScalar(long - 0.05 || 1);
+        const ox = -way.z * 0.13, oz = way.x * 0.13; from.x += ox; from.z += oz;
+        let free = s.room(from, way, long); from.x -= 2 * ox; from.z -= 2 * oz; free = Math.min(free, s.room(from, way, long));
+        if (free < long) want = Math.acos(clamp((free - 0.1 - grip) / Math.max(0.1, long - grip), 0, 1)) / lerp(1.45, 1.2, smoothstep(0.15, 1, pr));
+      }
+      this.tuck = ease(this.tuck, clamp(want, 0, 1), want > this.tuck ? 70 : 7);
+      if (this.tuck > 0.004) {
+        const k = this.tuck, lie = smoothstep(0.15, 1, pr);
+        gp.lerp(at(one ? 0.1 : 0.13, one ? 1.3 : 1.16, one ? -0.2 : -0.17).lerp(flat(0.14, 0.22, -0.5), lie), k);
+        gq.slerp(new Q().copy(E(1.45, 0.12, 0)).slerp(new Q().copy(inv).multiply(E(1.2, 0.1, 0)), lie), k);
       }
       this.gun.position.copy(gp); this.gun.quaternion.copy(gq);
       this.muzzle.copy(model.muzzle).applyQuaternion(gq).add(gp);

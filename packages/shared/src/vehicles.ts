@@ -25,9 +25,9 @@ export interface VehicleDef {
   burn: number;
 }
 export const VEHICLES: Record<VehicleKind, VehicleDef> = {
-  jeep: { id: "jeep", name: "Four-seat jeep", seats: [[-0.42, 0.42, -0.1], [0.42, 0.42, -0.1], [-0.42, 0.5, 0.95], [0.42, 0.5, 0.95]], half: [0.95, 1.05, 2.05], base: 2.6, track: 1.6, top: 25, reverse: 8, accel: 7.5, brake: 17, grip: 9.5, turn: 0.56, rough: 0.7, hp: 900, burn: 0.7 },
-  buggy: { id: "buggy", name: "Two-seat buggy", seats: [[-0.36, 0.3, 0.15], [0.36, 0.3, 0.15]], half: [0.9, 0.85, 1.65], base: 2.2, track: 1.6, top: 29, reverse: 8, accel: 10, brake: 18, grip: 10.5, turn: 0.6, rough: 0.82, hp: 620, burn: 0.65 },
-  bike: { id: "bike", name: "Motorcycle", seats: [[0, 0.42, 0.12], [0, 0.52, 0.72]], half: [0.32, 0.85, 1.05], base: 1.45, track: 0.4, top: 33, reverse: 3, accel: 12, brake: 17, grip: 11, turn: 0.62, rough: 0.72, hp: 320, burn: 0.5 },
+  jeep: { id: "jeep", name: "Four-seat jeep", seats: [[-0.42, 0.42, -0.1], [0.42, 0.42, -0.1], [-0.42, 0.5, 0.95], [0.42, 0.5, 0.95]], half: [0.95, 1.05, 2.05], base: 2.6, track: 1.6, top: 25, reverse: 8, accel: 7.5, brake: 17, grip: 9.5, turn: 0.56, rough: 0.7, hp: 900, burn: 1.7 },
+  buggy: { id: "buggy", name: "Two-seat buggy", seats: [[-0.36, 0.3, 0.15], [0.36, 0.3, 0.15]], half: [0.9, 0.85, 1.65], base: 2.2, track: 1.6, top: 29, reverse: 8, accel: 10, brake: 18, grip: 10.5, turn: 0.6, rough: 0.82, hp: 620, burn: 1.6 },
+  bike: { id: "bike", name: "Motorcycle", seats: [[0, 0.42, 0.12], [0, 0.52, 0.72]], half: [0.32, 0.85, 1.05], base: 1.45, track: 0.4, top: 33, reverse: 3, accel: 12, brake: 17, grip: 11, turn: 0.62, rough: 0.72, hp: 320, burn: 1.25 },
 };
 export const VEHICLE_IDS = Object.keys(VEHICLES) as VehicleKind[];
 

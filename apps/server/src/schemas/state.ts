@@ -28,6 +28,8 @@ export const PlayerState = schema({
   lid: t.uint8().default(0),
   /** wearing a ghillie suit */
   suit: t.boolean().default(false),
+  /** head lamp on, or the headlights while driving */
+  lamp: t.boolean().default(false),
   /** vehicle and seat, or "" on foot */
   ride: t.string().default(""),
   seat: t.uint8().default(0),

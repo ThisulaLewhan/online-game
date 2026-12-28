@@ -60,6 +60,8 @@ export const runSpeed = (worn: number) => 6.7 * (1 - 0.1 * clamp((worn - 0.75) /
 export const submerged = (s: { y: number; swim: boolean }) => s.swim && s.y + STAND_HEIGHT - 0.2 < WATER_LEVEL;
 export const heightOf = (stance: number) => (stance <= 1 ? STAND_HEIGHT + (CROUCH_HEIGHT - STAND_HEIGHT) * stance : CROUCH_HEIGHT + (PRONE_HEIGHT - CROUCH_HEIGHT) * (stance - 1));
 
+/** How far a lying body reaches from its middle: the head with the hands ahead of it, and the feet. */
+const LIE_AHEAD = 0.84, LIE_BEHIND = 1.22;
 /** The leaf of a door standing open: turned about its hinge, out of the doorway. */
 function openLeaf(d: Door, i: number): Box {
   const a = d.yaw + d.swing * DOOR_SWING, c = Math.cos(a), s = Math.sin(a), hx = d.x - (d.w / 2) * Math.cos(d.yaw), hz = d.z + (d.w / 2) * Math.sin(d.yaw);
@@ -82,7 +84,7 @@ export class World {
   private cover = new Map<number, [number, number, number, number][]>();
   readonly boxes: Box[];
   readonly cyls: Cyl[];
-  /** boxes that are not there right now: open and broken doors */
+  /** boxes that are not there right now: 1 for shut leaves that stand open and broken doors, 2 for an open leaf that people can walk through but shots cannot */
   private off: Uint8Array;
   /** the box of each door while it is shut, and the first box of an open one: they follow in the order of the doors */
   private doorBox: Int32Array; private leaf0: number;
@@ -171,7 +173,7 @@ export class World {
       stampB: new Int32Array(this.boxes.length), stampC: new Int32Array(this.cyls.length), stamp: 0, off: new Uint8Array(this.boxes.length).fill(1, this.leaf0), doors: new Uint8Array(this.map.doors.length), broken: new Set<number>(), news: [], movers: [], skip: null,
     });
   }
-  setDoor(i: number, state: number) { if (this.doors[i] === state || !(i in this.doors)) return; this.doors[i] = state; this.off[this.doorBox[i]] = state === DOOR.SHUT ? 0 : 1; this.off[this.leaf0 + i] = state === DOOR.OPEN && !this.slack.has(i) ? 0 : 1; }
+  setDoor(i: number, state: number) { if (this.doors[i] === state || !(i in this.doors)) return; this.doors[i] = state; this.off[this.doorBox[i]] = state === DOOR.SHUT ? 0 : 1; this.off[this.leaf0 + i] = state !== DOOR.OPEN ? 1 : this.slack.has(i) ? 2 : 0; }
   /** Whether the open leaf of a door stops anybody. */
   leafSolid(i: number) { return !this.slack.has(i); }
   /** The door the last ray ended on, shut or open, or -1. */
@@ -315,20 +317,36 @@ export class World {
     return rayPlayer(p, ox, oy, oz, dx, dy, dz, p.stance > 1.5 ? this.tilt(p, p.yaw) : 0);
   }
 
-  /** Someone lying down also needs room for their head. The body is resolved last, so it always wins. */
-  private pushHead(s: MoveState, yaw: number) {
-    const reach = 0.5 * (s.stance - 1), hx = s.x - Math.sin(yaw) * reach, hz = s.z - Math.cos(yaw) * reach, R = 0.2, lo = s.y + STEP_HEIGHT, hi = s.y + PRONE_HEIGHT;
-    const list = this.boxCells[this.cell(hx, hz)];
-    for (let j = 0, n = list.length + this.movers.length; j < n; j++) {
-      const b = this.item(list, j); if (!b) continue;
-      if (b.y + b.hy <= lo || b.y - b.hy >= hi) continue;
-      const dx = hx - b.x, dz = hz - b.z, lx = dx * b.c - dz * b.s, lz = dx * b.s + dz * b.c;
-      const px = b.hx + R - Math.abs(lx), pz = b.hz + R - Math.abs(lz);
-      if (px <= 0 || pz <= 0) continue;
-      const ex = px < pz ? Math.sign(lx) || 1 : 0, ez = px < pz ? 0 : Math.sign(lz) || 1;
-      if (this.shove(b, lx, ex * b.c + ez * b.s, -ex * b.s + ez * b.c)) continue;
-      this.slide(s, ex * b.c + ez * b.s, -ex * b.s + ez * b.c, Math.min(px < pz ? px : pz, 0.06));
+  /** How far head and feet of a lying body are inside something, and where that pushes it. */
+  private lie = { ahead: 0, behind: 0, ax: 0, az: 0, bx: 0, bz: 0 };
+  /**
+   * Someone lying down needs room for all of their length. The rays follow the slope of the ground, so stairs and hillsides are
+   * no obstacle, and start at the middle of the body, so a thin wall never ends up between it and the legs.
+   */
+  private stretch(s: MoveState, yaw: number) {
+    const o = this.lie, fx = -Math.sin(yaw), fz = -Math.cos(yaw), lean = Math.tan(this.tilt(s, yaw)), n = Math.hypot(1, lean), y = s.y + 0.5;
+    o.ahead = o.behind = o.ax = o.az = o.bx = o.bz = 0;
+    for (const way of [1, -1]) for (const side of way > 0 ? [-0.16, 0, 0.16] : [-0.16, 0.16]) {
+      const long = way > 0 ? LIE_AHEAD : LIE_BEHIND, dx = fx * way, dz = fz * way, x = s.x - fz * side, z = s.z + fx * side;
+      const t = this.raycast(x, y, z, dx / n, (lean * way) / n, dz / n, long * n, false) / n, over = long - t;
+      if (over <= 0.002 || t <= 0) continue;
+      const b = this.hitBox >= 0 ? this.boxes[this.hitBox] : null;
+      if (b && b.leaf !== undefined && this.slack.has(b.leaf)) continue;
+      const [nx, ny, nz] = this.normal(x + dx * t, y + lean * way * t, z + dz * t);
+      if (Math.abs(ny) > 0.7) continue;
+      if (b && b.door !== undefined && this.shove(b, (x + dx * t - b.x) * b.c - (z + dz * t - b.z) * b.s, nx, nz)) continue;
+      // Only as far along the wall's own direction as it takes to bring the end of the body in front of it.
+      const k = over * Math.abs(dx * nx + dz * nz), px = nx * k, pz = nz * k;
+      // In a corner the two sides meet different walls, and it takes both to get out of it.
+      if (way > 0) { const same = o.ax * nx + o.az * nz > 0.9 * Math.hypot(o.ax, o.az); if (!same) { o.ax += px; o.az += pz; } else if (over > o.ahead) { o.ax = px; o.az = pz; } o.ahead = Math.max(o.ahead, over); }
+      else { const same = o.bx * nx + o.bz * nz > 0.9 * Math.hypot(o.bx, o.bz); if (!same) { o.bx += px; o.bz += pz; } else if (over > o.behind) { o.bx = px; o.bz = pz; } o.behind = Math.max(o.behind, over); }
     }
+    return o;
+  }
+  /** Moves a lying body until head and feet are clear. The body itself is resolved afterwards, so it always wins. */
+  private pushEnds(s: MoveState) {
+    const { ax, az, bx, bz } = this.lie;
+    for (const [px, pz] of [[ax, az], [bx, bz]]) { const d = Math.hypot(px, pz); if (d > 1e-6) this.slide(s, px / d, pz / d, Math.min(d, 0.06)); }
   }
 
   private pushOut(s: MoveState, h: number) {
@@ -446,7 +464,9 @@ export class World {
     if (s.mode === MODE.FREEFALL) { speed = 24; accel = 14; }
     else if (s.mode === MODE.CHUTE) { speed = 11; accel = 9; }
     else {
-      const aim = buttons & BTN.AIM, want = buttons & BTN.PRONE ? 2 : buttons & BTN.CROUCH ? 1 : 0;
+      const aim = buttons & BTN.AIM, low = buttons & BTN.PRONE || s.stance > 1.2 ? this.stretch(s, yaw) : null;
+      // With something at both ends there is no room to lie this way round: they stay crouched until there is.
+      const want = buttons & BTN.PRONE ? (low && !s.down && low.ahead > 0.08 && low.behind > 0.08 && low.ax * low.bx + low.az * low.bz < 0 ? 1 : 2) : buttons & BTN.CROUCH ? 1 : 0;
       speed = 4.3;
       if (buttons & BTN.SPRINT && f > 0 && !aim && !want && s.stance < 0.5) speed = runSpeed(s.worn);
       // Speed follows the body, not the button, so standing up does not start with a dash.
@@ -511,7 +531,7 @@ export class World {
     if (d > this.map.radius) { s.x *= this.map.radius / d; s.z *= this.map.radius / d; }
 
     const h = heightOf(s.stance);
-    if (s.stance > 1.2) this.pushHead(s, yaw);
+    if (s.stance > 1.2 && s.mode === MODE.GROUND) this.pushEnds(s);
     this.pushOut(s, h);
 
     if (s.mode === MODE.GROUND) {
@@ -604,8 +624,10 @@ export class World {
       for (const i of this.boxCells[k]) {
         if (this.stampB[i] === st) continue;
         this.stampB[i] = st;
-        if (this.boxes[i].soft || this.off[i]) continue;
+        if (this.boxes[i].soft || this.off[i] === 1) continue;
         const h = rayBox(this.boxes[i], ox, oy, oz, dx, dy, dz);
+        // Whoever stands in a leaf that lets people through can still shoot out of it.
+        if (this.off[i] === 2 && h <= 0) continue;
         if (h < best) { best = h; this.hitBox = i; this.hitMover = -1; }
       }
       for (const i of this.cylCells[k]) {

@@ -28,7 +28,7 @@ const RETICLE: Partial<Record<SightId, { r: number; dark: ReactNode; lit: ReactN
  * against turns and shots, the way it does when an eye is not quite centred.
  */
 export function Scope() {
-  const on = useGame((s) => s.hud.scoped), sight = useGame((s) => s.hud.sight), hot = useGame((s) => s.hud.onTarget);
+  const on = useGame((s) => s.hud.scoped), sight = useGame((s) => s.hud.sight);
   const breath = useGame((s) => Math.round(s.hud.breath * 20) / 20), holding = useGame((s) => s.hud.holding);
   const rim = useRef<HTMLDivElement>(null), mark = useRef<HTMLSpanElement>(null);
   useEffect(() => {
@@ -42,7 +42,7 @@ export function Scope() {
   if (on) last.current = sight;
   const id = on ? sight : last.current, look = RETICLE[id];
   if (!look) return null;
-  const { r } = look, lit = hot ? RED : "#d8442c";
+  const { r } = look, lit = "#d8442c";
   return (
     <div className="scope absolute inset-0 overflow-hidden" data-testid={on ? "scope" : undefined} data-on={on} data-sight={id} aria-hidden>
       {/* tint and falloff of the glass itself */}
@@ -54,8 +54,7 @@ export function Scope() {
         <g fill="none" stroke="#e8ecdf" strokeOpacity="0.16" strokeWidth="1.2">{id !== "x2" && <path d="M-60 0H60M0 -60V60" />}</g>
         <g fill="none" stroke="#0b0d09">{look.dark}</g>
         <g fill="none" stroke={lit}>{look.lit}</g>
-        {look.dot > 0 && <circle r={look.dot * (hot ? 1.5 : 1)} fill={lit} />}
-        {hot && <Hot at={13} />}
+        {look.dot > 0 && <circle r={look.dot} fill={lit} />}
       </svg>
       <div className="absolute flex flex-col items-start gap-1.5 text-2xl font-semibold leading-none text-bone/85 touch:text-base" style={{ left: `calc(50% + ${r * 0.8}vmin)`, top: `calc(50% + ${r * 0.72}vmin)` }}>
         <span ref={SIGHTS[id].max ? mark : undefined} key={id} data-testid="zoom">{SIGHTS[id].max ? "" : SIGHTS[id].short}</span>
@@ -64,16 +63,14 @@ export function Scope() {
     </div>
   );
 }
-const Hot = ({ at }: { at: number }) => <path d={`M${-at} ${-at + 5}V${-at}H${-at + 5}M${at - 5} ${-at}H${at}V${-at + 5}M${at} ${at - 5}V${at}H${at - 5}M${-at + 5} ${at}H${-at}V${at - 5}`} fill="none" stroke={RED} strokeWidth="1.6" />;
 
-/** Reticle of the small sights. The sight itself is the 3D model on the gun. Red corners mean an opponent is under it. */
-export function Dot({ sight, hot }: { sight: SightId; hot: boolean }) {
+/** Reticle of the small sights. The sight itself is the 3D model on the gun. It looks the same whatever is under it. */
+export function Dot({ sight }: { sight: SightId }) {
   return (
-    <svg className="absolute left-1/2 top-1/2 h-[14vmin] w-[14vmin] -translate-x-1/2 -translate-y-1/2" viewBox="-50 -50 100 100" data-testid="dot" data-sight={sight} data-hot={hot} aria-hidden>
+    <svg className="absolute left-1/2 top-1/2 h-[14vmin] w-[14vmin] -translate-x-1/2 -translate-y-1/2" viewBox="-50 -50 100 100" data-testid="dot" data-sight={sight} aria-hidden>
       {sight === "holo" && <><circle r="13" fill="none" stroke="#000" strokeOpacity="0.25" strokeWidth="3" /><circle r="13" fill="none" stroke={RED} strokeWidth="1.5" /><path d="M0 -17V-11M0 17V11M-17 0H-11M17 0H11" stroke={RED} strokeWidth="1.5" /></>}
       {sight !== "iron" && <circle r={sight === "holo" ? 2.8 : 5.4} fill={RED} fillOpacity="0.25" />}
-      <circle r={sight === "holo" ? 1.5 : sight === "reddot" ? 3 : 0.9} fill={sight === "iron" ? (hot ? RED : "#fff") : RED} />
-      {hot && <Hot at={22} />}
+      <circle r={sight === "holo" ? 1.5 : sight === "reddot" ? 3 : 0.9} fill={sight === "iron" ? "#fff" : RED} />
     </svg>
   );
 }

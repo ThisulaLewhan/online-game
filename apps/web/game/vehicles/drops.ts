@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { daylight } from "../world/day";
 import { CRATE, cargoFlight, crateY, type AirDrop } from "@dropzone/shared";
 import { parachute } from "../characters/soldier";
 import { Geo } from "../world/geo";
@@ -59,7 +60,7 @@ export class DropView {
   private geo = crateGeo();
   private mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 });
   private smoke = new THREE.ShaderMaterial({
-    transparent: true, depthWrite: false, uniforms: { uT: { value: 0 }, uH: { value: 800 }, uAge: { value: 0 } },
+    transparent: true, depthWrite: false, uniforms: { uT: { value: 0 }, uH: { value: 800 }, uAge: { value: 0 }, uTint: daylight.tint },
     // A thin foot that opens into a broad head and leans with the wind. Never smaller than a few pixels, never fogged, and kept in front of the
     // far plane, so it is seen as far as the map goes on every graphics setting.
     vertexShader: `uniform float uT, uH, uAge; varying float vK, vA;
@@ -69,9 +70,9 @@ export class DropView {
         vec3 p = vec3(sin(a+k*5.0)*w + k*k*34.0, pow(k, 1.25)*${RISE.toFixed(1)}, cos(a*1.7+k*4.0)*w + k*k*12.0);
         vec4 m = modelViewMatrix*vec4(p, 1.0); gl_Position = projectionMatrix*m; gl_Position.z = min(gl_Position.z, gl_Position.w*0.99999);
         gl_PointSize = clamp(uH*projectionMatrix[1][1]*0.5*(1.3+k*30.0)/max(0.5, -m.z), 5.0, 300.0); }`,
-    fragmentShader: `varying float vK, vA;
+    fragmentShader: `varying float vK, vA; uniform vec3 uTint;
       void main(){ float r = length(gl_PointCoord-0.5)*2.0; float a = smoothstep(1.0, 0.15, r)*0.42*vA*smoothstep(0.0, 0.01, vK)*(1.0-smoothstep(0.75, 1.0, vK));
-        gl_FragColor = vec4(mix(vec3(0.42,0.13,0.11), vec3(0.4,0.27,0.25), min(1.0, vK*2.2)), a);
+        gl_FragColor = vec4(mix(vec3(0.42,0.13,0.11), vec3(0.4,0.27,0.25), min(1.0, vK*2.2))*max(uTint, vec3(0.16)), a);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,

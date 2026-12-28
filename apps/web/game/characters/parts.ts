@@ -16,13 +16,20 @@ export const OUTFITS: Outfit[] = [
   { cloth: "#5c4a3d", legs: "#484239", vest: "#2f2c29", strap: "#8b7a58", glove: "#1f1e1d", boot: "#2b2622", skin: "#c08a66", hair: "#1c1613", beard: 0, pattern: "plain", eye: "#4a3220", hairdo: "knot", head: "breacher", pack: "tools" },
   { cloth: "#a3a79d", vest: "#767c74", strap: "#4d524d", glove: "#3a3e3c", boot: "#4b4a45", skin: "#e0b899", hair: "#8a6a45", beard: 0, pattern: "blotch", eye: "#6d8fa0", hairdo: "swept", head: "hood", pack: "mat" },
   { cloth: "#4f6340", legs: "#7c7256", vest: "#4a4b3a", strap: "#2f3026", glove: "#3a3227", boot: "#5b4a34", skin: "#6f452e", hair: "#120d0a", beard: 0.8, pattern: "pixel", eye: "#2f1c10", hairdo: "curls", head: "cap", pack: "slim", sleeves: true },
+  { cloth: "#5a6e6a", legs: "#3f4a4b", vest: "#a08a5e", strap: "#54472f", glove: "#2d302f", boot: "#3a3a38", skin: "#d2a27d", hair: "#6b3c20", beard: 0.7, pattern: "plain", eye: "#4f7a6b", hairdo: "swept", head: "breacher", pack: "ruck", sleeves: true },
+  { cloth: "#8f6a4b", legs: "#6a6350", vest: "#4d5a48", strap: "#2f372c", glove: "#6f5636", boot: "#50402c", skin: "#a06a48", hair: "#1a1310", beard: 0.4, pattern: "pixel", eye: "#3f2917", hairdo: "crop", head: "boonie", pack: "radio" },
+  { cloth: "#cdc4a8", legs: "#a2977a", vest: "#7f6a49", strap: "#43392a", glove: "#54503f", boot: "#77613f", skin: "#e2bd9f", hair: "#b08a55", beard: 0, pattern: "pixel", eye: "#6f93a8", hairdo: "part", head: "cap", pack: "assault" },
+  { cloth: "#474c55", legs: "#6d6a5c", vest: "#5b4a3a", strap: "#2a231c", glove: "#38322c", boot: "#2f2a25", skin: "#5d3a27", hair: "#0f0b09", beard: 0.9, pattern: "blotch", eye: "#26170d", hairdo: "fade", head: "highcut", pack: "mat" },
 ];
 /** The woman who can take each seat, in the same clothes. */
 const WOMEN: Pick<Outfit, "skin" | "hair" | "eye" | "hairdo">[] = [
   { skin: "#d3a07e", hair: "#5a3520", eye: "#6b5a34", hairdo: "tail" }, { skin: "#e3b797", hair: "#1f1a1a", eye: "#4d6a80", hairdo: "bob" }, { skin: "#7b4c33", hair: "#150f0c", eye: "#3a2215", hairdo: "bun" },
   { skin: "#c78f6b", hair: "#4a2317", eye: "#54703f", hairdo: "pixie" }, { skin: "#ecc5a8", hair: "#a57c48", eye: "#5f89a6", hairdo: "braid" }, { skin: "#8f5b3e", hair: "#1a120e", eye: "#2f1c10", hairdo: "puff" },
+  { skin: "#dbab88", hair: "#8a4524", eye: "#567f70", hairdo: "braid" }, { skin: "#ac7551", hair: "#1c1411", eye: "#432c19", hairdo: "tail" }, { skin: "#e8c4a8", hair: "#c09a5f", eye: "#7098ad", hairdo: "bob" }, { skin: "#65402b", hair: "#110c0a", eye: "#28180e", hairdo: "bun" },
 ];
-export const BANDS = ["#e07f2e", "#5d9fd0", "#a9c850", "#d2493a", "#e0c04c", "#a585d0"];
+export const BANDS = ["#e07f2e", "#5d9fd0", "#a9c850", "#d2493a", "#e0c04c", "#a585d0", "#4fb8aa", "#dd84ac", "#ece6d2", "#b0764a"];
+/** The armband of each team. */
+export const TEAM_BANDS = [0, 1, 2, 3, 5];
 
 
 function goggles(s: Skin, y: number, z: number, tilt: number, lens: string, strap: string) {
@@ -185,9 +192,9 @@ function slimmer(v: THREE.Vector3, bone: number) {
 const cache = new Map<string, { geo: THREE.BufferGeometry; arms: number; pattern: Pattern }>();
 /** `arms` is how many vertices, from the start, belong to the arms: the part shown in first person. */
 export function bodyGeo(look: number, bandOf: number, armor = 3, lid = 3, woman = false) {
-  const key = `${look % 6}:${bandOf % 6}:${armor}:${lid}:${woman ? 1 : 0}`, hit = cache.get(key);
+  const key = `${look % OUTFITS.length}:${bandOf % BANDS.length}:${armor}:${lid}:${woman ? 1 : 0}`, hit = cache.get(key);
   if (hit) return hit;
-  const s = new Skin(woman ? slimmer : null), o: Outfit = woman ? { ...OUTFITS[look % 6], ...WOMEN[look % 6], beard: 0 } : OUTFITS[look % 6], band = BANDS[bandOf % 6], cloth = o.cloth, legs = o.legs ?? cloth, { vest, strap, glove, boot } = o, dark = "#1f201d";
+  const s = new Skin(woman ? slimmer : null), o: Outfit = woman ? { ...OUTFITS[look % OUTFITS.length], ...WOMEN[look % WOMEN.length], beard: 0 } : OUTFITS[look % OUTFITS.length], band = BANDS[bandOf % BANDS.length], cloth = o.cloth, legs = o.legs ?? cloth, { vest, strap, glove, boot } = o, dark = "#1f201d";
   for (const [side, ua, fa, h, kn, md] of [[1, B.uaR, B.faR, B.hR, B.kR, B.tR], [-1, B.uaL, B.faL, B.hL, B.kL, B.tL]] as const) {
     const x = side * 0.2, bare = !!o.sleeves, c = B.chest;
     // The sleeve starts inside the jacket, runs out over the shoulder and turns down along the arm.

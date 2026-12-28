@@ -2,7 +2,7 @@ import cors from "cors";
 import { Encoder } from "@colyseus/schema";
 import { Server, matchMaker } from "@colyseus/core";
 import { WebSocketTransport } from "@colyseus/ws-transport";
-import { CODE_LENGTH, ARENA_IDS, royaleMaps, MAX_PLAYERS, PROTOCOL, ROOM_NAME, getWorld, type RoomInfo } from "@dropzone/shared";
+import { CODE_LENGTH, ARENA_IDS, royaleMaps, MAX_PLAYERS, PROTOCOL, ROOM_NAME, SEAT_HEADER, getWorld, type GameModeId, type RoomInfo } from "@dropzone/shared";
 import { BattleRoom } from "./rooms/BattleRoom";
 
 // A city full of loot is bigger than the 8 KB the encoder starts with.
@@ -20,7 +20,7 @@ const server = new Server({
       const code = req.params.code.toUpperCase();
       const room = code.length === CODE_LENGTH ? (matchMaker.getLocalRoomById(code) as BattleRoom | undefined) : undefined;
       if (!room) { res.status(404).json({ error: "NOT_FOUND" }); return; }
-      const info: RoomInfo = { code, players: room.state.players.size, max: MAX_PLAYERS, started: room.state.phase !== "lobby" };
+      const info: RoomInfo = { code, players: room.state.players.size, max: MAX_PLAYERS, started: room.state.phase !== "lobby", mode: room.state.mode as GameModeId, back: room.wayBack(req.get(SEAT_HEADER)) };
       res.json(info);
     });
   },

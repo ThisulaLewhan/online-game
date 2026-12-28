@@ -5,7 +5,7 @@ import { Bot, sleep, startServer, until } from "./harness";
 
 const REAL = "http://localhost:2604", FAST = "http://localhost:2605";
 let real: ChildProcess, fast: ChildProcess;
-beforeAll(async () => { [real, fast] = await Promise.all([startServer(2604, { DROPZONE_TEST: "1" }), startServer(2605, { DROPZONE_TIME_SCALE: "0.03" })]); }, 20000);
+beforeAll(async () => { [real, fast] = await Promise.all([startServer(2604, { DROPZONE_TEST: "1", DROPZONE_WAIT_SCALE: "0.001" }), startServer(2605, { DROPZONE_TIME_SCALE: "0.03" })]); }, 20000);
 afterAll(() => { real.kill(); fast.kill(); });
 
 const LIMIT = 170000;

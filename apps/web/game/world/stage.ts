@@ -53,7 +53,7 @@ export class StageView {
   constructor() {
     const p = new Float32Array(PAPER * 3), c = new Float32Array(PAPER * 3), f = new Float32Array(PAPER * 4), col = new THREE.Color();
     for (let i = 0; i < PAPER; i++) {
-      p.set([(Math.random() - 0.5) * 8, 0, (Math.random() - 0.5) * 4.4], i * 3); col.set([...BANDS, "#f1eee2"][i % 7]); c.set([col.r, col.g, col.b], i * 3);
+      p.set([(Math.random() - 0.5) * 8, 0, (Math.random() - 0.5) * 4.4], i * 3); col.set(BANDS[i % BANDS.length]); c.set([col.r, col.g, col.b], i * 3);
       f.set([Math.random(), 1 + Math.random() * 0.9, Math.random(), Math.random()], i * 4);
     }
     const g = new THREE.BufferGeometry();

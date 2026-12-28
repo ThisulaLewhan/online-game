@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
-  ARENA_IDS, ISLE_SHIFT, royaleMaps, type Box, type MapId, sizesOf, SQUADS, mapsOf, rulesOf, BREATH_S, DROWN_DPS, GRID, SWIM_DEPTH, WATER_LEVEL, layoutOf, submerged, type MapSize, DOOR, THROWS, VEHICLES, VEHICLE_IDS, blastAt, canReach, driveSpeed, driveStep, exposure, nadeStep, newDrive, newHull, seatAt, setHull, smoked, throwFrom,
-  DIAL, SIGHTS, dialZoom, nextMark, turnDial, zoomFov, BTN, GUNS, MODE, MODES, World, allowedGuns, damageAt, defaultSettings, mergeSettings, ZONE_SECONDS, ZONE_STAGES, zonePace, buildMap, planFlight, flightAt, spreadFor, heatNow, heatUp, recoilOf, nextTeam, seatTeam, teamGap, makeRng, newMoveState, pelletDirs, planZones, rayPlayer, MAPS, MAP_IDS, MAX_HP, getWorld, heightOf, stanceOf, FLAG, CROUCH_HEIGHT, WEAPONS, zoneAt, PLAYER_RADIUS, inRock, rayRock,
+  clockText, dayAt, hasNight,
+  ARENA_IDS, MAX_PLAYERS, TEAM_NAMES, ISLE_SHIFT, royaleMaps, type Box, type MapId, sizesOf, SQUADS, mapsOf, rulesOf, BREATH_S, DROWN_DPS, GRID, SWIM_DEPTH, WATER_LEVEL, layoutOf, submerged, type MapSize, DOOR, THROWS, VEHICLES, VEHICLE_IDS, blastAt, canReach, driveSpeed, driveStep, exposure, nadeStep, newDrive, newHull, seatAt, setHull, smoked, throwFrom,
+  DIAL, SIGHTS, dialZoom, nextMark, turnDial, zoomFov, BTN, GUNS, MODE, MODES, World, allowedGuns, damageAt, defaultSettings, mergeSettings, ZONE_SECONDS, ZONE_STAGES, zonePace, buildMap, planFlight, flightAt, spreadFor, heatNow, heatUp, recoilOf, nextTeam, seatTeam, teamGap, makeRng, newMoveState, type MoveState, pelletDirs, planZones, rayPlayer, MAPS, MAP_IDS, MAX_HP, getWorld, heightOf, stanceOf, FLAG, CROUCH_HEIGHT, WEAPONS, zoneAt, PLAYER_RADIUS, inRock, rayRock,
 } from "../src";
 
 const map = buildMap("island", "S");
@@ -598,6 +599,54 @@ describe("doors and ladders", () => {
     w.setDoor(i, DOOR.OPEN); expect(ray()).toBeLessThan(0.5); expect(w.hitDoor()).toBe(i);
     w.setDoor(i, DOOR.GONE); expect(w.hitDoor() === i && ray() < 0.5).toBe(false);
   });
+  it("stops shots at the leaf of every open door, also where people can walk through it", () => {
+    for (const w0 of all) {
+      const w = w0.fork(); let loose = 0; const buried: number[] = [];
+      w.map.doors.forEach((_, i) => {
+        if (!w.leafSolid(i)) loose++;
+        w.setDoor(i, DOOR.OPEN);
+        const l = w.boxes.find((b) => b.leaf === i)!; let hit = 0;
+        for (const way of [1, -1]) for (const y of [-0.3, 0.5]) { w.raycast(l.x + l.s * 0.07 * way, l.y + y, l.z + l.c * 0.07 * way, -l.s * way, 0, -l.c * way, 0.6); if (w.hitDoor() === i) hit++; }
+        if (!hit) buried.push(i);
+      });
+      // A few leaves end up inside the wall beside them, where nobody sees them either.
+      expect(buried.length, `${w.map.key} ${buried.slice(0, 9)}`).toBeLessThan(w.map.doors.length * 0.05);
+      if (w.map.key.startsWith("island")) expect(loose).toBeGreaterThan(0);
+    }
+  });
+  it("keeps head and feet of people lying down on their side of the wall", () => {
+    const rng = makeRng(5);
+    /** How far a body sticks out of what is around it, at either end. */
+    const out = (w: World, s: MoveState, yaw: number) => Math.max(...[[1, 0.8], [-1, 1.15]].map(([way, long]) => { const t = Math.tan(w.tilt(s, yaw)), n = Math.hypot(1, t); return long - w.raycast(s.x, s.y + 0.5, s.z, (-Math.sin(yaw) * way) / n, (t * way) / n, (-Math.cos(yaw) * way) / n, long * n, false) / n; }));
+    let towers = 0, crawled = 0, lay = 0; const poked: string[] = [];
+    for (const w of all) {
+      const floors = w.boxes.filter((b) => Math.abs(b.hx - 1.8) < 0.01 && Math.abs(b.hy - 0.09) < 0.01 && Math.abs(b.hz - 1.8) < 0.01);
+      for (const b of floors.slice(0, 4)) {
+        towers++;
+        const s = newMoveState(b.x, b.y + b.hy, b.z); s.grounded = true;
+        for (let turn = 0; turn < 10; turn++) {
+          const yaw = rng.next() * Math.PI * 2;
+          // crawling ahead as far as it goes, and sideways, with the slowest turn of a mouse in between
+          for (let k = 0; k < 90; k++) w.step(s, BTN.PRONE | (k % 60 < 40 ? BTN.FWD : BTN.LEFT), yaw);
+          for (let k = 0; k < 30; k++) w.step(s, BTN.PRONE, yaw);
+          if (Math.hypot(s.x - b.x, s.z - b.z) > 2.4) break;
+          expect(s.stance, "lies down in a tower").toBeGreaterThan(1.9);
+          lay++; const n = out(w, s, yaw); if (n > 0.1) poked.push(`${w.map.key} ${n.toFixed(2)} yaw ${yaw.toFixed(2)} at ${(s.x - b.x).toFixed(2)},${(s.y - b.y).toFixed(2)},${(s.z - b.z).toFixed(2)}`);
+        }
+      }
+      // through doorways and along open ground crawling still gets people somewhere
+      for (const [i, d] of w.map.doors.entries()) {
+        if (i % 9 || d.w > 1.6 || d.w < 1) continue;
+        const f = w.fork(), nx = Math.sin(d.yaw), nz = Math.cos(d.yaw); f.setDoor(i, DOOR.GONE);
+        const s = newMoveState(d.x + nx * 1.6, d.y, d.z + nz * 1.6); s.y = f.groundAt(s.x, s.z, d.y + 0.5); s.grounded = true;
+        for (let k = 0; k < 260; k++) f.step(s, BTN.FWD | BTN.PRONE, Math.atan2(nx, nz));
+        if ((s.x - d.x) * nx + (s.z - d.z) * nz < -0.3) crawled++; else crawled -= 0.0001;
+      }
+    }
+    expect(lay).toBeGreaterThan(60); expect(poked.length, `${lay}: ${poked.join("; ")}`).toBeLessThan(lay * 0.01);
+    expect(towers).toBeGreaterThan(3); expect(crawled).toBeGreaterThan(20);
+    expect(Math.round((1 - (Math.ceil(crawled) - crawled) * 10000 / Math.ceil(crawled)) * 100)).toBeGreaterThan(85);
+  }, 30000);
   it("lets people climb every ladder and step off at the top", () => {
     for (const w of all) for (const l of w.map.ladders) {
       const s = newMoveState(l.x + l.nx * 0.55, l.y0 + 0.3, l.z + l.nz * 0.55); s.y = w.groundAt(s.x, s.z, l.y0 + 1.2); s.grounded = true;
@@ -730,16 +779,44 @@ describe("teams in a royale", () => {
   const size = (squad: number) => rulesOf({ mode: "classic", squad });
   it("offers only teams with a free place", () => {
     const duo = size(2), two = size(4);
-    expect(nextTeam(duo, [0, 0, 1], 0)).toBe(1); expect(nextTeam(duo, [0, 1, 1], 0)).toBe(2); expect(nextTeam(duo, [0, 0, 1, 1, 2, 2], 0)).toBe(3); expect(nextTeam(duo, [0, 1, 1, 2, 2, 3, 3], 0)).toBeNull();
-    const seats = [0, 0, 0, 0], order = Array.from({ length: 6 }, () => { const t = seatTeam(duo, seats); seats[t]++; return t; }); expect(order).toEqual([0, 1, 0, 1, 2, 2]);
-    expect(nextTeam(two, [0, 1, 1, 1], 0)).toBe(1); expect(nextTeam(two, [1], 1)).toBe(0); expect(nextTeam(two, [0, 1, 1, 1, 1], 0)).toBeNull();
+    expect(nextTeam(duo, [0, 0, 1], 0)).toBe(1); expect(nextTeam(duo, [0, 1, 1], 0)).toBe(2); expect(nextTeam(duo, [0, 0, 1, 1, 2, 2], 0)).toBe(3); expect(nextTeam(duo, [0, 1, 1, 2, 2, 3, 3], 0)).toBe(4); expect(nextTeam(duo, [0, 1, 1, 2, 2, 3, 3, 4, 4], 0)).toBeNull();
+    const seats = [0, 0, 0, 0, 0], order = Array.from({ length: 6 }, () => { const t = seatTeam(duo, seats); seats[t]++; return t; }); expect(order).toEqual([0, 1, 0, 1, 2, 2]);
+    expect(nextTeam(two, [0, 1, 1, 1], 0)).toBe(1); expect(nextTeam(two, [1], 1)).toBe(2); expect(nextTeam(size(0), [1], 1)).toBe(0); expect(nextTeam(two, [0, 1, 1, 1, 1], 0)).toBe(2); expect(nextTeam(two, [0, 1, 1, 1, 1, 2, 2, 2, 2], 0)).toBeNull();
     for (const squad of SQUADS) {
       const m = size(squad), n = Array.from({ length: m.sides }, () => 0); expect(m.teams).toBe(squad !== 1);
-      if (m.teams) { for (let i = 0; i < 6; i++) n[seatTeam(m, n)]++; expect(n.reduce((a, b) => a + b)).toBe(6); if (m.crew) expect(Math.max(...n)).toBeLessThanOrEqual(m.crew); }
+      if (m.teams) { for (let i = 0; i < MAX_PLAYERS; i++) n[seatTeam(m, n)]++; expect(n.reduce((a, b) => a + b)).toBe(MAX_PLAYERS); expect(TEAM_NAMES.length).toBeGreaterThanOrEqual(m.sides); if (m.crew) expect(Math.max(...n)).toBeLessThanOrEqual(m.crew); }
     }
   });
   it("needs two teams before a match can start", () => {
     expect(teamGap(size(2), [2, 2])).toBeTruthy(); expect(teamGap(size(2), [1, 2])).toBeNull(); expect(teamGap(size(2), [0])).toBeNull();
     expect(teamGap(MODES.tdm, [0, 0])).toBe("Blue team needs a player"); expect(teamGap(size(1), [0, 0])).toBeNull();
+  });
+});
+
+describe("time of day", () => {
+  it("is only for royales on the extra large map", () => {
+    expect(hasNight({ mode: "classic", size: "XL" })).toBe(true);
+    for (const size of ["S", "L"] as const) expect(hasNight({ mode: "classic", size })).toBe(false);
+    expect(hasNight({ mode: "survival", size: "S" })).toBe(false);
+  });
+  it("runs from noon through one night into a bright morning", () => {
+    const a = dayAt(0), b = dayAt(0.53), c = dayAt(1);
+    expect(a).toMatchObject({ hour: 12, night: 0, sun: 1, sunlight: 1, moonlight: 0, lamps: 0 });
+    expect(b.night).toBeGreaterThan(0.98); expect(b.lamps).toBe(1); expect(b.sunlight).toBe(0); expect(b.moonlight).toBe(1);
+    expect(c).toMatchObject({ night: 0, sunlight: 1, moonlight: 0, lamps: 0 }); expect(clockText(c.hour)).toBe("9:00 AM"); expect(clockText(a.hour)).toBe("12:00 PM"); expect(clockText(0)).toBe("12:00 AM");
+    expect(dayAt(-1)).toEqual(a); expect(dayAt(2)).toEqual(c);
+  });
+  it("changes too slowly to notice, and never has sun and moon at once", () => {
+    // seconds of a match of 30 minutes
+    let was = dayAt(0), dark = 0;
+    for (let s = 1; s <= 1800; s++) {
+      const d = dayAt(s / 1800);
+      for (const k of ["night", "sunlight", "moonlight", "lamps"] as const) expect(Math.abs(d[k] - was[k]), `${k} at ${s} s`).toBeLessThan(0.02);
+      expect(Math.min(d.sunlight, d.moonlight)).toBeLessThan(0.001);
+      if (d.night > 0.8) dark++;
+      was = d;
+    }
+    // about six to ten minutes of real night
+    expect(dark).toBeGreaterThan(360); expect(dark).toBeLessThan(600);
   });
 });
