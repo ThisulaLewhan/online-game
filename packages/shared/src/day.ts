@@ -9,8 +9,8 @@ export const START_H = 14, DARK_H = 20, PALE_H = 28, END_H = 35;
 /** When the sun touches the horizon. */
 const SET_H = 18.5, RISE_H = 29.75;
 const shareOf = (hour: number) => (hour - START_H) / (END_H - START_H);
-/** Shares of a match at which the sun touches the horizon, and between which it is as dark as it gets. */
-export const SUNSET = shareOf(SET_H), SUNRISE = shareOf(RISE_H), DARK = shareOf(DARK_H), PALE = shareOf(PALE_H);
+/** Shares of a match at which the sun touches the horizon, between which it is as dark as it gets, and midnight. */
+export const SUNSET = shareOf(SET_H), SUNRISE = shareOf(RISE_H), DARK = shareOf(DARK_H), PALE = shareOf(PALE_H), MIDNIGHT = shareOf(24);
 
 export interface Daytime {
   /** share of the match that has passed, 0..1 */

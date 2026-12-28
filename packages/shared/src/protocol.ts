@@ -51,6 +51,8 @@ export interface InvMsg {
   frags: number;
   smokes: number;
   cans: number;
+  /** flare guns, each good for one shot */
+  flares: number;
   /** ms remaining, 0 when idle */
   reload: number;
   heal: number;
@@ -69,7 +71,7 @@ export interface BoomMsg { k: BoomKind; x: number; y: number; z: number; r: numb
 /** What a player can use besides loot. */
 export type UseKind = "door" | "ride" | "seat" | "revive" | "refuel" | "help";
 export interface UseMsg { k: UseKind; id: string }
-export type DropWhat = "slot0" | "slot1" | "vest" | "helmet" | "ghillie" | "medkit" | "frag" | "smoke" | "fuelcan" | AmmoId;
+export type DropWhat = "slot0" | "slot1" | "vest" | "helmet" | "ghillie" | "medkit" | "frag" | "smoke" | "fuelcan" | "flare" | AmmoId;
 export type KillCause = WeaponId | "zone" | "fall" | "left" | "bleed" | "crash" | "water" | "zombie" | BoomKind;
 
 export interface ShotMsg {
@@ -84,7 +86,7 @@ export interface ShotMsg {
 export interface HitMsg { dmg: number; head: boolean; killed: boolean; /** knocked by this hit */ down?: boolean; /** a vehicle, not a person */ veh?: boolean; /** one of the dead */ zombie?: boolean; x: number; y: number; z: number }
 export interface DamageMsg { dmg: number; x: number; z: number; src: "gun" | "zone" | "fall" | "bleed" | "boom" | "water" | "zombie" }
 export interface KillMsg { killer: string; victim: string; killerId: string; victimId: string; weapon: KillCause; head: boolean; /** knocked, not out yet */ down: boolean; place: number; /** ms until the victim returns, 0 when out for good */ back: number }
-export interface ResultRow { id: string; name: string; place: number; kills: number; deaths: number; score: number; team: number; damage: number; survived: number }
+export interface ResultRow { id: string; name: string; place: number; kills: number; deaths: number; score: number; team: number; damage: number; survived: number; /** of the dead, killed by this player */ zombies: number }
 export interface ResultMsg {
   mode: GameModeId;
   /** team size of a royale */

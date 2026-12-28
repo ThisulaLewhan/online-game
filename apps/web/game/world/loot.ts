@@ -1,10 +1,10 @@
 import * as THREE from "three";
-import { RARE, type LootKind, GUNS, isWeapon } from "@dropzone/shared";
+import { GUNS, isRare, isWeapon } from "@dropzone/shared";
 import type { NetLoot, NetState } from "@/lib/net";
 import { dye, type Shag } from "../characters/ghillie";
 import { gunMaterial, guns, itemGeo } from "../weapons/models";
 
-const KINDS = [...GUNS, "ammo556", "ammo762", "ammo9", "ammo50", "shells", "medkit", "frag", "smoke", "fuelcan", "vest1", "vest2", "vest3", "helmet1", "helmet2", "helmet3", "ghillie"];
+const KINDS = [...GUNS, "ammo556", "ammo762", "ammo9", "ammo50", "shells", "medkit", "frag", "smoke", "fuelcan", "vest1", "vest2", "vest3", "helmet1", "helmet2", "helmet3", "ghillie", "flare"];
 const MAX = 420, GLINTS = 1800;
 
 /** One instanced mesh per item kind, plus a soft glint so small items read in tall grass. */
@@ -83,7 +83,7 @@ export class LootView {
       const w = isWeapon(l.kind), a = Number(id) * 2.4;
       const M = new THREE.Matrix4().compose(new THREE.Vector3(l.x, l.y + (w ? 0.035 : 0), l.z), q.setFromEuler(e.set(0, a, w ? Math.PI / 2 : 0, "YXZ")), new THREE.Vector3(1, 1, 1).multiplyScalar(w ? 1.12 : 1));
       this.places.push({ m, M });
-      this.rare[n] = RARE.includes(l.kind as LootKind) ? 1 : 0;
+      this.rare[n] = isRare(l.kind) ? 1 : 0;
       this.pos.set([l.x, l.y + 0.32, l.z], n++ * 3);
     });
     this.glint.geometry.setDrawRange(0, n);

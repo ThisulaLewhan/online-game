@@ -3,13 +3,15 @@ import { session } from "../systems/session";
 import { daylight } from "./day";
 import type { Lamp } from "@dropzone/shared";
 import { Geo } from "./geo";
-import { WARM, type Lamps } from "./lamps";
+import { WARM, beacon, type Lamps } from "./lamps";
 
 // Light in a cone falls off gently and never blinds whoever carries it. No other lamp in the game uses this function.
 THREE.ShaderChunk.lights_pars_begin = THREE.ShaderChunk.lights_pars_begin.replace("float distanceFalloff = 1.0 / max( pow( lightDistance, decayExponent ), 0.01 );", "float distanceFalloff = 1.0 / ( 1.0 + pow( lightDistance * 0.11, decayExponent ) );");
 
 /** A light somebody carries or drives: where it is and where it points. */
 export interface Beam { x: number; y: number; z: number; dx: number; dy: number; dz: number; own: boolean; car: boolean }
+/** A light that is meant to be found: a flare in the sky, or the crate of the night. `power` and `reach` are for the ground around it, `size` for how large it looks. */
+export interface Beacon { x: number; y: number; z: number; tone: THREE.Color; size: number; power: number; reach: number }
 
 const MAX_GLOW = 48, COLD = new THREE.Color(0.86, 0.93, 1);
 const v = new THREE.Vector3();
@@ -75,7 +77,7 @@ export class NightLights {
   /** The lamps of the map that is up now, or none for maps without a night. */
   use(lamps: Lamps | null, fog: number) {
     if (this.house) { this.group.remove(this.house); this.house.geometry.dispose(); (this.house.material as THREE.Material).dispose(); this.house = null; }
-    this.lamps = lamps; this.group.visible = !!lamps;
+    this.lamps = lamps; this.group.visible = !!lamps; beacon.at.value.w = 0;
     for (const b of this.bulbs) { b.lamp = null; b.k = b.light.intensity = 0; }
     if (!lamps) return;
     const n = lamps.list.length, p = new Float32Array(n * 3), c = new Float32Array(n * 4), g = new THREE.BufferGeometry();
@@ -86,14 +88,32 @@ export class NightLights {
     this.group.add(this.house);
   }
 
+  private bursts: { x: number; y: number; z: number; size: number; left: number; ms: number }[] = [];
+  /** Fire that is seen across the whole map at night: a shot, or something blowing up. By day it does nothing. */
+  flash(x: number, y: number, z: number, size: number, ms: number) { if (!this.lamps || daylight.lamps.value <= 0) return; if (this.bursts.length >= 24) this.bursts.shift(); this.bursts.push({ x, y, z, size, left: ms, ms }); }
+
   /** `people` are the visible ones, the own player first: lamps near them light them up. */
-  update(dt: number, beams: Beam[], people: { x: number; y: number; z: number }[], cam: THREE.Vector3, height: number) {
+  update(dt: number, beams: Beam[], people: { x: number; y: number; z: number }[], cam: THREE.Vector3, height: number, beacons: Beacon[] = []) {
     if (!this.lamps) return;
     const lamps = daylight.lamps.value;
     if (this.house) { this.house.visible = lamps > 0; (this.house.material as THREE.ShaderMaterial).uniforms.uH.value = height; }
     (this.glow.material as THREE.ShaderMaterial).uniforms.uH.value = height;
     const dark = THREE.MathUtils.smoothstep(1 - daylight.tint.value.g, 0.1, 0.8);
-    let n = 0;
+    let n = 0, guide: Beacon | null = null, most = 0;
+    for (const b of beacons) {
+      const d = v.set(cam.x - b.x, cam.y - b.y, cam.z - b.z).length() || 1, near = b.power / (b.reach + d), k = 0.35 + 0.65 * dark;
+      if (d < b.reach + 260 && near > most) { most = near; guide = b; }
+      if (n < MAX_GLOW) { this.pos.set([b.x, b.y, b.z], n * 3); this.col.set([b.tone.r * k * 2.4, b.tone.g * k * 2.4, b.tone.b * k * 2.4, Math.max(b.size, Math.min(d, 900) * 0.075)], n * 4); n++; }
+    }
+    // The strongest of them borrows one of the bulbs, so the number of lights stays the same. It gives it back dark.
+    const guest = this.bulbs[this.bulbs.length - 1], free = guide ? this.bulbs.slice(0, -1) : this.bulbs;
+    if (guide) {
+      const l = guest.light; guest.lamp = null; guest.k = 0;
+      l.position.set(guide.x, guide.y, guide.z); l.color.copy(guide.tone); l.distance = guide.reach; l.decay = 1; l.intensity = guide.power * dark;
+      beacon.at.value.set(guide.x, guide.y, guide.z, guide.power * dark * 0.32); beacon.tone.value.copy(guide.tone); beacon.reach.value = guide.reach;
+    } else if (this.lent) { guest.light.color.copy(WARM); guest.light.distance = 11; guest.light.decay = 2; }
+    if (!guide) beacon.at.value.w = 0;
+    this.lent = !!guide;
     const far = (b: Beam) => (b.own ? -1 : Math.hypot(b.x - cam.x, b.y - cam.y, b.z - cam.z));
     // The own light first, then the closest others. The two lights of a car share one.
     beams.sort((a, b) => far(a) - far(b));
@@ -110,8 +130,13 @@ export class NightLights {
       const d = v.set(cam.x - b.x, cam.y - b.y, cam.z - b.z).length() || 1, facing = Math.max(0, (v.x * b.dx + v.y * b.dy + v.z * b.dz) / d), away = THREE.MathUtils.smoothstep(d, 12, 40), k = 0.3 + 0.5 * away + 1.1 * facing ** 6;
       // From further off a lamp is seen from every side, not only by those it points at.
       const pull = b.car ? 0 : (0.4 * away) / d;
-      if (n < MAX_GLOW) { this.pos.set([b.x + b.dx * 0.06 + v.x * pull, b.y + v.y * pull, b.z + b.dz * 0.06 + v.z * pull], n * 3); this.col.set([0.86 * k, 0.93 * k, k, (b.car ? 0.8 : 0.45) + facing ** 6 * 0.9], n * 4); n++; }
+      if (n < MAX_GLOW) { this.pos.set([b.x + b.dx * 0.06 + v.x * pull, b.y + v.y * pull, b.z + b.dz * 0.06 + v.z * pull], n * 3); this.col.set([0.86 * k, 0.93 * k, k, Math.max((b.car ? 0.8 : 0.45) + facing ** 6 * 0.9, Math.min(d, 600) * (0.022 + 0.014 * facing))], n * 4); n++; }
     }
+    this.bursts = this.bursts.filter((b) => {
+      const k = (b.left / b.ms) * dark, d = v.set(cam.x - b.x, cam.y - b.y, cam.z - b.z).length() || 1, pull = 0.3 / d;
+      if (n < MAX_GLOW) { this.pos.set([b.x + v.x * pull, b.y + v.y * pull, b.z + v.z * pull], n * 3); this.col.set([2.6 * k, 1.7 * k, 0.75 * k, Math.max(b.size, Math.min(d, 700) * 0.055)], n * 4); n++; }
+      return (b.left -= dt * 1000) > 0;
+    });
     const g = this.glow.geometry; g.setDrawRange(0, n); if (n) g.attributes.position.needsUpdate = g.attributes.aGlow.needsUpdate = true;
 
     if ((this.hung -= dt) <= 0) {
@@ -128,7 +153,7 @@ export class NightLights {
       this.look = 0.15;
       const want: Lamp[] = [];
       if (lamps > 0) for (const p of people) {
-        if (want.length >= this.bulbs.length) break;
+        if (want.length >= free.length) break;
         let best: Lamp | null = null, near = 9.5;
         for (const l of this.lamps.near(p.x, p.z)) {
           const x = l.x - p.x, y = l.y - p.y - 1, z = l.z - p.z, d = Math.hypot(x, y, z);
@@ -137,13 +162,13 @@ export class NightLights {
         if (best) want.push(best);
       }
       for (const b of this.bulbs) if (b.lamp && !want.includes(b.lamp) && b.k < 0.02) b.lamp = null;
-      for (const l of want) if (!this.bulbs.some((b) => b.lamp === l)) { const b = this.bulbs.find((x) => !x.lamp); if (b) { b.lamp = l; b.light.position.set(l.x, l.y, l.z); } }
+      for (const l of want) if (!this.bulbs.some((b) => b.lamp === l)) { const b = free.find((x) => !x.lamp); if (b) { b.lamp = l; b.light.position.set(l.x, l.y, l.z); } }
       this.wanted = want;
     }
-    for (const b of this.bulbs) {
+    for (const b of free) {
       const to = b.lamp && this.wanted.includes(b.lamp) ? THREE.MathUtils.smoothstep(lamps, b.lamp.at * 0.9, b.lamp.at * 0.9 + 0.1) : 0;
       b.k += (to - b.k) * (1 - Math.exp(-9 * dt)); b.light.intensity = b.k * 3.2;
     }
   }
-  private wanted: Lamp[] = [];
+  private wanted: Lamp[] = []; private lent = false;
 }

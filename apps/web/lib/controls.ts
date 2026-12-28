@@ -1,5 +1,5 @@
 /** Where the on-screen controls sit. Plain numbers and no page access, so the rules can be tested on their own. */
-export const CONTROL_IDS = ["stick", "fire", "fire2", "aim", "jump", "crouch", "prone", "reload", "swap", "heal", "zoom", "breath", "loot", "use", "frag", "smoke"] as const;
+export const CONTROL_IDS = ["stick", "fire", "fire2", "aim", "jump", "crouch", "prone", "reload", "swap", "heal", "zoom", "breath", "loot", "use", "frag", "smoke", "flare"] as const;
 export type ControlId = (typeof CONTROL_IDS)[number];
 /** The game is played sideways only, so a shape is just a size class. */
 export type Shape = "phone-wide" | "tablet-wide";
@@ -12,10 +12,10 @@ export interface Frame { w: number; h: number }
 
 export const CONTROL_NAMES: Record<ControlId, string> = {
   stick: "Move", fire: "Shoot", fire2: "Shoot, other thumb", aim: "Aim", jump: "Jump", crouch: "Crouch", prone: "Lie down", reload: "Reload",
-  swap: "Switch weapon", heal: "Med kit", zoom: "Zoom", breath: "Hold breath", loot: "Pick up", use: "Use: doors, vehicles, revive", frag: "Frag grenade", smoke: "Smoke grenade",
+  swap: "Switch weapon", heal: "Med kit", zoom: "Zoom", breath: "Hold breath", loot: "Pick up", use: "Use: doors, vehicles, revive", frag: "Frag grenade", smoke: "Smoke grenade", flare: "Flare gun",
 };
 export const SIZE: Record<ControlId, [number, number]> = {
-  stick: [84, 190], fire: [52, 130], fire2: [40, 110], aim: [40, 100], jump: [40, 100], crouch: [38, 90], prone: [38, 90], reload: [38, 90], swap: [38, 90], heal: [38, 90], zoom: [38, 90], breath: [38, 90], loot: [40, 76], use: [36, 70], frag: [38, 90], smoke: [38, 90],
+  stick: [84, 190], fire: [52, 130], fire2: [40, 110], aim: [40, 100], jump: [40, 100], crouch: [38, 90], prone: [38, 90], reload: [38, 90], swap: [38, 90], heal: [38, 90], zoom: [38, 90], breath: [38, 90], loot: [40, 76], use: [36, 70], frag: [38, 90], smoke: [38, 90], flare: [38, 90],
 };
 export const ALPHA: [number, number] = [0.25, 1];
 
@@ -23,7 +23,7 @@ const p = (side: "l" | "r", x: number, y: number, size: number): Place => ({ sid
 const PHONE: Layout = {
   stick: p("l", 88, 74, 116), fire: p("r", 124, 92, 80), fire2: p("l", 46, 171, 56), aim: p("r", 49, 141, 62), jump: p("r", 42, 64, 60), crouch: p("r", 194, 44, 52), prone: p("r", 194, 172, 50), reload: p("r", 202, 108, 52),
   swap: p("r", 125, 168, 48), heal: p("l", 172, 196, 46), zoom: p("r", 46, 206, 50), breath: p("l", 148, 146, 50), loot: p("r", 202, 226, 50),
-  use: p("r", 170, 278, 44), frag: p("r", 248, 140, 46), smoke: p("r", 248, 80, 46),
+  use: p("r", 170, 278, 44), frag: p("r", 248, 140, 46), smoke: p("r", 248, 80, 46), flare: p("l", 204, 92, 46),
 };
 const TABLET: Layout = Object.fromEntries(Object.entries(PHONE).map(([k, v]) => [k, { ...v, x: Math.round(v.x * 1.25 + 8), y: Math.round(v.y * 1.25 + 40), size: Math.round(v.size * 1.22) }])) as Layout;
 export const DEFAULTS: Record<Shape, Layout> = { "phone-wide": PHONE, "tablet-wide": TABLET };

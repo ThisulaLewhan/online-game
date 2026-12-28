@@ -322,6 +322,12 @@ export function itemGeo(kind: string): THREE.BufferGeometry {
       g.box(0.016, l, 0.004, ["#7a7c42", "#969a55", "#5a6433", "#a08d57", "#6b5b38"][Math.floor(r() * 5)], x, 0.1 + up * 0.11, out * 0.17, out * 1.3 + (r() - 0.5), r() * 3, (r() - 0.5) * 1.4);
     }
     for (const x of [-0.14, 0.14]) g.box(0.03, 0.215, 0.315, "#3c3a26", x, 0.105, 0);
+  } else if (kind === "flare") {
+    // a short, fat pistol in signal orange, lying on its side with a spare cartridge
+    const o = "#d9581c";
+    g.cyl(0.03, 0.03, 0.17, o, -0.04, 0.035, 0, 0, 0, Math.PI / 2, 16); g.cyl(0.034, 0.034, 0.022, DRK, -0.125, 0.035, 0, 0, 0, Math.PI / 2, 16); g.cyl(0.021, 0.021, 0.004, "#120f0c", -0.137, 0.035, 0, 0, 0, Math.PI / 2, 14);
+    g.soft(0.1, 0.045, 0.06, DRK, 0.075, 0.035, 0.005, 0, 0, 0, 0.3); g.soft(0.045, 0.04, 0.13, o, 0.1, 0.034, 0.08, 0, 0.22, 0, 0.35); g.add(new THREE.TorusGeometry(0.024, 0.004, 6, 16), DRK, 0.045, 0.034, 0.05, Math.PI / 2, 0, 0); g.box(0.02, 0.018, 0.03, STL, 0.118, 0.04, -0.03);
+    g.cyl(0.019, 0.019, 0.07, "#b3261c", -0.07, 0.02, 0.1, 0, 0.5, Math.PI / 2, 14); g.cyl(0.021, 0.021, 0.016, "#c79a4a", -0.038, 0.02, 0.083, 0, 0.5, Math.PI / 2, 14);
   } else if (kind === "frag") {
     g.add(new THREE.SphereGeometry(0.034, 14, 10), "#4c5636", 0, 0.036, 0, 0, 0, 0, new THREE.Vector3(1, 1.12, 1)); g.cyl(0.011, 0.013, 0.02, STL, 0, 0.08, 0); g.box(0.012, 0.004, 0.05, STL, 0, 0.088, 0.018, 0.25); g.box(0.012, 0.05, 0.004, STL, 0, 0.062, 0.043, -0.1);
     g.add(new THREE.TorusGeometry(0.012, 0.0018, 5, 14), CHROME, -0.018, 0.084, 0, 0, Math.PI / 2, 0); g.box(0.07, 0.006, 0.07, "#d1a63f", 0, 0.05, 0, 0, 0.78, 0);

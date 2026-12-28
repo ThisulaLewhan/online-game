@@ -1,4 +1,4 @@
-import { RARE, type LootKind, AMMO, ARMOR_VALUE, BOOMS, CAN_FUEL, HEAL_AMOUNT, HEAL_MS, MAX_CANS, MAX_FRAGS, MAX_MEDKITS, MAX_SMOKES, SMOKE_MS, WEAPONS, isAmmo, isHelmet, isWeapon, lootLabel, shown, type InvMsg } from "@dropzone/shared";
+import { AMMO, ARMOR_VALUE, BOOMS, CAN_FUEL, FLARE_BURN_MS, HEAL_AMOUNT, HEAL_MS, MAX_CANS, MAX_FLARES, MAX_FRAGS, MAX_MEDKITS, MAX_SMOKES, SMOKE_MS, WEAPONS, isAmmo, isHelmet, isRare, isWeapon, lootLabel, shown, type InvMsg } from "@dropzone/shared";
 import { useGame } from "@/stores/game";
 
 /** Pictures of the real in-game models, made by scripts/render-previews.mjs. */
@@ -25,6 +25,7 @@ export function itemInfo(kind: string, n: number, inv: InvMsg | null, worn: { ar
   if (kind === "frag") return { facts: `Up to ${shown(BOOMS.frag.dmg)} damage within ${BOOMS.frag.r} m`, note: `You carry ${inv?.frags ?? 0} of ${MAX_FRAGS}` };
   if (kind === "smoke") return { facts: `Blocks sight for ${SMOKE_MS / 1000} seconds`, note: `You carry ${inv?.smokes ?? 0} of ${MAX_SMOKES}` };
   if (kind === "fuelcan") return { facts: `Refills ${CAN_FUEL}% of a tank. Explodes when shot`, note: `You carry ${inv?.cans ?? 0} of ${MAX_CANS}` };
+  if (kind === "flare") return { facts: `One shot. Lights up the area for ${FLARE_BURN_MS / 1000} seconds, and everybody sees it`, note: `You carry ${inv?.flares ?? 0} of ${MAX_FLARES}` };
   if (kind === "ghillie") return { facts: "Looks like the ground of this map. Low and still, you are hard to spot", note: worn.suit ? "You already wear one" : "Opponents over 8 m away get no aiming help on you when you crouch or lie" };
   const v = ARMOR_VALUE[kind as "vest1"], have = isHelmet(kind) ? worn.helmet : worn.armor;
   return { facts: `${v} durability, protects the ${isHelmet(kind) ? "head" : "body"}`, note: have >= v ? "The one you wear is better" : have ? `Yours has ${have} left` : `You have no ${isHelmet(kind) ? "helmet" : "vest"}` };
@@ -39,7 +40,7 @@ export function PickupCard({ touch }: { touch?: boolean }) {
       {!touch && <kbd className="flex w-10 shrink-0 items-center justify-center self-stretch bg-bone text-2xl font-bold text-ink [text-shadow:none]">E</kbd>}
       <ItemImage kind={loot.kind} className={touch ? "h-[78%] w-14 shrink-0" : "h-16 w-28 shrink-0"} />
       <span className="min-w-0 flex-1 text-left">
-        <span className={`block font-semibold leading-tight ${RARE.includes(loot.kind as LootKind) ? "text-ember" : ""} ${touch ? "truncate text-base" : "text-xl"}`} data-testid="loot-name">{touch && "Take "}{lootLabel(loot.kind)}{isAmmo(loot.kind) && ` x${loot.n}`}</span>
+        <span className={`block font-semibold leading-tight ${isRare(loot.kind) ? "text-ember" : ""} ${touch ? "truncate text-base" : "text-xl"}`} data-testid="loot-name">{touch && "Take "}{lootLabel(loot.kind)}{isAmmo(loot.kind) && ` x${loot.n}`}</span>
         {!touch && <span className="block text-base leading-snug">{facts}</span>}
         <span className={`block leading-snug ${touch ? "truncate text-sm" : "text-base text-ash"}`}>{note}</span>
       </span>

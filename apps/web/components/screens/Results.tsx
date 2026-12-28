@@ -49,7 +49,7 @@ export default function Results() {
   const set = useGame((s) => s.set);
   const mode = rulesOf(r), myTeam = r.rows.find((x) => x.id === me)?.team;
   const won = r.winnerId === me || (r.team >= 0 && r.team === myTeam);
-  const host = lobby?.hostId === me, honours = awards(r);
+  const host = lobby?.hostId === me, honours = awards(r), dead = r.rows.some((p) => p.zombies > 0);
   const toLobby = () => set({ result: null, dead: null });
   const again = () => {
     toLobby();
@@ -66,12 +66,12 @@ export default function Results() {
         {mode.teams && !mode.royale && <p className="mt-4 flex gap-3 font-display text-4xl font-bold text-ink touch:mt-2 touch:text-2xl" data-testid="team-score">{r.teamScores.map((n, t) => <span key={t} className="min-w-16 px-4 py-1 text-center" style={{ background: TEAM_COLORS[t] }}>{n}</span>)}</p>}
         {honours.length > 0 && <ul className="mt-5 space-y-1 text-lg leading-snug touch:mt-2 touch:text-base" data-testid="awards">{honours.map((a) => <li key={a.title}><b className="text-ember">{a.title}:</b> {a.name} <span className="text-ash">{a.why}</span></li>)}</ul>}
         <table className="mt-5 w-full text-left text-lg touch:mt-3 touch:text-base">
-          <thead className="text-ash"><tr className="border-b border-line"><th className="w-14 py-2 font-medium touch:w-12 touch:py-1">Place</th><th className="font-medium">Player</th>{r.mode === "gungame" && <th className="w-20 text-right font-medium">Weapons</th>}<th className="w-16 text-right font-medium">Kills</th>{mode.respawns && <th className="w-16 text-right font-medium">Deaths</th>}<th className="w-20 text-right font-medium short:hidden">Damage</th>{!mode.respawns && <th className="w-20 text-right font-medium">Survived</th>}</tr></thead>
+          <thead className="text-ash"><tr className="border-b border-line"><th className="w-14 py-2 font-medium touch:w-12 touch:py-1">Place</th><th className="font-medium">Player</th>{r.mode === "gungame" && <th className="w-20 text-right font-medium">Weapons</th>}<th className="w-16 text-right font-medium">Kills</th>{dead && <th className="w-20 text-right font-medium">Zombies</th>}{mode.respawns && <th className="w-16 text-right font-medium">Deaths</th>}<th className="w-20 text-right font-medium short:hidden">Damage</th>{!mode.respawns && <th className="w-20 text-right font-medium">Survived</th>}</tr></thead>
           <tbody>
             {r.rows.map((p) => (
               <tr key={p.id} className={`border-b border-steel ${p.id === me ? "bg-steel/70" : ""}`}>
                 <td className="py-2 pl-2 font-display text-2xl font-bold touch:py-1 touch:text-xl">{p.place}</td><td className="max-w-0 truncate">{mode.teams && <i className="mr-3 inline-block h-4 w-1.5" style={{ background: TEAM_COLORS[p.team] }} />}{p.name}</td>
-                {r.mode === "gungame" && <td className="text-right tabular-nums">{p.score}</td>}<td className="text-right tabular-nums">{p.kills}</td>{mode.respawns && <td className="text-right tabular-nums">{p.deaths}</td>}<td className="text-right tabular-nums short:hidden">{shown(p.damage)}</td>{!mode.respawns && <td className="pr-2 text-right tabular-nums">{clock(p.survived / 1000)}</td>}
+                {r.mode === "gungame" && <td className="text-right tabular-nums">{p.score}</td>}<td className="text-right tabular-nums">{p.kills}</td>{dead && <td className="text-right tabular-nums">{p.zombies}</td>}{mode.respawns && <td className="text-right tabular-nums">{p.deaths}</td>}<td className="text-right tabular-nums short:hidden">{shown(p.damage)}</td>{!mode.respawns && <td className="pr-2 text-right tabular-nums">{clock(p.survived / 1000)}</td>}
               </tr>
             ))}
           </tbody>

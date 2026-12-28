@@ -71,7 +71,7 @@ export function ErrorLine() {
 export function Toasts() {
   const toasts = useGame((s) => s.toasts);
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-44 z-30 flex touch:bottom-auto touch:top-[calc(var(--st)+76px)] tall:top-[calc(var(--st)+126px)] flex-col items-center gap-1.5" aria-live="polite">
+    <div className="pointer-events-none absolute inset-x-0 bottom-44 z-30 flex touch:bottom-auto touch:top-[calc(var(--st)+88px)] tall:top-[calc(var(--st)+126px)] flex-col items-center gap-1.5" aria-live="polite">
       {toasts.map((t) => (
         <p key={t.key} className={`hud-shadow bg-ink/70 px-4 py-1.5 font-display text-lg font-medium touch:px-3 touch:py-0.5 touch:text-base ${t.tone === "good" ? "text-olive" : t.tone === "bad" ? "text-ember" : "text-bone"}`}>{t.text}</p>
       ))}

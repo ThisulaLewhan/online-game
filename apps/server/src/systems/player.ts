@@ -37,6 +37,8 @@ export class Combatant {
   reloadUntil = 0;
   healUntil = 0;
   damage = 0;
+  /** the dead this player has killed in the match */
+  slain = 0;
   safeUntil = 0;
   /** when they last lost health, and when the next bit of it comes back in an arena */
   hurtAt = -Infinity; mendAt = 0;
@@ -93,7 +95,7 @@ export class Combatant {
     this.buttons = this.heat = this.shotAt = this.nextFire = this.reloadUntil = this.healUntil = this.safeUntil = this.budget = this.nextThrow = this.nextHelp = this.bleed = this.bumped = this.drown = 0;
     this.busy = this.downBy = null;
     this.shun.clear();
-    if (!back) { this.damage = 0; this.state.kills = this.state.deaths = this.state.score = 0; }
+    if (!back) { this.damage = this.slain = 0; this.state.kills = this.state.deaths = this.state.score = 0; }
     this.invDirty = true;
     const s = this.state;
     s.yaw = yaw; s.pitch = 0; s.hp = MAX_HP; s.armor = s.helmet = s.vest = s.lid = 0; s.suit = false; s.ride = ""; s.seat = 0; s.help = 0; s.backAt = 0; s.safe = false; s.alive = true; s.inMatch = true; s.weapon = "fists";
@@ -210,5 +212,5 @@ export class Combatant {
 }
 
 function emptyInventory(): InvMsg {
-  return { slots: [null, null], active: 0, ammo: { ammo556: 0, ammo762: 0, ammo9: 0, ammo50: 0, shells: 0 }, medkits: 0, frags: 0, smokes: 0, cans: 0, reload: 0, heal: 0, busy: "", busyMs: 0, busyLeft: 0 };
+  return { slots: [null, null], active: 0, ammo: { ammo556: 0, ammo762: 0, ammo9: 0, ammo50: 0, shells: 0 }, medkits: 0, frags: 0, smokes: 0, cans: 0, flares: 0, reload: 0, heal: 0, busy: "", busyMs: 0, busyLeft: 0 };
 }

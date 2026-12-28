@@ -19,11 +19,28 @@ function crateGeo() {
   return g.build();
 }
 
+/** A shaft of light that stands on the crate of the night, seen above every roof and tree. */
+const SHAFT = 170;
+function shaft() {
+  const g = new THREE.CylinderGeometry(3.6, 0.35, SHAFT, 20, 1, true); g.translate(0, SHAFT / 2, 0);
+  return new THREE.Mesh(g, new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, uniforms: { uOn: { value: 0 }, uTint: daylight.tint },
+    vertexShader: `varying float vK, vE; void main(){ vK = position.y/${SHAFT.toFixed(1)}; vec4 m = modelViewMatrix*vec4(position, 1.0); vec3 n = normalize(normalMatrix*normal), e = normalize(-m.xyz); vE = abs(dot(normalize(n.xz), normalize(e.xz)));
+      gl_Position = projectionMatrix*m; gl_Position.z = min(gl_Position.z, gl_Position.w*0.99999); }`,
+    fragmentShader: `varying float vK, vE; uniform float uOn; uniform vec3 uTint;
+      void main(){ float a = vE*vE*pow(max(0.0, 1.0-vK), 1.3)*uOn*mix(0.5, 0.06, uTint.g); gl_FragColor = vec4(vec3(0.78,0.9,1.0)*a, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  }));
+}
+
 /** One crate: its plane, its fall and the smoke that marks where it lies. */
 class One {
   readonly group = new THREE.Group();
   readonly plane = new PlaneView();
   readonly smoke: THREE.Points;
+  readonly beam: THREE.Mesh | null = null;
   private canopy = parachute(3);
   private gone = 1;
   constructor(readonly d: AirDrop, crate: THREE.Mesh, smoke: THREE.ShaderMaterial) {
@@ -33,6 +50,7 @@ class One {
     for (let i = 0; i < PUFFS; i++) p[i * 3] = i / PUFFS;
     g.setAttribute("position", new THREE.BufferAttribute(p, 3));
     this.smoke = new THREE.Points(g, smoke); this.smoke.frustumCulled = false; this.smoke.renderOrder = 8; this.smoke.visible = false;
+    if (d.lit) { this.beam = shaft(); this.beam.frustumCulled = false; this.beam.renderOrder = 7; this.beam.visible = false; }
     this.group.add(crate, this.canopy); this.group.visible = false; this.group.rotation.y = d.yaw;
   }
   update(dt: number, now: number, ear: THREE.Vector3, id: string) {
@@ -40,6 +58,11 @@ class One {
     this.plane.update(dt, cargoFlight(d), now, ear, false, `cargo${id}`);
     (this.smoke.material as THREE.ShaderMaterial).uniforms.uAge.value = (now - d.land) / 1000;
     this.group.visible = y !== null; this.smoke.visible = down && now < d.land + BURN_MS;
+    if (this.beam) {
+      const on = down ? Math.min(1, (now - d.land) / 1500, Math.max(0, d.lit - now) / 4000) : 0;
+      this.beam.visible = on > 0; this.beam.position.set(d.x, d.y + CRATE.h, d.z);
+      (this.beam.material as THREE.ShaderMaterial).uniforms.uOn.value = on * (0.85 + 0.15 * Math.sin(now / 500));
+    }
     if (y === null) return;
     const s = now / 1000, k = Math.min(1, (now - d.at) / 1500);
     this.group.position.set(d.x, y, d.z);
@@ -51,7 +74,7 @@ class One {
     // apart from the crate, which sways on its lines: the smoke always stands upright
     this.smoke.position.set(d.x, y + CRATE.h, d.z);
   }
-  dispose() { this.group.removeFromParent(); this.plane.group.removeFromParent(); this.smoke.removeFromParent(); this.smoke.geometry.dispose(); (this.smoke.material as THREE.Material).dispose(); }
+  dispose() { this.group.removeFromParent(); this.plane.group.removeFromParent(); this.smoke.removeFromParent(); this.smoke.geometry.dispose(); (this.smoke.material as THREE.Material).dispose(); if (this.beam) { this.beam.removeFromParent(); this.beam.geometry.dispose(); (this.beam.material as THREE.Material).dispose(); } }
 }
 
 export class DropView {
@@ -87,8 +110,8 @@ export class DropView {
       if (!o) {
         const m = new THREE.Mesh(this.geo, this.mat); m.castShadow = this.shadows; m.receiveShadow = true;
         const own = this.smoke.clone(); own.uniforms.uT = this.smoke.uniforms.uT; own.uniforms.uH = this.smoke.uniforms.uH;
-        o = new One({ x: d.x, y: d.y, z: d.z, top: d.top, yaw: d.yaw, at: d.at, land: d.land }, m, own);
-        this.list.set(id, o); this.group.add(o.group, o.plane.group, o.smoke);
+        o = new One({ x: d.x, y: d.y, z: d.z, top: d.top, yaw: d.yaw, at: d.at, land: d.land, lit: d.lit }, m, own);
+        this.list.set(id, o); this.group.add(o.group, o.plane.group, o.smoke); if (o.beam) this.group.add(o.beam);
       }
       o.update(dt, now, ear, id);
     });

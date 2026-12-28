@@ -272,6 +272,7 @@ function Pads({ l, riding }: { l: Layout; riding: boolean }) {
       {/* Hold to see where it lands, drag to aim, let go to throw. */}
       {!!inv?.frags && pad("frag", "Throw frag grenade", () => input.ready("frag"), { onUp: () => input.letGo("frag"), active: cook === "frag", count: inv.frags })}
       {!!inv?.smokes && pad("smoke", "Throw smoke grenade", () => input.ready("smoke"), { onUp: () => input.letGo("smoke"), active: cook === "smoke", count: inv.smokes })}
+      {!!inv?.flares && !riding && pad("flare", "Fire flare gun", act("flare"))}
       {scoped && SIGHTS[sight].max && <ZoomRing v={l.zoom} />}
       {scoped && (SIGHTS[sight].max ?? SIGHTS[sight].zoom) >= 4 && pad("breath", "Hold breath", () => { input.touchSteady = true; }, { onUp: () => { input.touchSteady = false; }, active: holding })}
       {loot && !busy && <button type="button" className="touch-card" data-testid="loot" style={spot("loot", l.loot)} onPointerDown={() => { buzz(); act("pickup")(); }}><PickupCard touch /></button>}

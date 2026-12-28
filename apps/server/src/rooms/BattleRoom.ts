@@ -2,12 +2,12 @@ import { Room, ServerError, type Client } from "@colyseus/core";
 import {
   ALONE_MS, LEAVE_MOVED, REJOIN_MS, AMMO, BLEED_PER_S, BOOMS, BTN, CAN_FUEL, CAN_HP, COUNTDOWN_MS, DOOR, DOOR_HP, DOWN_HP, DROPPED_MS, HEAL_AMOUNT, HEAL_MS, HARM, HOLD_RADIUS, HOLD_WORTH, LEAVE_KICKED, LOADOUT_MS, LOAD_GRACE_MS, LOBBY_RECONNECT_S, LONGEST_MATCH_MS, MATCH_RECONNECT_S, MAX_HP,
   MAX_PLAYERS, MAX_REWIND_MS, MODE, MODES, PATCH_MS, READY_MS, REFUEL_MS, RESTOCK_MS, REVIVE_HP, REVIVE_MS, REVIVE_RANGE, RIDE_RANGE, SERVER_ERR, SMOKE_MS, SPAWN_SAFE_MS, STEP_DT, SUNK, THROWS, TEAM_NAMES, TICK_HZ, WEAPONS, ZONE_STAGES, allowedGuns, blastAt, byRank, canReach, canUseDoor, cleanLoadout, cleanNickname, damageAt, driveSpeed, exposure, heightOf, nadeStep, throwFrom, zonePace,
-  CRATE, DROP_FALL_MS, DROP_LEAD_MS, DROWN_DPS, EMOTES, ZONE_REVEAL, crateBox, dropSeconds, planDrops, flightAt, heatNow, heatUp, nextTeam, planFlight, seatTeam, teamGap, fallDamage, goalOf, hasNight, hasZombies, hitLamp, hitZombie, sees, FLAG, lampsOf, dayOf, DARK, PALE, SUNRISE, type Lamp, getWorld, mapKey, LADDER, RESPAWN_S, mayDrop, rulesOf, isAmmo, isWeapon, makeRng, mergeSettings, pelletDirs, planZones, shotOrigin, spreadFor, zoneAt,
+  ALARM_MS, CRATE, DROP_LIT_MS, FLARE_BURN_MS, FLARE_RISE_MS, MIDNIGHT, DROP_FALL_MS, DROP_LEAD_MS, DROWN_DPS, EMOTES, ZONE_REVEAL, crateBox, dropSeconds, planDrops, flightAt, heatNow, heatUp, nextTeam, planFlight, seatTeam, teamGap, fallDamage, goalOf, hasNight, hasZombies, packBody, Z_HEAR, hitLamp, hitZombie, sees, lampsOf, dayOf, DARK, PALE, SUNRISE, type Lamp, getWorld, mapKey, LADDER, RESPAWN_S, mayDrop, rulesOf, isAmmo, isWeapon, makeRng, mergeSettings, pelletDirs, planZones, shotOrigin, spreadFor, zoneAt,
   type AckMsg, type BoomKind, type BoomMsg, type DropWhat, type FireMsg, type KillCause, type Nade, type NadeMsg, type ThrowMsg, type UseMsg, type GameModeId, type GunId, type KillMsg, type MapId, type MapSize, type MatchSettings, type Phase, type ResultMsg, type ResultRow, type ShotMsg, type SpawnMsg, type World, type ZoneCircle,
 } from "@dropzone/shared";
-import { DropState, PlayerState, HoldState, RoomState, SmokeState, ZoneState } from "../schemas/state";
+import { DropState, FlareState, PlayerState, HoldState, RoomState, SmokeState, ZoneState } from "../schemas/state";
 import { spawnPoint } from "../systems/arena";
-import { dropItem, dropLoot, dropSpot, fillDrop, gather, scatterLoot, spillInventory, stockArena, takeLoot } from "../systems/loot";
+import { dropItem, dropLoot, dropSpot, fillDrop, fillNightDrop, gather, scatterLoot, spillInventory, stockArena, takeLoot } from "../systems/loot";
 import { Combatant, soak } from "../systems/player";
 import { Garage, nearVehicle, type Vehicle } from "../systems/vehicles";
 import { Zombies, type Zombie } from "../systems/zombies";
@@ -36,7 +36,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
   private zones: ZoneCircle[] = [];
   private zoneClock = 0;
   /** seconds on the zone's clock at which the next air drops come, the crates still falling, and whether a ghillie suit has come yet */
-  private dropsAt: number[] = []; private falling: string[] = []; private suited = false; private dropId = 0;
+  private dropsAt: number[] = []; private falling: string[] = []; private suited = false; private dropId = 0; private midnight = false;
   /** what air drops have brought: nobody picks that up by walking over it */
   private crated = new Set<string>();
   private started = 0;
@@ -328,6 +328,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     }));
     // Only where it gets dark. Everyone sees it, so it gives its owner away.
     this.onMessage("lamp", playing((c, on: unknown) => { if (typeof on === "boolean") c.state.lamp = on && hasNight(this.settings); }));
+    this.onMessage("flare", upright((c) => this.fireFlare(c)));
     this.onMessage("throw", upright((c, m) => this.throwNade(c, m)));
     // Marks go to team mates only, so nothing about them is in the shared state.
     this.onMessage("mark", (client, m: unknown) => {
@@ -352,7 +353,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
       if (m.state) Object.assign(c.state, m.state);
       if (m.points) [this.state.teamA, this.state.teamB] = m.points;
       if (m.moveHold) this.moveHold();
-      if (m.crate) this.sendDrop(this.now);
+      if (m.crate) this.sendDrop(this.now, m.crate === "night");
       if (m.loot) dropLoot(this.state, this.world, m.loot[0], m.loot[1], m.loot[2], m.loot[3], m.loot[4]);
       if (m.car) this.garage.add(m.car[0], m.car[1], m.car[2], m.car[3], m.car[4] ?? 0, m.car[5] ?? 80);
       // Moves the clock of the match, to see another time of day.
@@ -467,6 +468,20 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     this.nades.push({ ...n, id, k: m.k, by: c, at: now + fuse, owed: 0 });
     this.broadcast("nade", { id, by: c.state.id, k: m.k, s: [n.x, n.y, n.z, n.vx, n.vy, n.vz], fuse } satisfies NadeMsg);
   }
+  /** Straight up from where the shooter stands. Everybody sees it, and the bang is as loud as any shot. */
+  private fireFlare(c: Combatant) {
+    const now = this.now, s = this.state, m = c.move;
+    if (!c.inv.flares || !hasNight(this.settings) || c.state.ride || m.mode !== MODE.GROUND || m.climb || m.swim || now < c.nextThrow) return;
+    if (this.world.raycast(m.x, m.y + 1.6, m.z, 0, 1, 0, 60) < 60) { c.nextThrow = now + 400; c.client.send("notice", "A flare needs open sky above you"); return; }
+    c.cancelActions();
+    c.inv.flares--; c.invDirty = true;
+    c.nextThrow = now + 700; c.nextFire = Math.max(c.nextFire, now + 450);
+    if (c.state.safe) { c.state.safe = false; c.safeUntil = 0; }
+    const f = new FlareState();
+    f.x = m.x; f.y = m.y; f.z = m.z; f.at = now;
+    s.flares.set(String(++this.nadeId), f);
+    this.dead?.noise(m.x, m.z, Z_HEAR.shot, now);
+  }
   private runNades(now: number, ms: number) {
     const s = this.state;
     for (const n of this.nades) for (n.owed = Math.min(n.owed + ms / 1000 / STEP_DT, 20); n.owed >= 1; n.owed--) nadeStep(this.world, n);
@@ -479,6 +494,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
       s.smokes.set(String(n.id), c);
     }
     s.smokes.forEach((c, id) => { if (now - c.at > SMOKE_MS) s.smokes.delete(id); });
+    s.flares.forEach((f, id) => { if (now - f.at > FLARE_RISE_MS + FLARE_BURN_MS) s.flares.delete(id); });
     const ready = this.due.filter((d) => now >= d.at);
     if (ready.length) this.due = this.due.filter((d) => now < d.at);
     for (const d of ready) if (this.phase === "playing") this.boom(d.k, d.x, d.y, d.z, d.by, d.v ?? null);
@@ -524,9 +540,10 @@ export class BattleRoom extends Room<{ state: RoomState }> {
       for (const q of [...this.dead.all]) {
         const dmg = blastAt(k, Math.hypot(q.x - x, q.y + 0.8 - oy, q.z - z)); if (dmg < 1 || q.hp <= 0) continue;
         const killed = this.dead.hurt(q, dmg, null, this.now);
+        if (killed && by) by.slain++;
         by?.client.send("hit", { dmg: Math.round(dmg), head: false, killed, zombie: true, x: q.x, y: q.y + 1, z: q.z });
       }
-      this.dead.noise(x, z, 260, this.now);
+      this.dead.noise(x, z, Z_HEAR.blast, this.now);
     }
     s.loot.forEach((l, lid) => { if (l.kind === "fuelcan" && Math.hypot(l.x - x, l.y - y, l.z - z) < r * 0.75) this.popCan(lid, by, 120 + this.rng.next() * 160); });
     for (const [c, dmg] of hits) {
@@ -549,11 +566,17 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     if (v.hp <= 0) return;
     if (by) v.by = by;
     v.hp -= amount;
-    if (v.hp > 0) return;
-    v.hp = 0;
+    if (v.hp > 0) {
+      // Somebody did this to a car nobody sits in. A motorbike has no alarm.
+      if (by && v.state.kind !== "bike" && !v.seats().some(Boolean)) v.state.alarm = this.now + ALARM_MS;
+      return;
+    }
+    v.hp = 0; v.state.alarm = 0;
     this.due.push({ at: this.now + 60, k: "vehicle", x: v.drive.x, y: v.drive.y, z: v.drive.z, by: v.by, v });
   }
 
+  /** Its body stays for the rest of the match. Only an absurd number of them makes the oldest go. */
+  private lay(q: Zombie) { const b = this.state.bodies; if (b.size >= 600) b.delete([...b.keys()][0]); b.set(String(q.id), packBody(q)); }
   private breakLamp(i: number) { if (!this.state.dark.has(String(i))) this.state.dark.set(String(i), 1); }
 
   /** The dead: when they come and go, what they hear, and what is sent of them. */
@@ -563,8 +586,14 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     if (day >= SUNRISE && this.told === 2) { this.told = 3; for (const c of all) c.client.send("notice", "Sunrise. The dead are falling"); }
     if (dead.all.length && now >= this.rumble) {
       this.rumble = now + 500;
-      for (const c of all) if (c.state.alive && c.move.mode === MODE.GROUND && !c.state.ride && c.state.flags & FLAG.SPRINT) dead.noise(c.move.x, c.move.z, 24, now);
-      for (const v of this.garage.all.values()) if (v.state.s0 && Math.hypot(v.drive.vx, v.drive.vz) > 2) dead.noise(v.drive.x, v.drive.z, 85, now);
+      for (const v of this.garage.all.values()) if (v.state.s0 && Math.hypot(v.drive.vx, v.drive.vz) > 2) dead.noise(v.drive.x, v.drive.z, Z_HEAR.engine, now);
+      for (const v of this.garage.all.values()) if (v.state.alarm > now) dead.noise(v.drive.x, v.drive.z, Z_HEAR.alarm, now);
+      // The crate of the night calls them. They stand around it until it falls silent.
+      this.state.drops.forEach((d) => { if (d.lit > now && now >= d.land) dead.noise(d.x, d.z, Z_HEAR.crate, now); });
+    }
+    if (dark && !this.midnight && day >= MIDNIGHT) {
+      this.midnight = true;
+      if (this.sendDrop(now, true)) for (const c of all) c.client.send("notice", "Midnight supply drop. Its light and siren draw the dead");
     }
     dead.tick(now, ms, dark, day >= SUNRISE, all);
     if (++this.beat % 3 || (!dead.all.length && !this.shown)) return;
@@ -581,6 +610,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     for (const v of this.garage.all.values()) {
       if (!v.state.s0) this.crash(v, v.coast(this.world, ms));
       const d = v.drive, speed = Math.hypot(d.vx, d.vz);
+      if (v.state.alarm && (now >= v.state.alarm || v.state.s0)) v.state.alarm = 0;
       if (v.hp > 0 && v.hp < v.def.hp * BURN) this.hurtVehicle(v, (v.def.hp * 0.045 * ms) / 1000, null);
       if (d.y < SUNK && v.hp > 0) this.hurtVehicle(v, (v.def.hp * 0.2 * ms) / 1000, null);
       if (v.hp <= 0 && !v.state.wreck) { v.state.wreck = true; for (const id of v.seats()) { const c = id && this.combatants.get(id); if (c && !this.due.some((q) => q.v === v)) this.getOut(c); } }
@@ -604,6 +634,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
           const dx = q.x - d.x, dz = q.z - d.z;
           if (q.hp <= 0 || now < q.slow || Math.abs(q.y - d.y) > 1.3 || Math.abs(dx * c - dz * s) > v.def.half[0] + 0.5 || Math.abs(dx * s + dz * c) > v.def.half[2] + 0.7) continue;
           const dmg = ((speed - RUN_OVER) * 14 + 40) * HARM, killed = this.dead.hurt(q, dmg, driver, now);
+          if (killed && driver) driver.slain++;
           driver?.client.send("hit", { dmg: Math.round(dmg), head: false, killed, zombie: true, x: q.x, y: q.y + 1, z: q.z });
           this.hurtVehicle(v, 4, null);
         }
@@ -640,10 +671,10 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     const world = (this.room = getWorld(s.map as MapId, s.size as MapSize).fork());
     this.zones = planZones(rng, world.map.radius, (x, z) => world.map.height(x, z) > 1 && world.clear(x, z, 0.6, world.map.height(x, z) + 0.4, world.map.height(x, z) + 1.6));
     this.garage = new Garage(s, world);
-    s.vehicles.clear(); s.doors.clear(); s.broken.clear(); s.dark.clear(); s.smokes.clear(); s.drops.clear();
+    s.vehicles.clear(); s.doors.clear(); s.broken.clear(); s.dark.clear(); s.bodies.clear(); s.smokes.clear(); s.drops.clear(); s.flares.clear();
     this.lamps = hasNight(s as any) ? lampsOf(world.map, getWorld(s.map as MapId, s.size as MapSize)) : []; this.told = this.rumble = 0;
-    this.dead = hasZombies(s as any) ? new Zombies({ world, rng, bite: (c, n, z) => { this.hurt(c, n, null, "zombie", z.x, z.z); }, pound: (i, n) => this.wearDoor(i, n) }) : null;
-    this.falling = []; this.suited = false; this.crated.clear();
+    this.dead = hasZombies(s as any) ? new Zombies({ world, rng, bite: (c, n, z) => { this.hurt(c, n, null, "zombie", z.x, z.z); }, pound: (i, n) => this.wearDoor(i, n), fell: (q) => this.lay(q) }) : null;
+    this.falling = []; this.suited = this.midnight = false; this.crated.clear();
     this.dropsAt = mode.royale ? planDrops(rng, s.size as MapSize).map((k) => dropSeconds(k, zonePace(s) * TIME_SCALE)) : [];
     this.doorHp.clear(); this.canHp.clear();
     this.nades = []; this.due = [];
@@ -655,7 +686,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     this.litter = [];
     s.teamA = s.teamB = 0;
     s.endAt = s.duration && !mode.royale ? s.startAt + s.duration * 60000 * TIME_SCALE : 0;
-    if (mode.royale) { this.garage.scatter(rng, { S: 8, L: 18, XL: 28, A: 0 }[world.map.size]); scatterLoot(s, world, rng, mode.lootFill, this.guns); }
+    if (mode.royale) { this.garage.scatter(rng, { S: 8, L: 18, XL: 28, A: 0 }[world.map.size]); scatterLoot(s, world, rng, mode.lootFill, this.guns, hasZombies(s as any), hasNight(s as any)); }
     else {
       // The wall holds everybody in, so this only has to be larger than the map.
       this.arena = { x: 0, z: 0, r: world.map.radius + 20 }; s.loot.clear();
@@ -670,7 +701,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     for (const p of s.players.values()) p.alive = p.inMatch = false;
     for (const c of this.combatants.values()) c.mark = null;
     list.forEach((c) => {
-      this.roster.set(c.state.id, { id: c.state.id, name: c.state.name, place: 0, kills: 0, deaths: 0, score: 0, team: c.state.team, damage: 0, survived: 0 });
+      this.roster.set(c.state.id, { id: c.state.id, name: c.state.name, place: 0, kills: 0, deaths: 0, score: 0, team: c.state.team, damage: 0, survived: 0, zombies: 0 });
       if (!mode.royale) { this.enterArena(c, false); return; }
       c.spawn(seat.x, seat.y, seat.z, seat.yaw, MODE.PLANE);
     });
@@ -900,7 +931,8 @@ export class BattleRoom extends Room<{ state: RoomState }> {
       if (now < d.land) continue;
       this.falling = this.falling.filter((q) => q !== id);
       this.world.movers.push(crateBox(d));
-      const last = !this.dropsAt.length && !this.falling.length, list = fillDrop(this.rng, this.guns, last && !this.suited);
+      // The crate of the night comes on top of the others and does not count as one of them.
+      const last = !this.dropsAt.length && !this.falling.some((q) => !this.state.drops.get(q)!.lit), list = d.lit ? fillNightDrop(this.rng, this.guns) : fillDrop(this.rng, this.guns, last && !this.suited);
       if (list.some(([k]) => k === "ghillie")) this.suited = true;
       list.forEach(([k, n], i) => {
         const a = (i / list.length) * Math.PI * 2 + d.yaw, r = CRATE.half * 1.42 + 0.45;
@@ -909,15 +941,16 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     }
   }
   /** Inside the next circle, so nobody has to choose between the crate and the zone. */
-  private sendDrop(now: number) {
+  private sendDrop(now: number, night = false) {
     const z = this.state.zone, world = this.world;
     const at = dropSpot(world, this.rng, { x: z.nx, z: z.nz, r: Math.max(30, z.nr) }) ?? dropSpot(world, this.rng, { x: z.x, z: z.z, r: z.r });
-    if (!at) return;
+    if (!at) return false;
     const d = new DropState();
     d.x = at.x; d.y = at.y; d.z = at.z; d.yaw = this.rng.next() * Math.PI * 2; d.top = Math.max(at.y + 120, 190);
-    d.at = now + DROP_LEAD_MS * TIME_SCALE; d.land = d.at + DROP_FALL_MS * TIME_SCALE;
+    d.at = now + DROP_LEAD_MS * TIME_SCALE; d.land = d.at + DROP_FALL_MS * TIME_SCALE; if (night) d.lit = d.land + DROP_LIT_MS;
     const id = String(++this.dropId);
     this.state.drops.set(id, d); this.falling.push(id);
+    return true;
   }
 
   private fire(c: Combatant, m: FireMsg) {
@@ -950,7 +983,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     for (const v of this.garage.all.values()) v.rewind(t);
     world.skip = this.garage.of(c)?.hull ?? null;
     const dead = (this.dead?.all ?? []).filter((q) => q.hp > 0).map((q) => ({ q, pose: this.dead!.poseAt(q, t) })), felt = new Map<Zombie, { n: number; head: boolean; at: [number, number, number] }>();
-    if (w.ammo) this.dead?.noise(c.move.x, c.move.z, 150, now);
+    if (w.ammo) this.dead?.noise(c.move.x, c.move.z, Z_HEAR.shot, now);
     const cans = [...this.state.loot.entries()].filter(([, l]) => l.kind === "fuelcan");
     const wood = new Map<number, number>(), cars = new Map<Vehicle, number>(), fuel = new Map<string, number>();
     const sum = new Map<Combatant, { body: number; head: number; at: [number, number, number] }>();
@@ -997,7 +1030,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
       const was = q.move.down, dealt = this.hurt(q, e.body, c, w.id, c.move.x, c.move.z, e.head);
       if (dealt) c.client.send("hit", { dmg: dealt, head: e.head > 0, killed: !q.state.alive, down: q.move.down && !was, x: e.at[0], y: e.at[1], z: e.at[2] });
     }
-    for (const [q, e] of felt) if (q.hp > 0) { const killed = this.dead!.hurt(q, e.n, c, now); c.client.send("hit", { dmg: Math.round(e.n), head: e.head, killed, zombie: true, x: e.at[0], y: e.at[1], z: e.at[2] }); }
+    for (const [q, e] of felt) if (q.hp > 0) { const killed = this.dead!.hurt(q, e.n, c, now); if (killed) c.slain++; c.client.send("hit", { dmg: Math.round(e.n), head: e.head, killed, zombie: true, x: e.at[0], y: e.at[1], z: e.at[2] }); }
     for (const [i, n] of wood) {
       this.wearDoor(i, n);
     }
@@ -1129,7 +1162,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
   private record(c: Combatant) {
     const r = this.roster.get(c.state.id);
     if (!r) return null;
-    r.kills = c.state.kills; r.deaths = c.state.deaths; r.score = c.state.score; r.damage = c.damage;
+    r.kills = c.state.kills; r.deaths = c.state.deaths; r.score = c.state.score; r.damage = c.damage; r.zombies = c.slain;
     return r;
   }
   private settle(c: Combatant, place: number) {
@@ -1184,7 +1217,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     s.phase = "lobby"; this.autoDispose = true;
     s.alive = 0;
     s.endAt = 0;
-    s.loot.clear(); s.doors.clear(); s.broken.clear(); s.dark.clear(); s.vehicles.clear(); s.smokes.clear(); s.drops.clear();
+    s.loot.clear(); s.doors.clear(); s.broken.clear(); s.dark.clear(); s.bodies.clear(); s.vehicles.clear(); s.smokes.clear(); s.drops.clear(); s.flares.clear();
     this.room = null; this.nades = []; this.due = []; this.dead = null; this.lamps = [];
     for (const p of s.players.values()) { p.inMatch = false; p.alive = false; p.ready = false; p.hp = MAX_HP; p.armor = p.helmet = p.vest = p.lid = 0; p.suit = p.lamp = false; p.ride = ""; p.help = 0; p.weapon = "fists"; p.flags = 0; p.backAt = 0; p.safe = false; }
   }

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Vector3 } from "three";
-import { AMMO, ARMOR_VALUE, BREATH_S, DOWN_HP, MAX_CANS, MAX_FRAGS, MAX_HP, MAX_MEDKITS, MAX_SMOKES, REJOIN_MS, TEAM_NAMES, mayDrop, rulesOf, isAmmo, lootLabel, shown, WEAPONS, type DropWhat, type InvMsg, type KillMsg } from "@dropzone/shared";
+import { AMMO, ARMOR_VALUE, BREATH_S, DOWN_HP, MAX_CANS, MAX_FLARES, MAX_FRAGS, MAX_HP, MAX_MEDKITS, MAX_SMOKES, REJOIN_MS, TEAM_NAMES, hasZombies, mayDrop, rulesOf, isAmmo, lootLabel, shown, WEAPONS, type DropWhat, type InvMsg, type KillMsg } from "@dropzone/shared";
 import { eye } from "@/game/systems/glass";
 import { BAG, BAG_KEYS, input } from "@/game/systems/input";
 import { numberOf } from "@/game/systems/pins";
@@ -14,6 +14,8 @@ import { net } from "@/lib/net";
 import { useGame, type Feed, type Hud as HudState } from "@/stores/game";
 import { useSettings } from "@/stores/settings";
 import { SettingsForm } from "../screens/SettingsScreen";
+import { sfx } from "@/game/audio";
+import { ZOMBIE_GUIDE, ZOMBIE_HOURS } from "@/lib/zombieGuide";
 import { TEAM_COLORS } from "../screens/MatchSetup";
 import { BackBtn, Btn, FullscreenBtn, TurnPhone, clock } from "../ui";
 import { Icon } from "./icons";
@@ -38,10 +40,21 @@ function Keys({ of, loadout, dark }: { of: keyof typeof HINTS; loadout?: boolean
 
 const POINTS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
 
+/** An hour before the zombies come. It stands for as long as the clock shows seven, ten to fifteen seconds. */
+function Dusk() {
+  useEffect(() => sfx.zone(true), []);
+  return (
+    <div className="mt-2 max-w-xl border-l-4 border-ember bg-ink/80 px-4 py-2 touch:mt-1 touch:px-2.5 touch:py-0.5" role="alert" data-testid="dusk">
+      <b className="block text-2xl font-bold leading-tight text-ember touch:text-base touch:leading-tight">{ZOMBIE_HOURS}</b>
+      <ul className="flex flex-wrap gap-x-4 text-lg font-medium leading-snug touch:gap-x-3 touch:text-sm touch:leading-tight">{ZOMBIE_GUIDE.slice(0, 3).map(([what]) => <li key={what}>{what}</li>)}</ul>
+    </div>
+  );
+}
+
 export default function Hud() {
   const hud = useGame((s) => s.hud);
   const inv = useGame((s) => s.inv);
-  const phase = useGame((s) => s.lobby?.phase);
+  const phase = useGame((s) => s.lobby?.phase), haunted = useGame((s) => !!s.lobby && hasZombies(s.lobby));
   const dead = useGame((s) => s.dead);
   const mapOpen = useGame((s) => s.mapOpen), kitOpen = useGame((s) => s.kitOpen), crew = useGame((s) => s.lobby?.players);
   const showFps = useSettings((s) => s.showFps), keyHints = useSettings((s) => s.keyHints);
@@ -85,6 +98,7 @@ export default function Hud() {
         )}
         <span className="mt-1 text-lg font-semibold tabular-nums touch:hidden">{POINTS[Math.round(hud.heading / 45) % 8]} {hud.heading}°</span>
         {hud.outside && alive && <p className="mt-2 bg-blood/85 px-4 py-1 text-xl font-semibold touch:mt-1 touch:px-3 touch:py-0.5 touch:text-base" role="alert">Outside the safe zone<svg viewBox="0 0 12 12" className="ml-3 mr-1.5 inline size-4 touch:size-3.5" style={{ rotate: `${-hud.way.turn}rad` }} aria-hidden><path d="M6 0l4.500 11L6 8.500 1.500 11z" fill="currentColor" /></svg>{hud.way.far} m</p>}
+        {haunted && phase === "playing" && hud.day?.clock === "7:00 PM" && <Dusk />}
         {hud.fallen.map((p) => <p key={p.name} className="mt-1 flex items-center gap-2 bg-ink/70 px-3 py-0.5 text-lg font-semibold text-ember touch:text-sm" data-testid="fallen"><Icon id="heal" className="size-5 touch:size-4" />{p.name} is down, {p.far} m away</p>)}
       </div>
 
@@ -251,12 +265,12 @@ function Dash({ hud, touch }: { hud: HudState; touch: boolean }) {
   );
 }
 
-const BAG_NAME: Partial<Record<DropWhat, string>> = { medkit: "Med kits", frag: "Frag grenades", smoke: "Smoke grenades", fuelcan: "Fuel cans" };
-const BAG_MAX: Partial<Record<DropWhat, number>> = { medkit: MAX_MEDKITS, frag: MAX_FRAGS, smoke: MAX_SMOKES, fuelcan: MAX_CANS };
+const BAG_NAME: Partial<Record<DropWhat, string>> = { medkit: "Med kits", frag: "Frag grenades", smoke: "Smoke grenades", fuelcan: "Fuel cans", flare: "Flare gun" };
+const BAG_MAX: Partial<Record<DropWhat, number>> = { medkit: MAX_MEDKITS, frag: MAX_FRAGS, smoke: MAX_SMOKES, fuelcan: MAX_CANS, flare: MAX_FLARES };
 /** Everything carried. Bullets go down a box at a time, for a teammate to walk over. On a keyboard the number row drops things, so the mouse stays on the fight. */
 function Bag({ inv, hud, touch }: { inv: InvMsg; hud: HudState; touch: boolean }) {
   const can = !hud.ride;
-  const count: Partial<Record<DropWhat, number>> = { medkit: inv.medkits, frag: inv.frags, smoke: inv.smokes, fuelcan: inv.cans };
+  const count: Partial<Record<DropWhat, number>> = { medkit: inv.medkits, frag: inv.frags, smoke: inv.smokes, fuelcan: inv.cans, flare: inv.flares };
   const rows = BAG.map((what, i) => {
     if (what === "slot0" || what === "slot1") { const s = inv.slots[what === "slot0" ? 0 : 1]; return s && s.w !== "fists" ? { what, i, pic: s.w as string, name: WEAPONS[s.w].name, n: `${s.mag} loaded` } : null; }
     if (what === "vest" || what === "helmet") { const v = what === "vest" ? hud.armor : hud.helmet, lv = what === "vest" ? hud.vestLevel : hud.lidLevel; return v > 0 && lv ? { what, i, pic: `${what}${lv}`, name: lootLabel(`${what}${lv}`), n: `${v} left` } : null; }
@@ -324,7 +338,7 @@ function Weapons({ inv, touch }: { inv: InvMsg; touch: boolean }) {
           </div>
         );
       })}
-      {!touch && ([["frag", inv.frags, "G"], ["smoke", inv.smokes, "T"]] as const).map(([k, n, key]) => n > 0 && <div key={k} className="w-14 bg-ink/60 px-2 py-1" aria-label={`${k === "frag" ? "Frag" : "Smoke"} grenades: ${n}`}><p className="flex justify-between text-base font-medium"><Icon id={k} className="size-5" /><span className="text-ash">{key}</span></p><p className="h-8 text-3xl font-bold leading-8 tabular-nums">{n}</p></div>)}
+      {!touch && ([["frag", inv.frags, "G"], ["smoke", inv.smokes, "T"], ["flare", inv.flares, "N"]] as const).map(([k, n, key]) => n > 0 && <div key={k} className="w-14 bg-ink/60 px-2 py-1" aria-label={`${BAG_NAME[k]}: ${n}`}><p className="flex justify-between text-base font-medium"><Icon id={k} className="size-5" /><span className="text-ash">{key}</span></p><p className="h-8 text-3xl font-bold leading-8 tabular-nums">{n}</p></div>)}
       <div {...act("heal")} aria-label={touch ? "Use med kit" : undefined} className={`w-16 bg-ink/60 px-2 py-1 touch:w-11 touch:px-2 touch:py-0.5 ${inv.medkits ? "" : "text-ash"}`}><p className="flex justify-between text-base font-medium touch:text-sm"><span>Med</span><span className="text-ash touch:hidden">H</span></p><p className="h-8 text-3xl font-bold leading-8 tabular-nums touch:h-6 touch:text-xl touch:leading-6">{inv.medkits}</p></div>
     </div>
   );

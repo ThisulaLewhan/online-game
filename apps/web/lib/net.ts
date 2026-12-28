@@ -1,4 +1,4 @@
-import { type AirDrop, type Flight } from "@dropzone/shared";
+import { type AirDrop, type Flare, type Flight } from "@dropzone/shared";
 import { input } from "@/game/systems/input";
 import type { Client, Room } from "@colyseus/sdk";
 import {
@@ -34,7 +34,7 @@ export interface NetPlayer {
   /** when the revive under way is done, 0 without one */
   help: number;
 }
-export interface NetVehicle { kind: VehicleKind; x: number; y: number; z: number; yaw: number; pitch: number; roll: number; steer: number; speed: number; hp: number; fuel: number; wreck: boolean; s0: string; s1: string; s2: string; s3: string }
+export interface NetVehicle { kind: VehicleKind; x: number; y: number; z: number; yaw: number; pitch: number; roll: number; steer: number; speed: number; hp: number; fuel: number; wreck: boolean; /** room time until which its alarm goes, or 0 */ alarm: number; s0: string; s1: string; s2: string; s3: string }
 export interface NetSmoke { x: number; y: number; z: number; at: number }
 export interface NetLoot { kind: string; n: number; x: number; y: number; z: number }
 export interface NetState extends MatchSettings {
@@ -50,9 +50,12 @@ export interface NetState extends MatchSettings {
   broken: Map<string, number>;
   /** lamps that were shot out, by number */
   dark: Map<string, number>;
+  /** zombies that were killed, by number: see `unpackBody` */
+  bodies: Map<string, string>;
   vehicles: Map<string, NetVehicle>;
   smokes: Map<string, NetSmoke>;
   drops: Map<string, AirDrop>;
+  flares: Map<string, Flare>;
 }
 
 /** What the running match needs to hear about. Implemented by game/systems/session.ts. */

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { MAX_PLAYERS, TEAM_NAMES, nextTeam, rulesOf } from "@dropzone/shared";
+import { MAX_PLAYERS, TEAM_NAMES, hasZombies, nextTeam, rulesOf } from "@dropzone/shared";
 import { useCanFullscreen, useTouch } from "@/lib/device";
 import { sfx } from "@/game/audio";
 import { inRows, lineup } from "@/lib/lineup";
@@ -10,6 +10,7 @@ import { useGame } from "@/stores/game";
 import { useSettings } from "@/stores/settings";
 import { SLOT_COLORS, useFullscreen } from "../ui";
 import { TEAM_COLORS } from "./MatchSetup";
+import NightGuide from "./NightGuide";
 import MatchPicker, { MatchCard } from "./MatchPicker";
 
 type LobbyState = NonNullable<ReturnType<typeof useGame.getState>["lobby"]>;
@@ -48,7 +49,8 @@ export default function LobbyView({ lobby, me, status, start }: { lobby: LobbySt
           <b className="font-display text-3xl font-bold leading-none tracking-[0.1em] desk:text-4xl" data-testid="room-code">{lobby.code}</b>
           {!touch && <svg viewBox="0 0 24 24" className="size-5 text-ash" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden><path d="M8 8h12v12H8zM4 16V4h12" /></svg>}
         </button>
-        <nav className="flex gap-1.5">
+        <nav className="relative z-10 flex gap-1.5">
+          {hasZombies(lobby) && <NightGuide />}
           {canFull && <Corner label={touch ? (full ? "Exit full" : "Full") : full ? "Exit full screen" : "Full screen"} onClick={toggleFull}><path d={full ? "M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" : "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"} /></Corner>}
           <Corner label="Settings" onClick={() => go("settings")}><path d="M3 7h10M19 7h2M3 17h2M11 17h10" /><circle cx="16" cy="7" r="3" /><circle cx="8" cy="17" r="3" /></Corner>
           <Corner label="Leave" onClick={() => void net.leave()}><path d="M10 4H4v16h6M9 12h11M16 8l4 4-4 4" /></Corner>

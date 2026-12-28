@@ -1,5 +1,5 @@
 import {
-  AMMO, ARMOR_VALUE, AUTO_RANGE, MAX_CANS, MAX_FRAGS, MAX_MEDKITS, MAX_SMOKES, WATER_LEVEL, WEAPONS, isAmmo, isHelmet, isWeapon, RARE, canReach, sees,
+  AMMO, ARMOR_VALUE, AUTO_RANGE, MAX_CANS, MAX_FLARES, MAX_FRAGS, MAX_MEDKITS, MAX_SMOKES, WATER_LEVEL, WEAPONS, isAmmo, isHelmet, isWeapon, RARE, canReach, sees,
   type ArmorId, type DropWhat, type GunId, type LootKind, type MapSize, type PickedMsg, type Rng, type Spot, type World, type ZoneCircle,
 } from "@dropzone/shared";
 import { LootState, type RoomState } from "../schemas/state";
@@ -73,7 +73,9 @@ export function hideaways(w: World, rng: Rng, n: number): Spot[] {
 
 /** Finds laid out in a full royale match; guns bring ammunition on top. */
 const ROLLS: Record<MapSize, number> = { S: 270, L: 520, XL: 760, A: 0 };
-export function scatterLoot(state: RoomState, world: World, rng: Rng, fill: number, guns: GunId[]) {
+export function scatterLoot(state: RoomState, world: World, rng: Rng, fill: number, guns: GunId[], horde = false, night = false) {
+  // Those who have zombies to fight as well find twice the ammunition, and more of it.
+  const much = horde ? 2 : 1;
   const calibres = new Set(guns.map((g) => WEAPONS[g].ammo));
   const table = TABLE.filter(([k]) => !RARE.includes(k)).filter(([k]) => (isWeapon(k) ? guns.includes(k) : !isAmmo(k) || calibres.has(k)));
   state.loot.clear();
@@ -87,8 +89,12 @@ export function scatterLoot(state: RoomState, world: World, rng: Rng, fill: numb
       dropLoot(state, world, kind, w.mag, s.x, s.y, s.z);
       // A gun always comes with a spare magazine or two.
       const a = rng.next() * 6.28, x = s.x + Math.cos(a) * 0.55, z = s.z + Math.sin(a) * 0.55, ok = lies(world, x, z, s.y) && roofed(world, x, s.y, z) && sees(world, s.x, s.y + 0.6, s.z, x, s.y + 0.5, z, 0.02);
-      dropLoot(state, world, w.ammo!, AMMO[w.ammo!].pickup, ok ? x : s.x, s.y, ok ? z : s.z);
-    } else dropLoot(state, world, kind, isAmmo(kind) ? AMMO[kind].pickup : kind in ARMOR_VALUE ? ARMOR_VALUE[kind as ArmorId] : 1, s.x, s.y, s.z);
+      dropLoot(state, world, w.ammo!, AMMO[w.ammo!].pickup * much, ok ? x : s.x, s.y, ok ? z : s.z);
+    } else dropLoot(state, world, kind, isAmmo(kind) ? AMMO[kind].pickup * much : kind in ARMOR_VALUE ? ARMOR_VALUE[kind as ArmorId] : 1, s.x, s.y, s.z);
+  }
+  if (horde) {
+    const boxes = table.filter(([k]) => isAmmo(k));
+    for (const p of spots) if (rng.chance(0.3)) { const s = strew(world, rng, p), kind = draw(rng, boxes); if (isAmmo(kind)) dropLoot(state, world, kind, AMMO[kind].pickup * 2, s.x, s.y, s.z); }
   }
   // One prize in every hidden spot, in turns, so each kind is out there.
   const prizes = RARE.filter((k) => k !== "ghillie" && (!isWeapon(k) || guns.includes(k))), first = rng.int(prizes.length);
@@ -96,6 +102,7 @@ export function scatterLoot(state: RoomState, world: World, rng: Rng, fill: numb
     const kind = prizes[(first + i) % prizes.length];
     dropLoot(state, world, kind, isWeapon(kind) ? WEAPONS[kind].mag : ARMOR_VALUE[kind as ArmorId], s.x, s.y, s.z);
     if (isWeapon(kind)) dropLoot(state, world, WEAPONS[kind].ammo!, AMMO[WEAPONS[kind].ammo!].pickup * 2, s.x, s.y, s.z);
+    if (night && i % 5 === 2) dropLoot(state, world, "flare", 1, s.x + 0.3, s.y, s.z);
   });
 }
 
@@ -124,6 +131,9 @@ export function fillDrop(rng: Rng, guns: GunId[], suit: boolean): [LootKind, num
   return out;
 }
 
+/** The crate of the night has a flare gun and bandages on top, since the dead stand around it. */
+export const fillNightDrop = (rng: Rng, guns: GunId[]): [LootKind, number][] => [...fillDrop(rng, guns, false), ["flare", 1], ["medkit", 1], ["frag", 1]];
+
 /** Fills the empty loot spots of an arena. Reserve ammunition comes with every spawn there, so none is laid out. */
 export function stockArena(state: RoomState, world: World, rng: Rng, fill: number, guns: GunId[], c: ZoneCircle, vests: boolean) {
   const table = ARENA_TABLE.filter(([k]) => (isWeapon(k) ? guns.includes(k) : vests || k === "medkit" || k === "smoke")), taken = [...state.loot.values()];
@@ -134,7 +144,7 @@ export function stockArena(state: RoomState, world: World, rng: Rng, fill: numbe
   }
 }
 
-const LIMITS = { medkit: ["medkits", MAX_MEDKITS, "Med kits"], frag: ["frags", MAX_FRAGS, "Frag grenades"], smoke: ["smokes", MAX_SMOKES, "Smoke grenades"], fuelcan: ["cans", MAX_CANS, "Fuel cans"] } as const;
+const LIMITS = { medkit: ["medkits", MAX_MEDKITS, "Med kits"], frag: ["frags", MAX_FRAGS, "Frag grenades"], smoke: ["smokes", MAX_SMOKES, "Smoke grenades"], fuelcan: ["cans", MAX_CANS, "Fuel cans"], flare: ["flares", MAX_FLARES, "Flare guns"] } as const;
 
 /**
  * Whether this is something nobody would leave behind: rounds for a gun they carry, better armour, medicine and
@@ -231,7 +241,7 @@ export function spillInventory(state: RoomState, world: World, p: Combatant) {
   for (const k of Object.keys(AMMO) as (keyof typeof AMMO)[]) if (p.inv.ammo[k] > 0) out.push([k, p.inv.ammo[k]]);
   if (p.state.suit) { p.state.suit = false; out.push(["ghillie", 1]); }
   for (let i = 0; i < p.inv.medkits; i++) out.push(["medkit", 1]);
-  for (const [n, kind] of [[p.inv.frags, "frag"], [p.inv.smokes, "smoke"], [p.inv.cans, "fuelcan"]] as const) for (let i = 0; i < n; i++) out.push([kind, 1]);
+  for (const [n, kind] of [[p.inv.frags, "frag"], [p.inv.smokes, "smoke"], [p.inv.cans, "fuelcan"], [p.inv.flares, "flare"]] as const) for (let i = 0; i < n; i++) out.push([kind, 1]);
   dropWorn(state, world, p, "armor", p.move.x + 0.4); dropWorn(state, world, p, "helmet", p.move.x - 0.4);
   out.forEach(([k, n], i) => {
     const a = (i / out.length) * 6.28;

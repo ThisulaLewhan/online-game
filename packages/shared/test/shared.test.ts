@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  hasZombies, packZombies, unpackZombies, hitZombie, hitLamp, Z, clockText, dayAt, DARK, PALE, hasNight,
+  packBody, unpackBody, hasZombies, packZombies, unpackZombies, hitZombie, hitLamp, Z, clockText, dayAt, DARK, PALE, hasNight,
   ARENA_IDS, MAX_PLAYERS, TEAM_NAMES, ISLE_SHIFT, royaleMaps, type Box, type MapId, sizesOf, SQUADS, mapsOf, rulesOf, BREATH_S, DROWN_DPS, GRID, SWIM_DEPTH, WATER_LEVEL, layoutOf, submerged, type MapSize, DOOR, THROWS, VEHICLES, VEHICLE_IDS, blastAt, canReach, driveSpeed, driveStep, exposure, nadeStep, newDrive, newHull, seatAt, setHull, smoked, throwFrom,
   DIAL, SIGHTS, dialZoom, nextMark, turnDial, zoomFov, BTN, GUNS, MODE, MODES, World, allowedGuns, damageAt, defaultSettings, mergeSettings, ZONE_SECONDS, ZONE_STAGES, zonePace, buildMap, planFlight, flightAt, spreadFor, heatNow, heatUp, recoilOf, nextTeam, seatTeam, teamGap, makeRng, newMoveState, type MoveState, pelletDirs, planZones, rayPlayer, MAPS, MAP_IDS, MAX_HP, getWorld, heightOf, stanceOf, FLAG, CROUCH_HEIGHT, WEAPONS, zoneAt, PLAYER_RADIUS, inRock, rayRock,
 } from "../src";
@@ -837,6 +837,7 @@ describe("zombies and lamps", () => {
     expect(b.byteLength).toBe(28); expect(out.time).toBe(1234567.5);
     out.list.forEach((z, i) => { expect(z.id).toBe(list[i].id); expect(z.s).toBe(list[i].s); for (const k of ["x", "y", "z", "yaw"] as const) expect(Math.abs(z[k] - list[i][k])).toBeLessThan(0.03); });
   });
+  it("leave a body with its place and heading", () => { expect(unpackBody(packBody({ x: -812.346, y: 41.2, z: 3.999, yaw: 1.234 }))).toEqual({ x: -812.35, y: 41.2, z: 4, yaw: 1.23 }); });
   it("are hit where they are drawn", () => {
     const p = { x: 0, y: 0, z: 0, yaw: 0 };
     expect(hitZombie(p, 0, 1, -10, 0, 0, 1)).toMatchObject({ head: false }); expect(hitZombie(p, 0, 1.5, -10, 0, 0, 1)).toMatchObject({ head: true });

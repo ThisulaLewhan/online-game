@@ -5,6 +5,8 @@ import { BTN } from "./protocol";
 import { clamp } from "./rng";
 import type { World } from "./physics";
 
+/** How long the alarm of a parked car goes on after a shot. */
+export const ALARM_MS = 15000;
 export type VehicleKind = "jeep" | "buggy" | "bike";
 export interface VehicleDef {
   id: VehicleKind;

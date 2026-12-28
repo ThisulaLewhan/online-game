@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import {
-  BREATH_S, BTN, DOOR, FLAG, HEAL_MS, MODE, PICKUP_RANGE, REVIVE_MS, REVIVE_RANGE, RIDE_RANGE, TEAM_NAMES, THROWS, VEHICLES, WEAPONS, canReach, canUseDoor, seatAt, byRank, clamp, clockText, dayAt, dayOf, hasNight, BOOMS, goalOf, LADDER, MAPS, rulesOf, heightOf, lerp, pelletDirs, heatNow, heatUp, recoilOf, flightAt, shotOrigin, smoothstep, EMOTE_S, type ResultMsg, spreadFor, stanceOf, dialZoom, nextMark, turnDial, submerged, wrapAngle, zoomFov, WATER_LEVEL, isMapSize, mapKey, MAX_HP, SIGHTS,
-  hitZombie, type DropWhat, type Daytime, type FireMsg, type MapId, type MapSize, type Phase, type SightId, type VehicleKind, type WeaponId,
+  BREATH_S, BTN, CRATE, FLARE_REACH, crateY, flareAt, DOOR, FLAG, HEAL_MS, MODE, PICKUP_RANGE, REVIVE_MS, REVIVE_RANGE, RIDE_RANGE, TEAM_NAMES, THROWS, VEHICLES, WEAPONS, canReach, canUseDoor, seatAt, byRank, clamp, clockText, dayAt, dayOf, hasNight, BOOMS, goalOf, LADDER, MAPS, rulesOf, heightOf, lerp, pelletDirs, heatNow, heatUp, recoilOf, flightAt, shotOrigin, smoothstep, EMOTE_S, type ResultMsg, spreadFor, stanceOf, dialZoom, nextMark, turnDial, submerged, wrapAngle, zoomFov, WATER_LEVEL, isMapSize, mapKey, MAX_HP, SIGHTS,
+  hasZombies, sees, hitZombie, type DropWhat, type Daytime, type FireMsg, type MapId, type MapSize, type Phase, type SightId, type VehicleKind, type WeaponId,
 } from "@dropzone/shared";
 import { mapImage } from "@/components/hud/mapImage";
 import { net, type NetPlayer, type NetState } from "@/lib/net";
@@ -25,9 +25,9 @@ import { makeDoors } from "./world/doors";
 import { Post } from "./effects/post";
 import { makeEnvironment, makeSky, makeWater, paintSky, time, UNDER } from "./world/env";
 import { LootView } from "./world/loot";
-import { aimDay, daylight, paintDay } from "./world/day";
+import { HAUNTED, aimDay, aimHaunt, daylight, paintDay } from "./world/day";
 import { hangLamps, type Lamps } from "./world/lamps";
-import { NightLights, type Beam } from "./world/nightlights";
+import { NightLights, type Beacon, type Beam } from "./world/nightlights";
 import { fetchWorld } from "./world/fetchWorld";
 import { makeStructures, surfacesOf } from "./world/structures";
 import { makeGrass, makeTerrain } from "./world/terrain";
@@ -272,6 +272,7 @@ export class Engine {
     if (!result && this.shown) { this.shown = null; this.stage.close(); }
     const inMatch = !!s && !!me && phase !== "lobby" && !(result && phase === "ended") && mapKey(s.map, s.size) === this.built.key;
     if (this.touch) this.target = inMatch && phase !== "ended" && !useGame.getState().paused && !this.steady ? useSettings.getState().mobileFps : 30;
+    this.haunting(dt, !inMatch && !result && !!s?.players && useGame.getState().screen !== "menu" && hasZombies(s) && mapKey(s.map, s.size) === this.built.key);
     if (inMatch) this.match(dt, s, me, phase); else if (s?.players && useGame.getState().screen !== "menu") { const r = useGame.getState().result; if (r) this.party(dt, s, r); else this.lobby(dt, s); } else { this.clearActors(); this.menuCamera(dt); }
     const c = session.cur;
     this.loot.sync(inMatch ? s.loot : undefined, inMatch && me.alive ? hand.set(c.x, c.y + heightOf(c.stance) * 0.6, c.z) : null, `${s?.map}${s?.startAt}`);
@@ -283,7 +284,7 @@ export class Engine {
     this.wall.update(inMatch && s.zone && rulesOf(s).royale && !(s.zone.r > 0.5 && s.zone.nr >= s.zone.r) ? s.zone : null);
     this.hold.update(inMatch ? s.hold : null, this.cam);
     this.pins(inMatch ? s : null, me);
-    if (!inMatch) { this.horde?.clear(); this.drops.update(dt, undefined, 0, this.cam.position, 1); this.cars.clear(); this.plane.group.visible = false; }
+    if (!inMatch) { if (!this.haunt) this.horde?.clear(); this.drops.update(dt, undefined, 0, this.cam.position, 1); this.cars.clear(); this.plane.group.visible = false; }
     this.built.doors.update(dt);
     // shared follow-ups
     const low = this.cam.position.y < WATER_LEVEL && session.world.map.height(this.cam.position.x, this.cam.position.z) < WATER_LEVEL;
@@ -316,7 +317,7 @@ export class Engine {
     this.light(theme);
     sfx.muffle(under);
   }
-  private light(theme = this.built!.theme) { paintDay(this.day, theme, { lift: this.post ? 1 : 1.45, sun: this.sun, hemi: this.hemi, scene: this.scene, sky: this.sky.material as THREE.ShaderMaterial }, this.under); }
+  private light(theme = this.built!.theme) { paintDay(this.day, theme, { lift: this.post ? 1 : 1.45, sun: this.sun, hemi: this.hemi, scene: this.scene, sky: this.sky.material as THREE.ShaderMaterial }, this.under, !!this.haunt); }
   /** Lamps go out when the server says they were hit. A new match has all of them back. */
   private bulbs(s: NetState | null) {
     const lamps = this.built!.lamps, n = s?.dark?.size ?? 0; if (!lamps || n === lamps.out.size) return;
@@ -330,10 +331,27 @@ export class Engine {
     }
     lamps.flush();
   }
+  /** Where the zombies of the lobby stand, while they are switched on. The lobby is a moonlit night then. */
+  private haunt: { x: number; y: number; z: number; yaw: number }[] | null = null;
+  private haunting(dt: number, on: boolean) {
+    if (!on) { this.haunt = null; return; }
+    if (!this.haunt) {
+      const { x, z, yaw } = this.built!.theme.stage, W = session.world, fx = -Math.sin(yaw), fz = -Math.cos(yaw), rx = Math.cos(yaw), rz = -Math.sin(yaw), base = W.groundAt(x, z, 50), eye = [x + fx * 6, base + 1.7, z + fz * 6] as const;
+      this.haunt = [];
+      // Behind the line of players and to both sides of it, wherever there is room and the camera can see them.
+      for (const back of [3, 4.2, 5.6, 7.4, 9.6]) for (let k = -6; k <= 6; k++) {
+        const i = (k + 6) * 7 + Math.round(back * 10), left = (k + Math.sin(i * 12.9) * 0.3) * (1.15 + back * 0.09), b = back + Math.sin(i * 7.7) * 0.45; if (this.haunt.length >= 26 || (i * 7) % 5 > 2) continue;
+        const px = x + rx * left - fx * b, pz = z + rz * left - fz * b, y = W.groundAt(px, pz, base + 1);
+        if (Math.abs(y - base) > 1.2 || !W.clear(px, pz, 0.4, y + 0.3, y + 1.8) || !sees(W, eye[0], eye[1], eye[2], px, y + 1.4, pz, 0.3)) continue;
+        this.haunt.push({ x: px, y, z: pz, yaw: Math.atan2(-(eye[0] - px), -(eye[2] - pz)) + Math.sin(i * 3.3) * 0.35 });
+      }
+    }
+    this.horde?.haunt(dt, this.haunt);
+  }
   /** The time of day. Everybody reads it off the clock of the room, so it is equally dark for all. */
   private dawn(s: NetState | null) {
     const was = this.day;
-    this.day = s && hasNight(s) ? (this.dayTest !== null ? dayAt(this.dayTest) : s.phase === "ended" && was ? was : dayOf(s, session.serverNow())) : null;
+    this.day = this.haunt ? HAUNTED : s && hasNight(s) ? (this.dayTest !== null ? dayAt(this.dayTest) : s.phase === "ended" && was ? was : dayOf(s, session.serverNow())) : null;
     if (this.day || was) this.light();
     if (was && !this.day) this.turned = -1;
     sfx.night(this.day && !this.under ? daylight.stars.value : 0);
@@ -343,6 +361,7 @@ export class Engine {
   }
   /** The sun moves too little in a second to see, but its shadows would shiver if they followed every frame. */
   private turnSun() {
+    if (this.haunt) { if (this.turned !== -3) { this.turned = -3; aimHaunt(this.built!.theme.stage.yaw); } return; }
     const at = this.day ? Math.round(this.day.t * 1800) + (this.day.moonlight > 0 ? 1e4 : 0) : -2;
     if (at !== this.turned) { this.turned = at; aimDay(this.day, this.built!.theme); }
   }
@@ -351,6 +370,13 @@ export class Engine {
     const { beams, lit } = this; beams.length = lit.length = 0;
     if (s && this.day) {
       const from = (x: number, y: number, z: number, yaw: number, pitch: number, own: boolean, car: boolean) => { const c = Math.cos(pitch); beams.push({ x, y, z, dx: -Math.sin(yaw) * c, dy: Math.sin(pitch), dz: -Math.cos(yaw) * c, own, car }); };
+      const front = (car: Car, own: boolean) => {
+        const c = session.carPose(car), k = car.net.kind, sn = Math.sin(c.yaw), cs = Math.cos(c.yaw), nose = k === "bike" ? 0.75 : k === "buggy" ? 1.5 : 2.05, up = k === "bike" ? 1.02 : k === "buggy" ? 0.72 : 0.92;
+        for (const side of k === "bike" ? [0] : [-0.62, 0.62]) from(c.x - sn * nose + cs * side, c.y + up + Math.sin(c.pitch) * nose, c.z - cs * nose - sn * side, c.yaw, c.pitch - 0.06, own, true);
+      };
+      // A car whose alarm goes blinks, in step with its horn.
+      const at = session.serverNow();
+      for (const c of session.cars.values()) if (c.net.alarm > at && Math.floor(at / 400) % 2 === 0) front(c, false);
       for (const [id, a] of this.actors) {
         const p = s.players.get(id), own = id === net.id;
         if (!p?.alive || (!a.group.visible && !own)) continue;
@@ -358,8 +384,7 @@ export class Engine {
         if (own || this.cam.position.distanceTo(a.group.position) < 70) { if (own) lit.unshift({ x, y, z }); else lit.push({ x, y, z }); }
         if (!p.lamp) continue;
         if (car && p.seat === 0) {
-          const c = session.carPose(car), k = car.net.kind, sn = Math.sin(c.yaw), cs = Math.cos(c.yaw), nose = k === "bike" ? 0.75 : k === "buggy" ? 1.5 : 2.05, up = k === "bike" ? 1.02 : k === "buggy" ? 0.72 : 0.92;
-          for (const side of k === "bike" ? [0] : [-0.62, 0.62]) from(c.x - sn * nose + cs * side, c.y + up + Math.sin(c.pitch) * nose, c.z - cs * nose - sn * side, c.yaw, c.pitch - 0.06, own, true);
+          front(car, own);
           continue;
         }
         const yaw = own ? input.yaw : session.sample(id)?.yaw ?? p.yaw, pitch = own ? input.pitch : session.sample(id)?.pitch ?? p.pitch, flat = Math.max(0, st - 1) * 0.75 + 0.14;
@@ -368,9 +393,9 @@ export class Engine {
         else from(x - Math.sin(yaw) * flat, y + (car ? 1.35 : heightOf(st) - 0.09), z - Math.cos(yaw) * flat, yaw, pitch, own, false);
       }
     }
-    if (this.day || beams.length) this.lights.update(dt, beams, lit, this.cam.position, this.gl.domElement.height);
-    else if (this.lampsOn) this.lights.update(dt, beams, lit, this.cam.position, this.gl.domElement.height);
-    this.lampsOn = !!this.day;
+    if (this.day || beams.length) this.lights.update(dt, beams, lit, this.cam.position, this.gl.domElement.height, this.beacons);
+    else if (this.lampsOn) this.lights.update(dt, beams, lit, this.cam.position, this.gl.domElement.height, this.beacons);
+    this.lampsOn = !!this.day; this.beacons.length = 0;
   }
   private lampsOn = false;
   /** how deep in smoke the camera is, 0..1 */
@@ -519,7 +544,7 @@ export class Engine {
   private footstep(id: string, a: Soldier) {
     const s = net.state; if (!s || s.phase !== "playing") return;
     const p = a.group.position, self = id === net.id, d = p.distanceTo(this.cam.position);
-    if (d > 45) return;
+    if (d > 40) return;
     if (session.world.map && (self ? session.ride : net.state?.players.get(id)?.ride)) return;
     const hard = p.y - session.world.map.height(p.x, p.z) > 0.05, fl = self ? this.selfFlags() : session.sample(id)?.flags ?? 0;
     if (fl & FLAG.SWIM) { if (p.y > -2) { sfx.swim(self ? null : [p.x, 0, p.z]); this.fx.splash(p.x - Math.sin(a.group.rotation.y) * 0.5, p.z - Math.cos(a.group.rotation.y) * 0.5, 0.35); } return; }
@@ -584,6 +609,7 @@ export class Engine {
     const aboard = alive && b.mode === MODE.PLANE;
     this.plane.update(dt, s.flight, session.serverNow(), this.cam.position, aboard);
     this.drops.update(dt, s.drops, session.serverNow(), this.cam.position, this.gl.domElement.height);
+    this.signals(s, session.serverNow());
     this.cars.update(dt, k, this.cam.position, this.fx, 0.16);
     // remote players
     for (const id of ids) {
@@ -605,7 +631,7 @@ export class Engine {
       actor.update(dt, { vx: p.vx, vy: p.vy, vz: p.vz, yaw: p.flags & FLAG.CLIMB ? this.ladderYaw(p.x, p.z, p.yaw) : p.yaw, pitch: p.pitch, flags: p.flags, stance: this.ease(id, p.flags, dt), tilt: p.flags & FLAG.PRONE ? session.world.tilt(p, p.yaw) : 0, weapon: p.weapon, alive: p.alive, room: actor.group.position.distanceToSquared(this.cam.position) < 3600 * (FOV / this.fov) ** 2 ? free : undefined });
     }
 
-    this.horde?.update(dt, this.cam.position, this.gl.domElement.height, this.fx);
+    this.horde?.update(dt, this.cam.position, this.fx, s.bodies);
     this.markAllies(s, ids, me);
 
     // camera
@@ -664,7 +690,7 @@ export class Engine {
     session.thrown.length = 0;
     for (const m of session.booms) {
       const d = this.cam.position.distanceTo(tmp.set(m.x, m.y, m.z));
-      this.fx.explode(m.x, m.y, m.z, m.k); sfx.boom([m.x, m.y + 0.5, m.z], d, m.k !== "frag");
+      this.fx.explode(m.x, m.y, m.z, m.k); sfx.boom([m.x, m.y + 0.5, m.z], d, m.k !== "frag"); this.lights.flash(m.x, m.y + 2, m.z, m.k === "frag" ? 9 : 14, m.k === "frag" ? 420 : 900);
       this.shake = Math.min(0.16, this.shake + 0.15 * Math.max(0, 1 - d / 48));
     }
     session.booms.length = 0;
@@ -676,7 +702,7 @@ export class Engine {
       actor?.shoot();
       const d = from.distanceTo(this.cam.position);
       sfx.shot(m.w, [from.x, from.y, from.z], d);
-      if (m.w !== "fists") this.fx.flash(from, BIG.has(m.w) ? 0.75 : 0.45);
+      if (m.w !== "fists") { this.fx.flash(from, BIG.has(m.w) ? 0.75 : 0.45); this.lights.flash(from.x, from.y, from.z, BIG.has(m.w) ? 3.4 : 2.4, 110); }
       m.k.forEach((kind, i) => { const to = new V(m.e[i * 3], m.e[i * 3 + 1], m.e[i * 3 + 2]); if (m.w !== "fists") this.fx.tracer(from, to); if (kind) { this.fx.impact(to, from, kind); if (i === 0 && to.distanceTo(this.cam.position) < 40) sfx.impact([to.x, to.y, to.z], kind === 2); } });
     }
     session.shots.length = 0;
@@ -693,6 +719,24 @@ export class Engine {
   }
 
   private hissed = new Set<string>();
+  private beacons: Beacon[] = []; private heard = new Map<string, number>();
+  /** What calls for attention: flares, the crate of the night and car alarms. Everybody sees and hears them at the same moment, because it all follows the clock of the room. */
+  private signals(s: NetState, now: number) {
+    const cam = this.cam.position, turn = (id: string, n: number) => { const was = this.heard.get(id); this.heard.set(id, n); return was !== n; };
+    s.flares.forEach((f, id) => {
+      const q = flareAt(f, now); if (!q) return;
+      if (turn(`f${f.at}:${id}`, 1) && now - f.at < 1500) sfx.flare([f.x, f.y + 1.6, f.z], Math.hypot(cam.x - f.x, cam.z - f.z));
+      const flicker = 0.9 + 0.1 * Math.sin(now / 37) * Math.sin(now / 61);
+      this.beacons.push({ x: f.x, y: q.y, z: f.z, tone: FLARE, size: q.light ? 3.4 * (0.3 + 0.7 * q.light) : 0.8, power: 30 * q.light * flicker, reach: Math.hypot(FLARE_REACH, q.y - f.y) + 14 });
+    });
+    s.drops.forEach((d, id) => {
+      if (!d.lit || now >= d.lit) return;
+      const y = crateY(d, now); if (y === null) return;
+      this.beacons.push({ x: d.x, y: y + CRATE.h + (now < d.land ? 0.4 : 1.1), z: d.z, tone: CRATE_LIGHT, size: 2.6 + 0.5 * Math.sin(now / 500), power: 9, reach: 46 });
+      if (now >= d.land && turn(`d${id}`, Math.floor(now / 2600)) && cam.distanceTo(tmp.set(d.x, d.y, d.z)) < 340) sfx.siren([d.x, d.y + 1, d.z]);
+    });
+    for (const c of session.cars.values()) if (c.net.alarm > now && turn(`c${c.id}`, Math.floor(now / 800)) && cam.distanceTo(tmp.set(c.net.x, c.net.y, c.net.z)) < 260) sfx.horn([c.net.x, c.net.y + 0.8, c.net.z]);
+  }
   /** The view turns with the vehicle, and drifts back to where it is heading when the driver leaves it alone. */
   private steerView(dt: number, now: number, p: CarPose) {
     if (this.rideYaw === null) { this.rideYaw = p.yaw; if (session.seat === 0) { input.yaw = p.yaw; input.pitch = -0.14; } return; }
@@ -1022,6 +1066,7 @@ export class Engine {
     }
     if (a === "jump") { if (session.cur.mode === MODE.PLANE) { session.flush(); net.send("jump"); } }
     else if (a === "lamp") { if (hasNight(s)) { net.send("lamp", !me.lamp); sfx.lamp(); } }
+    else if (a === "flare") { if (!hasNight(s)) return; if (!g.inv?.flares) g.toast("No flare gun", "bad"); else { session.flush(); net.send("flare"); } }
     else if (a === "reload") this.reload(performance.now());
     else if (a === "slot0" || a === "slot1") { const n = a === "slot0" ? 0 : 1; if (g.inv && g.inv.active !== n) net.send("switch", n); }
     else if (a === "swap") { if (g.inv) net.send("switch", g.inv.active ? 0 : 1); }
@@ -1136,6 +1181,8 @@ export class Engine {
     useGame.getState().set({ hud });
   }
 }
+/** The light of a flare and of the crate that comes at midnight. */
+const FLARE = new THREE.Color(1, 0.62, 0.36), CRATE_LIGHT = new THREE.Color(0.78, 0.9, 1);
 const NO_NADES: Hud["nades"] = [], tmpC = new THREE.Color();
 const tmp = new V(), tmp2 = new V(), tmp3 = new V(), hand = new V();
 const NONE = { x: 0, y: 0, z: 0 };

@@ -7,12 +7,22 @@ export const hasZombies = (s: Pick<MatchSettings, "mode" | "size" | "zombies">) 
 
 /** What one of them is doing. */
 export const Z = { RISE: 0, WALK: 1, RUN: 2, BITE: 3, POUND: 4, DEAD: 5 } as const;
-/** Milliseconds they take to climb out of the ground, and that they lie there before they are gone. */
+/** Health, where a player has MAX_HP. */
+export const Z_HP = 100;
+/** Milliseconds they take to climb out of the ground, and that a fallen one is still sent along with the others. After that its body in the match state stands for it. */
 export const Z_RISE_MS = 2200, Z_LIE_MS = 5000;
 /** They come in ten packets a second, so they are drawn this much later than players. */
 export const Z_LAG_MS = 70;
 /** So many of them together break a door down. Five or fewer only knock on it. */
 export const Z_BREAK = 6;
+
+/** Metres from which they hear things. Somebody who crouches or lies makes no sound at all. */
+export const Z_HEAR = { step: 40, shot: 150, engine: 220, blast: 320, crate: 260, alarm: 180 };
+/** They give up on anybody who gets further away than this. */
+export const Z_LOSE = 40;
+/** A body as it is kept in the match state: place and heading. */
+export const packBody = (p: ZombiePose) => [p.x, p.y, p.z, p.yaw].map((v) => Math.round(v * 100) / 100).join();
+export const unpackBody = (s: string): ZombiePose => { const [x, y, z, yaw] = s.split(",").map(Number); return { x, y, z, yaw }; };
 
 export interface ZombiePose { x: number; y: number; z: number; yaw: number }
 export interface ZombieSnap extends ZombiePose { id: number; s: number }

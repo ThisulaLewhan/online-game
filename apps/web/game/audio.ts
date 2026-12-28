@@ -128,7 +128,7 @@ class Sfx {
 
   step(at: [number, number, number] | null, hard: boolean, run: boolean) {
     const c = this.ctx; if (!c) return;
-    const t = c.currentTime, d = this.dest(at, (run ? 0.42 : 0.22) * (at ? 1.5 : 0.7), 2.6, 1.5);
+    const t = c.currentTime, d = this.dest(at, (run ? 0.42 : 0.22) * (at ? 1.5 : 0.7), 5, 1.2);
     this.tone(d, t, 0.07, 95 + Math.random() * 25, 48, 0.5);
     if (hard) this.burst(d, t, 0.06, "bandpass", 1500 + Math.random() * 500, 700, 0.5, 1.2);
     else { this.burst(d, t, 0.13, "bandpass", 850 + Math.random() * 300, 380, 0.42, 0.6); this.burst(d, t + 0.03, 0.08, "highpass", 3400, 2600, 0.08); }
@@ -152,6 +152,12 @@ class Sfx {
   impact(at: [number, number, number], flesh: boolean) { const c = this.ctx; if (!c) return; const d = this.dest(at, 0.35, 4, 1.4); if (flesh) this.burst(d, c.currentTime, 0.08, "lowpass", 700, 200, 1); else this.burst(d, c.currentTime, 0.07, "bandpass", 2600, 900, 0.8, 1.4); }
   land(v: number) { const c = this.ctx; if (!c) return; const d = this.dest(null, Math.min(0.9, 0.25 + v * 0.05)), t = c.currentTime; this.tone(d, t, 0.16, 110, 40, 0.9); this.burst(d, t, 0.16, "lowpass", 900, 180, 0.6); }
   chute() { const c = this.ctx; if (!c) return; const d = this.dest(null, 0.7), t = c.currentTime; this.burst(d, t, 0.5, "bandpass", 300, 1400, 0.8, 0.6); this.burst(d, t + 0.35, 0.4, "lowpass", 900, 200, 0.9); }
+  /** The bang of a flare gun and the flare hissing up. */
+  flare(at: [number, number, number], dist: number) { const c = this.ctx; if (!c) return; const d = this.dest(at, 1, 24, 0.9), t = c.currentTime + Math.min(dist, 340) / 340; this.burst(d, t, 0.16, "lowpass", 1500, 160, 1.3); this.tone(d, t, 0.12, 190, 60, 0.9); this.burst(d, t + 0.05, 1.5, "bandpass", 900, 3400, 0.5, 2); this.tone(d, t + 0.08, 1.4, 520, 1500, 0.07); this.burst(d, t + 1.5, 0.5, "highpass", 1800, 4200, 0.4); }
+  /** One blast of a car horn. */
+  horn(at: [number, number, number]) { const c = this.ctx; if (!c) return; const d = this.dest(at, 0.55, 18, 1), t = c.currentTime; for (const f of [415, 522]) this.tone(d, t, 0.42, f, f * 0.995, 0.4, "square"); }
+  /** The crate of the night calling. */
+  siren(at: [number, number, number]) { const c = this.ctx; if (!c) return; const d = this.dest(at, 0.7, 22, 1), t = c.currentTime; this.tone(d, t, 0.75, 480, 900, 0.5, "triangle"); this.tone(d, t + 0.7, 0.9, 900, 430, 0.5, "triangle"); }
   /** Two rising notes, twice: the circle is about to move, or just started to. */
   zone(now = false) { const c = this.ctx; if (!c) return; const d = this.dest(null, 0.34), t = c.currentTime; for (let i = 0; i < (now ? 3 : 2); i++) { this.tone(d, t + i * 0.62, 0.3, now ? 392 : 330, now ? 520 : 392, 0.5, "sawtooth"); this.tone(d, t + i * 0.62 + 0.3, 0.26, now ? 520 : 392, now ? 510 : 385, 0.4, "sawtooth"); } }
   /** standing outside the circle */
@@ -193,7 +199,7 @@ class Sfx {
   crash(hard: number, at: [number, number, number] | null) { const c = this.ctx; if (!c) return; const d = this.dest(at, Math.min(1, 0.3 + hard * 0.05), 8, 1.1), t = c.currentTime; this.burst(d, t, 0.22, "bandpass", 1500, 260, 1.1, 0.8); this.tone(d, t, 0.18, 95, 38, 1); this.tone(d, t + 0.02, 0.3, 640, 420, 0.16, "square"); }
   boom(at: [number, number, number], dist: number, big: boolean) {
     const c = this.ctx; if (!c) return;
-    const t = c.currentTime + Math.min(dist, 340) / 340, near = Math.max(0, 1 - dist / 140), d = this.dest(at, 2.2, 26, 1);
+    const t = c.currentTime + Math.min(dist, 340) / 340, near = Math.max(0, 1 - dist / 140), d = this.dest(at, 2.2, 48, 0.8);
     this.burst(d, t, 0.05, "highpass", 1800, 900, 0.9 * near); this.burst(d, t, big ? 0.9 : 0.6, "lowpass", 500 + 1500 * near, 60, 1.5); this.tone(d, t, big ? 0.7 : 0.45, 88, 24, 1.6);
     this.burst(d, t + 0.1, 2.4, "lowpass", 420, 55, 0.7); if (big) for (let i = 0; i < 6; i++) this.burst(d, t + 0.3 + Math.random() * 1.1, 0.09, "bandpass", 1100 + Math.random() * 1700, 700, 0.22 * near, 3);
   }
@@ -210,7 +216,7 @@ class Sfx {
       if (this.motors.size >= 6) return;
       const o = c.createOscillator(), o2 = c.createOscillator(), f = c.createBiquadFilter(), g = c.createGain(), p = c.createPanner(), h = c.createGain();
       o.type = "sawtooth"; o2.type = "square"; h.gain.value = 0.35; f.type = "lowpass"; f.Q.value = 1.2; g.gain.value = 0;
-      p.panningModel = "equalpower"; p.refDistance = 10; p.rolloffFactor = 1.1; p.maxDistance = 400;
+      p.panningModel = "equalpower"; p.refDistance = 20; p.rolloffFactor = 1; p.maxDistance = 600;
       o.connect(f); o2.connect(h).connect(f); f.connect(g).connect(p).connect(this.out); o.start(); o2.start();
       this.motors.set(id, (m = { o, o2, f, g, p, seen: 0 }));
     }

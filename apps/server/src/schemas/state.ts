@@ -69,6 +69,8 @@ export const VehicleState = schema({
   /** percent */
   fuel: t.uint8().default(100),
   wreck: t.boolean().default(false),
+  /** room time until which its alarm goes, or 0 */
+  alarm: t.float64().default(0),
   /** who sits where; the first seat drives */
   s0: t.string().default(""), s1: t.string().default(""), s2: t.string().default(""), s3: t.string().default(""),
 }, "VehicleState");
@@ -112,8 +114,12 @@ export const FlightState = schema({
 }, "FlightState");
 
 /** A crate from the air; see AirDrop in the shared package. */
-export const DropState = schema({ x: t.float32(), y: t.float32(), z: t.float32(), top: t.float32(), yaw: t.float32(), at: t.float64(), land: t.float64() }, "DropState");
+export const DropState = schema({ x: t.float32(), y: t.float32(), z: t.float32(), top: t.float32(), yaw: t.float32(), at: t.float64(), land: t.float64(), lit: t.float64().default(0) }, "DropState");
 export type DropState = SchemaType<typeof DropState>;
+
+/** A flare in the sky; see Flare in the shared package. */
+export const FlareState = schema({ x: t.float32(), y: t.float32(), z: t.float32(), at: t.float64() }, "FlareState");
+export type FlareState = SchemaType<typeof FlareState>;
 
 export const RoomState = schema({
   code: t.string(),
@@ -146,8 +152,11 @@ export const RoomState = schema({
   broken: t.map("uint8"),
   /** lamps that were shot out, by number */
   dark: t.map("uint8"),
+  /** zombies that were killed, by number. They lie there until the match is over */
+  bodies: t.map("string"),
   vehicles: t.map(VehicleState),
   smokes: t.map(SmokeState),
   drops: t.map(DropState),
+  flares: t.map(FlareState),
 }, "RoomState");
 export type RoomState = SchemaType<typeof RoomState>;

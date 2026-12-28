@@ -126,7 +126,7 @@ export default function MatchPicker({ value, canEdit, onDone, onClose }: { value
               {m.royale && <Rule<number> label="Team size" value={s.squad} options={SQUADS.map((id) => ({ id, name: SQUAD_NAMES[id] }))} onChange={(squad) => set({ squad })} />}
               {durationsOf(s.mode, s.size).length > 1 && <Rule label="Match length in minutes" value={s.duration} options={num(durationsOf(s.mode, s.size))} onChange={(duration) => set({ duration })} />}
               {hasNight(s) && <Rule<number> label="Zombies at night" value={Number(s.zombies)} options={[{ id: 0, name: "Off" }, { id: 1, name: "On" }]} onChange={(v) => set({ zombies: !!v })} />}
-              {s.zombies && <p className="py-2 leading-snug text-ash">From 8 PM to 4 AM packs rise in the forests and hunt whoever is outside. Six of them can break a door down. The sunrise kills them.</p>}
+              {s.zombies && <p className="py-2 leading-snug text-ash">From 8 PM to 4 AM packs rise in the forests and hunt whoever is outside. They hear steps from 40 m, but not somebody who crouches or lies down. Six of them can break a door down. More bullets lie about. The sunrise kills them.</p>}
               {m.hasTarget && <Rule label={targetLabel(s)} value={s.target} options={num(targetsOf(s.mode))} onChange={(target) => set({ target })} />}
               {!m.royale && <p className="py-2 text-ash">{s.mode === "gungame" ? `${LADDER.length} weapons to clear. ` : ""}Back in the fight {RESPAWN_S} seconds after every death.</p>}
             </section>

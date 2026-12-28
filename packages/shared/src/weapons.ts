@@ -142,12 +142,14 @@ export const AMMO: Record<AmmoId, { name: string; pickup: number; max: number }>
 
 export const GUNS = (Object.keys(WEAPONS) as WeaponId[]).filter((k): k is GunId => k !== "fists");
 export type ArmorId = "vest1" | "vest2" | "vest3" | "helmet1" | "helmet2" | "helmet3";
-export type GearId = "medkit" | "frag" | "smoke" | "fuelcan";
+export type GearId = "medkit" | "frag" | "smoke" | "fuelcan" | "flare";
 export type LootKind = GunId | AmmoId | GearId | ArmorId | "ghillie";
 /** How much damage each piece soaks up before it is gone. */
 export const ARMOR_VALUE: Record<ArmorId, number> = { vest1: 60, vest2: 120, vest3: 180, helmet1: 40, helmet2: 80, helmet3: 125 };
 /** Found only in hidden spots and air drops of a battle royale. The ghillie suit comes by air only. */
 export const RARE: LootKind[] = ["vest3", "helmet3", "sniper", "ghillie"];
+/** Worth pointing out on the ground. The flare gun is as rare, but there are only some where nights are. */
+export const isRare = (k: string) => k === "flare" || RARE.includes(k as LootKind);
 export const isHelmet = (k: string) => k.startsWith("helmet");
 
 export const isWeapon = (k: string): k is GunId => k !== "fists" && k in WEAPONS;
@@ -160,6 +162,7 @@ export function lootLabel(kind: string): string {
   if (kind === "frag") return "Frag grenade";
   if (kind === "smoke") return "Smoke grenade";
   if (kind === "fuelcan") return "Fuel can";
+  if (kind === "flare") return "Flare gun";
   if (kind === "ghillie") return "Ghillie suit";
   if (kind === "vest1") return "Light vest";
   if (kind === "vest2") return "Heavy vest";

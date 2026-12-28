@@ -12,11 +12,15 @@ export interface AirDrop {
   top: number; yaw: number;
   /** room time (ms) it leaves the plane and reaches the ground */
   at: number; land: number;
+  /** room time until which it shines and calls, 0 for a crate of the day */
+  lit: number;
 }
 /** Half the width of the crate, and its height. */
 export const CRATE = { half: 0.8, h: 1.2 };
 /** How long the plane is on its way before the crate leaves it, and how long the crate hangs from its parachute. */
 export const DROP_LEAD_MS = 9000, DROP_FALL_MS = 24000;
+/** How long the crate that comes at midnight shines after it has landed. */
+export const DROP_LIT_MS = 180000;
 const PLANE_SPEED = 42;
 
 /** Shares of the zone's whole schedule at which crates come: not at the start, and never when the zone is almost closed. */

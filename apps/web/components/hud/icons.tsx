@@ -28,6 +28,8 @@ const SHAPES = {
   use: <g strokeWidth="3.600" strokeLinecap="round"><path d="M10.500 17V8M15 15.500V4.800M19.500 16V6M24 18v-7.500" /><path d="M10.500 15l-.300 5-4.200-4.500q-2-.500-2 1.500l6 10q1.500 2.500 5 2.500h3.500q5.500 0 5.500-6V15z" {...solid} /></g>,
   frag: <><path d="M16 11.500c5.500 0 8.500 4 8.500 9s-3.500 9-8.500 9-8.500-4-8.500-9 3-9 8.500-9zM13 5h6v5h-6z" {...solid} /><path d="M19 5.500l6 1 2.500 8" strokeWidth="2.400" /><circle cx="9" cy="6.500" r="2.800" strokeWidth="1.900" /><path d="M8 18.500h16M8 23.500h16M13 12v17M19 12v17" stroke="rgb(20 23 15 / .7)" strokeWidth="1.300" /></>,
   smoke: <><path d="M4.500 14h10v15h-10zM7 9.500h5V13H7z" {...solid} /><path d="M4.500 18.500h10" stroke="rgb(20 23 15 / .75)" strokeWidth="2" /><path d="M17 12.500a4 4 0 0 1 2.500-7 4.500 4.500 0 0 1 8.300 2A3.800 3.800 0 0 1 26 14.500h-7q-1.500 0-2-2zM19 24a3.200 3.200 0 0 1 1-6 3.600 3.600 0 0 1 6.700 1.300 3 3 0 0 1-1 5.700H21q-1.500 0-2-1z" {...solid} /></>,
+  /** a star on its way up */
+  flare: <><path d="M16 2l2.200 6.300L24.500 6l-2.300 6.300L28.500 14.500l-6.300 2.200 2.300 6.300-6.300-2.300L16 27l-2.200-6.300L7.500 23l2.300-6.300L3.500 14.500l6.300-2.200L7.500 6l6.300 2.300z" {...solid} /><path d="M16 27v4" strokeWidth="2.800" /></>,
   /** forward, and backward under a brake bar */
   gas: <path d="M16 3l11 12h-6v14H11V15H5z" {...solid} />,
   brake: <><path d="M16 29l11-12h-6V9H11v8H5z" {...solid} /><path d="M7 4.500h18" strokeWidth="3.400" /></>,
@@ -48,5 +50,5 @@ export function Icon({ id, className, size }: { id: IconId; className?: string; 
 }
 /** What each control shows when nothing else is going on. */
 export const CONTROL_ICON: Partial<Record<ControlId, IconId>> = {
-  fire: "fire", fire2: "fire", aim: "aim", jump: "jump", crouch: "crouch", prone: "prone", reload: "reload", swap: "swap", heal: "heal", zoom: "zoom", breath: "breath", use: "use", frag: "frag", smoke: "smoke",
+  fire: "fire", fire2: "fire", aim: "aim", jump: "jump", crouch: "crouch", prone: "prone", reload: "reload", swap: "swap", heal: "heal", zoom: "zoom", breath: "breath", use: "use", frag: "frag", smoke: "smoke", flare: "flare",
 };

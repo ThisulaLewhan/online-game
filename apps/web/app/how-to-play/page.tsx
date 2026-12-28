@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { ARENA_IDS, MAPS, MAP_IDS, MODES, RESPAWN_S, ZONE_STAGES, type MapId } from "@dropzone/shared";
 import { KEYS, TOUCH } from "@/lib/controlsHelp";
+import { ZOMBIE_GUIDE, ZOMBIE_HOURS } from "@/lib/zombieGuide";
 import { PREVIEW, SITE_URL, jsonLd } from "@/lib/site";
 
 export const metadata: Metadata = {
@@ -65,11 +66,17 @@ export default function HowToPlayPage() {
           <li>Once or twice a plane drops a crate with the best equipment. Look for red smoke.</li>
           <li>Jeeps, buggies and motorcycles need fuel, and a full tank lasts for about a minute of full throttle. The driver steers, the passengers shoot. You can carry one fuel can at a time.</li>
           <li>On the extra large map a match starts at 2 PM and ends the next morning. From 8 PM to 4 AM it is so dark that you see little without a light. Houses light up by themselves, and every lamp can be shot out. V, or the lamp button on a phone, turns on your head lamp, which others can see too.</li>
-          <li>The host can add zombies to that night. Packs rise in the forests and come for whoever is outside or makes noise. Shut the door: it takes six of them to break one, and they cannot climb through windows. The sunrise kills them.</li>
+          <li>The host can add zombies to that night. Packs rise in the forests and come for whoever is outside or makes noise. Shut the door: it takes six of them to break one, and they cannot climb through windows. They hear steps from 40 m, shots from 150 m and engines and explosions from further still, but nothing of somebody who crouches or lies down. More than 40 m away from them you are safe. The sunrise kills them, and their bodies stay where they fell.</li>
+          <li>In a match with zombies a shining crate with rare things comes down at midnight. Its siren gathers the zombies, so expect company.</li>
+          <li>A flare gun is a rare find on the extra large map. N, or the flare button on a phone, lights up the area for 20 seconds and shows everyone where you are. Shooting a parked jeep or buggy sets off its alarm.</li>
           <li>A grenade icon near the middle of the screen means one is about to go off on that side. Run the other way.</li>
           <li>Left or lost the connection? Press Rejoin match in the main menu. In Classic royale this works for the first 5 minutes, in the other modes until the match ends.</li>
           <li>In teams, a player who runs out of health is knocked down first and can be helped up.</li>
         </ol>
+
+        <h2 className={H2}>Surviving a zombie night</h2>
+        <p className="mb-2 text-ash">{ZOMBIE_HOURS} on the extra large map, if the host switches them on. A warning comes at 7 PM.</p>
+        <dl>{ZOMBIE_GUIDE.map(([what, why]) => <div key={what} className="grid gap-x-6 border-b border-steel py-3 sm:grid-cols-[16rem_1fr]"><dt className="font-display text-xl font-semibold">{what}</dt><dd className="text-ash">{why}</dd></div>)}</dl>
 
         <h2 className={H2}>Islands for Classic royale</h2>
         <Maps ids={MAP_IDS} />

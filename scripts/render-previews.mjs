@@ -2,7 +2,7 @@
 // Run it again after changing a map, a theme or a weapon model:
 //   1. start the game server and the web app
 //   2. npm install --no-save playwright-core
-//   3. node scripts/render-previews.mjs http://localhost:3000 [maps|minimaps|modes|items] [map or mode id ...]
+//   3. node scripts/render-previews.mjs http://localhost:3000 [maps|minimaps|modes|items] [map, mode or item id ...]
 import { mkdir } from "node:fs/promises";
 import { createRequire } from "node:module";
 import sharp from "sharp";
@@ -142,7 +142,8 @@ if (!what || what === "modes") {
 
 if (!what || what === "items") {
   await mkdir(file("items"), { recursive: true });
-  for (const kind of await page.evaluate(() => [...window.__dz.guns, "ammo556", "ammo762", "ammo9", "ammo50", "shells", "frag", "smoke", "fuelcan", "medkit", "vest1", "vest2", "vest3", "helmet1", "helmet2", "helmet3", "ghillie"])) {
+  for (const kind of await page.evaluate(() => [...window.__dz.guns, "ammo556", "ammo762", "ammo9", "ammo50", "shells", "frag", "smoke", "fuelcan", "medkit", "vest1", "vest2", "vest3", "helmet1", "helmet2", "helmet3", "ghillie", "flare"])) {
+    if (only.length && !only.includes(kind)) continue;
     const data = await page.evaluate((kind) => {
       const d = window.__dz, T = d.three, gun = d.guns.includes(kind), geo = d.item(kind);
       d.engine.update = () => {};

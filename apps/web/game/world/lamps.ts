@@ -83,7 +83,17 @@ export function hangLamps(map: GameMap, world: World): Lamps {
 
 /** The bulbs only light what moves. Walls, ground and plants have their own, cheaper light from them. */
 const LIGHTS = THREE.ShaderChunk.lights_fragment_begin.replace("#if ( NUM_POINT_LIGHTS > 0 ) && defined( RE_Direct )", "#if 0");
-export const noBulbs = (s: { fragmentShader: string }) => { s.fragmentShader = s.fragmentShader.replace("#include <lights_fragment_begin>", LIGHTS); };
+/** The one light that reaches far across the land: a flare, or the crate of the night. `at.w` is its strength, and nothing is worked out while that is 0. */
+export const beacon = { at: { value: new THREE.Vector4() }, tone: { value: new THREE.Color() }, reach: { value: 1 } };
+const FAR_LIGHT = `
+  if (uBeacon.w > 0.0) {
+    vec3 bv = (viewMatrix*vec4(uBeacon.xyz, 1.0)).xyz + vViewPosition; float br = length(bv), bq = br/uBeaconR;
+    if (bq < 1.0) reflectedLight.directDiffuse += diffuseColor.rgb*uBeaconC*uBeacon.w*max(0.0, 0.12 + 0.88*dot(normal, bv)/max(br, 0.01))*pow(1.0 - bq*bq*bq*bq, 2.0)/(1.0 + 0.11*br);
+  }`;
+export const noBulbs = (s: { fragmentShader: string; uniforms: Record<string, THREE.IUniform> }) => {
+  s.uniforms.uBeacon = beacon.at; s.uniforms.uBeaconC = beacon.tone; s.uniforms.uBeaconR = beacon.reach;
+  s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\nuniform vec4 uBeacon; uniform vec3 uBeaconC; uniform float uBeaconR;").replace("#include <lights_fragment_begin>", LIGHTS + FAR_LIGHT);
+};
 
 type Shader = Parameters<THREE.Material["onBeforeCompile"]>[0];
 /** Lamp light on walls and furniture: each surface knows its lamps, so nothing shines through a wall. */
