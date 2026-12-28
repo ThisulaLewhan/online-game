@@ -4,7 +4,8 @@ import { Canvas, advance, useFrame, useThree } from "@react-three/fiber";
 import { useEffect, useRef, useState } from "react";
 import type { PerspectiveCamera } from "three";
 import { isTouch } from "@/lib/device";
-import { activeQuality, qualitySpec } from "@/stores/settings";
+import { useGame } from "@/stores/game";
+import { activeQuality, qualitySpec, useSettings } from "@/stores/settings";
 import { Engine } from "./engine";
 import { input } from "./systems/input";
 
@@ -38,11 +39,29 @@ function Host({ onFail }: { onFail: (e: unknown) => void }) {
   return null;
 }
 
+/** When the graphics were lost. Phones take them away from a page in the background, or when memory runs short. */
+let losses: number[] = [];
+
 export default function GameCanvas() {
   const [q] = useState(() => qualitySpec(activeQuality()));
   const [touch] = useState(isTouch);
+  const [life, setLife] = useState(0);
   const [failed, setFailed] = useState<string | null>(null);
   const fail = useRef((e: unknown) => { console.error(e); setFailed(e instanceof Error ? e.message : String(e)); });
+  /** Builds everything again. The match goes on meanwhile, and only a device that keeps losing its graphics is asked to reload. */
+  const revive = () => {
+    const now = Date.now(); losses = [...losses.filter((t) => now - t < 300000), now];
+    if (losses.length > 3) { setFailed("The graphics driver reset. Reload to continue."); return; }
+    const go = () => {
+      if (document.visibilityState !== "visible") return;
+      document.removeEventListener("visibilitychange", go);
+      const lower = ({ high: "medium", medium: "low" } as const)[activeQuality() as "high"];
+      // Twice in five minutes: it is asking too much of this device.
+      if (losses.length > 1 && lower) { useGame.getState().toast("Graphics turned down, this device ran out of memory", "bad"); useSettings.getState().set({ quality: lower }); }
+      else setLife((n) => n + 1);
+    };
+    document.addEventListener("visibilitychange", go); go();
+  };
   if (failed) return (
     <div className="absolute inset-0 z-[60] flex flex-col items-start justify-center gap-4 bg-ink p-10">
       <h1 className="font-display text-4xl font-bold uppercase">The map could not load</h1>
@@ -51,9 +70,9 @@ export default function GameCanvas() {
     </div>
   );
   return (
-    <Canvas className="!absolute inset-0" frameloop={touch ? "never" : "always"} dpr={Math.min(q.dpr, window.devicePixelRatio)} gl={{ antialias: q.antialias && !q.post, powerPreference: touch ? "default" : "high-performance", stencil: !q.post }}
+    <Canvas key={life} className="!absolute inset-0" frameloop={touch ? "never" : "always"} dpr={Math.min(q.dpr, window.devicePixelRatio)} gl={{ antialias: q.antialias && !q.post, powerPreference: touch ? "default" : "high-performance", stencil: !q.post }}
       camera={{ fov: 60, near: 0.08, far: q.view * 2, position: [0, 60, 120] }}
-      onCreated={({ gl }) => gl.domElement.addEventListener("webglcontextlost", () => gl.domElement.isConnected && setFailed("The graphics driver reset. Reload to continue."))}
+      onCreated={({ gl }) => gl.domElement.addEventListener("webglcontextlost", () => gl.domElement.isConnected && setTimeout(revive), { once: true })}
       fallback={<p className="p-10">This game needs WebGL 2. Turn on hardware acceleration in your browser settings.</p>}>
       <Host onFail={fail.current} />
     </Canvas>

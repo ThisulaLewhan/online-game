@@ -355,7 +355,8 @@ export class Soldier {
     // Walking always has a foot down, running has moments with none.
     const gait = clamp((speed - 2.4) / 2, 0, 1), low1 = Math.min(1, st) * up;
     const fast = clamp((speed - 4.4) / 2.2, 0, 1), duty = speed < 2.3 ? lerp(0.62, 0.55, clamp((speed - 1.2) / 1.1, 0, 1)) : speed < 4.3 ? lerp(0.55, 0.32, (speed - 2.3) / 2) : lerp(0.32, 0.25, fast);
-    const reach = lerp(lerp(0.74, 0.88, gait), 0.72, low1), cyc = Math.min(speed < 2.4 ? lerp(1.12, 0.82, speed / 2.4) : lerp(lerp(0.82, 0.64, gait), 0.54, fast), reach / Math.max(0.1, speed * duty));
+    // Sideways the steps are shorter and quicker, or the legs would cross.
+    const reach = lerp(lerp(0.74, 0.88, gait), 0.72, low1) * (1 - 0.42 * Math.abs(Math.sin(ride ? 0 : this.legYaw))), cyc = Math.min(speed < 2.4 ? lerp(1.12, 0.82, speed / 2.4) : lerp(lerp(0.82, 0.64, gait), 0.54, fast), reach / Math.max(0.1, speed * duty));
     const before = this.phase;
     if (moving && gnd) this.phase += (dt / cyc) * back;
     if (moving && gnd && Math.floor(before * 2) !== Math.floor(this.phase * 2)) this.onStep?.();
@@ -417,15 +418,18 @@ export class Soldier {
     const long = armed && model!.hold !== "cup", blade = armed ? -(long ? 0.46 : 0.12) * Math.max(this.aim, 0.5) * (1 - this.run * 0.6) * (1 - topple) : 0;
     const curl = sag * 1.1 + buckle * (1 - topple) * 0.3, limp = topple * this.side;
     // The hips turn with the leading leg and drop on the side of the free one; the shoulders turn against them.
-    const face = this.legYaw * (ride ? 1 : 0.62), tuck = air * (1 - Math.min(1, Math.abs(s.vy) / 4));
-    const hipsQ = new Q().copy(E(-this.lean * 0.4 - sag * 0.6 - vault * (1 - hang) * 0.35 - tuck * 0.12, face * 0.9 + blade * 0.25 * idle + amp * up * cosb * lerp(0.1, 0.17, gait), -this.strafe * 0.3 + shift * 2.2 + amp * up * sinb * lerp(this.woman ? 0.075 : 0.05, 0.04, gait) + Math.sin(this.rung * Math.PI * 2) * 0.07 * this.climb));
-    const tw = -amp * cosb * lerp(0.07, 0.17, gait) * (armed ? 0.6 : 1);
+    const face = this.legYaw * (ride ? 1 : 0.55), tw = -amp * cosb * lerp(0.07, 0.17, gait) * (armed ? 0.6 : 1);
+    // The chest looks where the gun does, or follows the legs a little while nothing is aimed at. The hips follow the legs only as far
+    // as a waist can turn from there, and the spine is halfway between the two, so no part of the body is wrung.
+    const chestY = blade * up + (ride ? 0 : this.legYaw * 0.16 * (1 - this.aim)), hipY0 = ride ? face * 0.9 : clamp(face * 0.9, chestY - 0.62, chestY + 0.62);
+    const tuck = air * (1 - Math.min(1, Math.abs(s.vy) / 4));
+    const hipsQ = new Q().copy(E(-this.lean * 0.4 - sag * 0.6 - vault * (1 - hang) * 0.35 - tuck * 0.12, hipY0 + blade * 0.25 * idle + amp * up * cosb * lerp(0.1, 0.17, gait), -this.strafe * 0.3 + shift * 2.2 + amp * up * sinb * lerp(this.woman ? 0.075 : 0.05, 0.04, gait) + Math.sin(this.rung * Math.PI * 2) * 0.07 * this.climb));
     const bend = cr * (1 - knee * 0.55) * (1 - vault) + vault * (1 - hang) * 1.5;
-    const spineQ = new Q().copy(E(-this.lean * 0.9 - bend * 0.38 - this.run * 0.06 - air * 0.1 - tuck * 0.14 - curl + pr * 0.14, this.legYaw * 0.3 + blade * 0.5 * up + tw * 0.4 + limp * 0.15, -this.strafe + tw * pr - shift * 1.4));
+    const spineQ = new Q().copy(E(-this.lean * 0.9 - bend * 0.38 - this.run * 0.06 - air * 0.1 - tuck * 0.14 - curl + pr * 0.14, (ride ? this.legYaw * 0.3 + blade * 0.5 * up : (hipY0 + chestY) / 2) + tw * 0.4 + limp * 0.15, -this.strafe + tw * pr - shift * 1.4));
     if (ride) spineQ.multiply(q2.setFromEuler(eul.set(-ride.lean, 0, 0)));
     const pit = s.pitch * lerp(0.25, 0.55, this.aim) * lerp(1, 0.2, pr);
     // leaning into the gun, and pushed back a little by each shot
-    const chestQ = new Q().copy(E(-this.lean * 1.05 - bend * 0.34 - this.run * 0.08 - air * 0.12 - tuck * 0.14 - this.aim * 0.07 * up + this.kick * 0.045 + pit + breathe - this.heal * 0.12 - curl * 0.8 + pr * 0.24, blade * up + tw + limp * 0.25, -this.strafe * 1.1));
+    const chestQ = new Q().copy(E(-this.lean * 1.05 - bend * 0.34 - this.run * 0.08 - air * 0.12 - tuck * 0.14 - this.aim * 0.07 * up + this.kick * 0.045 + pit + breathe - this.heal * 0.12 - curl * 0.8 + pr * 0.24, chestY + tw + limp * 0.25, -this.strafe * 1.1));
     const spine = new V(0, 0.14, 0).applyQuaternion(hipsQ).add(hips);
     const chest = new V(0, 0.18, 0).applyQuaternion(spineQ).add(spine);
     const at = (x: number, y: number, z: number) => new V(x, y - 1.28, z).applyQuaternion(chestQ).add(chest);
@@ -459,7 +463,8 @@ export class Soldier {
       const d = (along * stride + ahead) * amp, sy = Math.sin(this.legYaw), cy = Math.cos(this.legYaw), py = Math.sin(face), pc = Math.cos(face), right = side > 0 ? 1 : 0;
       const wide = lerp(0.03, 0.055, cr), stag = (1 - amp) * (side > 0 ? 0.13 : -0.1) * (0.6 + cr);
       toe = lerp(toe * amp, right * -1.05, knee); lift = lift * amp + 0.13 * Math.sin(right * 1.05) * knee;
-      const foot = new V(side * (0.1 + wide * (1 - amp * 0.6)) - sy * d, 0.095 + lift, -cy * d + lerp(stag + 0.02, right ? 0.36 : -0.2, knee));
+      // Each foot keeps to its own line along the way it goes, and to its own side of the body.
+      const line = side * (0.1 + wide * (1 - amp * 0.6)), foot = new V(line * (cy + 1.25 * Math.abs(sy)) - sy * d, 0.095 + lift, -cy * d - line * sy * 0.9 + lerp(stag + 0.02, right ? 0.36 : -0.2, knee));
       if (air > 0.02) {
         // Off the ground: one knee drives up with the other leg stretched behind, both tuck at the top, then reach for the ground.
         const r = rise * 0.5 + 0.5, split = lerp(0.45, 1, clamp(Math.abs(this.pace) / 4, 0, 1)), sway = chute ? Math.sin(this.clock * 1.3 + side) * 0.05 : 0;

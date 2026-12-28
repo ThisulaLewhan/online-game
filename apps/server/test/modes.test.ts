@@ -35,11 +35,11 @@ const leave = (all: Bot[]) => Promise.all(all.map((b) => b.room.leave()));
 it.concurrent("only the host changes settings, and only to valid values", async () => {
   const host = await new Bot(REAL, "Host").create({ mode: "survival" }), guest = await new Bot(REAL, "Guest").join(host.state.code);
   const now = () => { const { map, size, mode, duration, target, squad, zombies } = guest.state; return { map, size, mode, duration, target, squad, zombies }; };
-  expect(now()).toEqual({ map: "depot", size: "A", mode: "survival", duration: 10, target: 0, squad: 4, zombies: false });
+  expect(now()).toEqual({ map: "depot", size: "A", mode: "survival", duration: 10, target: 0, squad: 1, zombies: false });
   guest.room.send("settings", { duration: 30 });
   host.room.send("settings", { duration: 7, target: -1, squad: 9, map: "island", size: "L", mode: "constructor" });
   await sleep(200);
-  expect(now()).toEqual({ map: "depot", size: "A", mode: "survival", duration: 10, target: 0, squad: 4, zombies: false });
+  expect(now()).toEqual({ map: "depot", size: "A", mode: "survival", duration: 10, target: 0, squad: 1, zombies: false });
   host.room.send("settings", { duration: 15, target: 30, map: "library" });
   await until(() => guest.state.duration === 15);
   expect(now()).toMatchObject({ target: 30, map: "library" });
@@ -89,6 +89,58 @@ it.concurrent("team deathmatch: balanced teams, no friendly kills, team score wi
   expect(r.teamScores[r.team]).toBe(5);
   expect(r.rows.slice(0, 2).every((x) => x.team === r.team)).toBe(true);
   for (const k of all[0].kills) if (k.killerId) expect(team.get(k.killerId)).not.toBe(team.get(k.victimId));
+  await leave(all);
+}, 200000);
+
+it.concurrent("every arena can be played solo and in small teams", async () => {
+  const modes = ["tdm", "hold", "gungame", "sniper", "survival"] as const;
+  await Promise.all(modes.flatMap((mode) => ([1, 2] as const).map(async (squad) => {
+    const all = await start(4, { mode, squad }), [a] = all, s = a.state, players = [...s.players.values()] as any[];
+    try {
+      expect(s.squad, mode).toBe(squad);
+      // Nobody starts on top of somebody else, and nobody in one team can hurt another.
+      for (const p of players) for (const q of players) if (p !== q) expect(Math.hypot(p.x - q.x, p.z - q.z), `${mode} ${squad}`).toBeGreaterThan(0.5);
+      const sizes = new Map<number, number>(); for (const p of players) sizes.set(p.team, (sizes.get(p.team) ?? 0) + 1);
+      if (squad === 2) expect([...sizes.values()]).toEqual([2, 2]);
+    } finally { await leave(all); }
+  })));
+}, 60000);
+
+it.concurrent("deathmatch: solo players count for themselves, and the best one wins", async () => {
+  const all = await start(3, { mode: "tdm", squad: 1, target: 5 }), r = await fight(all);
+  expect(r).toMatchObject({ mode: "tdm", squad: 1, team: -1, why: "score" }); expect(r.rows[0]).toMatchObject({ id: r.winnerId, score: 5, kills: 5 });
+  // without teams nobody is knocked down first
+  expect(all[0].kills.some((k) => k.down)).toBe(false);
+  await leave(all);
+}, 200000);
+
+it.concurrent("three teams of two: only the team that scores moves ahead, and it wins", async () => {
+  const all = await start(6, { mode: "survival", squad: 2, target: 5 }), team = new Map([...all[0].state.players.values()].map((p: any) => [p.id, p.team]));
+  expect(new Set(team.values()).size).toBe(3);
+  const r = await fight(all); expect(r.teamScores).toHaveLength(5); expect(r.teamScores[r.team]).toBe(5); expect(r.teamScores.filter((n) => n >= 5)).toHaveLength(1);
+  for (const t of [0, 1, 2]) expect(r.teamScores[t]).toBe(r.rows.filter((x) => x.team === t).reduce((n, x) => n + x.score, 0));
+  for (const k of all[0].kills) if (k.killerId) expect(team.get(k.killerId)).not.toBe(team.get(k.victimId));
+  await leave(all);
+}, 200000);
+
+it.concurrent("hold the zone, solo: the one who stands in it alone wins points and the others lose them", async () => {
+  const all = await start(3, { mode: "hold", squad: 1, target: 50 }), [a, b] = all, h = () => a.state.hold, slot = a.me.slot;
+  const put = (p: Bot, x: number, z: number) => p.test({ at: [x, h().y + 0.2, z], state: { hp: 250 } });
+  b.test({ state: { score: 9 } }); await until(() => b.me.score === 9);
+  const stay = setInterval(() => { put(a, h().x, h().z); all.forEach((q) => q.input(0, 0)); }, 100);
+  try {
+    await until(() => h().team === slot, 4000, "held by one player"); await until(() => a.me.score >= 3, 6000, "points");
+    expect(b.me.score).toBeLessThanOrEqual(7);
+    a.test({ state: { score: 49 } }); await until(() => a.results.length, 6000, "the win");
+  } finally { clearInterval(stay); }
+  expect(a.results[0]).toMatchObject({ mode: "hold", team: -1, winner: "P0", why: "score", goal: 50 });
+  await leave(all);
+}, 40000);
+
+it.concurrent("gun game in teams: the first player to finish the list wins for the team", async () => {
+  const all = await start(4, { mode: "gungame", squad: 2 }), last = LADDER.length - 1;
+  await until(() => { for (const b of all) if (b.me.score < last) b.test({ state: { score: last }, inv: { slots: [{ w: LADDER.at(-1), mag: 5 }, null], active: 0 } }); return all.every((b) => b.me.score === last); }, 9000);
+  const r = await fight(all); expect(r.rows.find((x) => x.score === LADDER.length)!.team).toBe(r.team); expect(r.teamScores[r.team]).toBe(LADDER.length);
   await leave(all);
 }, 200000);
 

@@ -95,14 +95,14 @@ export const ZoneState = schema({
   until: t.float64().default(0),
 }, "ZoneState");
 
-/** The spot both teams fight over in Hold the zone. */
+/** The spot everybody fights over in Hold the zone. */
 export const HoldState = schema({
   x: t.float32().default(0), y: t.float32().default(0), z: t.float32().default(0),
   /** 0 when the mode has none */
   r: t.float32().default(0),
-  /** team that holds it, or -1 */
+  /** side that holds it, see `sideOf`, or -1 */
   team: t.int8().default(-1),
-  /** both teams are on it, so nobody scores */
+  /** more than one side is on it, so nobody scores */
   fight: t.boolean().default(false),
   /** points it still gives before the next spot opens */
   left: t.uint8().default(0),
@@ -141,8 +141,8 @@ export const RoomState = schema({
   startAt: t.float64().default(0),
   /** room time when the timer runs out, 0 without one */
   endAt: t.float64().default(0),
-  teamA: t.uint16().default(0),
-  teamB: t.uint16().default(0),
+  /** points of every team */
+  scores: t.array("uint16"),
   alive: t.uint8().default(0),
   zone: ZoneState,
   hold: HoldState,

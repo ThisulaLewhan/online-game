@@ -173,11 +173,12 @@ export function makeHoldMark() {
   const group = new THREE.Group(); group.add(ring, flag); group.visible = false;
   return {
     group,
-    update(h: NetState["hold"] | null, cam: THREE.Camera) {
+    /** `by` is the colour of whoever holds it */
+    update(h: NetState["hold"] | null, by: string | null, cam: THREE.Camera) {
       group.visible = !!h && h.r > 0;
       if (!h || !group.visible) return;
       group.position.set(h.x, h.y, h.z); ring.scale.set(h.r, 1, h.r);
-      color.value.set(h.fight ? "#ffffff" : h.team === 0 ? "#d9813a" : h.team === 1 ? "#6f9fc2" : "#e9e6da");
+      color.value.set(h.fight ? "#ffffff" : by ?? "#e9e6da");
       flag.position.y = 4.2; flag.quaternion.copy(cam.quaternion);
       flag.scale.setScalar(Math.max(1, cam.position.distanceTo(group.position) / 26));
     },

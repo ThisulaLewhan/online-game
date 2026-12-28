@@ -1,5 +1,5 @@
 import { BTN, MODES, clamp, type DropWhat } from "@dropzone/shared";
-import { enterGameView, isTouch } from "@/lib/device";
+import { enterGameView, isTouch, keepTouch } from "@/lib/device";
 import { useGame } from "@/stores/game";
 import { useSettings } from "@/stores/settings";
 
@@ -161,7 +161,7 @@ class Input {
   /** Touch play needs no permission from the browser, so a match can hand over control the moment it starts. */
   engageTouch() {
     if (!isTouch()) return;
-    this.touch = this.locked = true;
+    this.touch = this.locked = true; keepTouch(true);
     useGame.getState().set({ paused: false });
   }
   /** Opens the in-match menu on touch devices; Escape does this on desktop. */
@@ -172,7 +172,7 @@ class Input {
   }
   /** Gives control back to the page, however it was taken. */
   unlock() {
-    this.mapping = false;
+    this.mapping = false; keepTouch(false);
     if (this.touch || this.loose) { this.touch = this.locked = false; this.settle(false); this.release(); }
     document.exitPointerLock?.();
   }

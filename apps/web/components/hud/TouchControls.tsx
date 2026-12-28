@@ -19,6 +19,14 @@ const DIRS = [BTN.FWD, BTN.FWD | BTN.RIGHT, BTN.RIGHT, BTN.BACK | BTN.RIGHT, BTN
 const MOVE = BTN.FWD | BTN.BACK | BTN.LEFT | BTN.RIGHT | BTN.SPRINT;
 const setMove = (bits: number) => { input.touchButtons = (input.touchButtons & ~MOVE) | bits; };
 
+/** Keeps a finger's events coming to one control. The finger may already be gone again, which the browser answers with an error. */
+const hold = (e: PointerEvent) => { try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* it lifted before this ran */ } };
+/** Whether the finger that owns a control is really still on it. Phones now and then take one away without a word. */
+const holds = (e: PointerEvent, id: number) => id !== e.pointerId && e.currentTarget.hasPointerCapture(id);
+/** Lets go of every control. Called once no finger is left on the glass, for those that never heard about it. */
+const loose = new Set<() => void>();
+const useLoose = (free: () => void) => { const f = useRef(free); useEffect(() => { f.current = free; }); useEffect(() => { const g = () => f.current(); loose.add(g); return () => { loose.delete(g); }; }, []); };
+
 const buzz = () => { if (useSettings.getState().haptics) navigator.vibrate?.(8); };
 
 /** The usable part of the screen and the player's layout made to fit it. Follows rotation and browser bars. */
@@ -36,8 +44,9 @@ export function useFrame(probe: React.RefObject<HTMLDivElement | null>) {
 /** Drag to turn the camera. One finger owns the drag until it lifts. */
 function useLook() {
   const at = useRef<{ id: number; x: number; y: number } | null>(null);
+  useLoose(() => { at.current = null; });
   return {
-    down: (e: PointerEvent) => { e.currentTarget.setPointerCapture(e.pointerId); at.current ??= { id: e.pointerId, x: e.clientX, y: e.clientY }; },
+    down: (e: PointerEvent) => { hold(e); if (!at.current || !holds(e, at.current.id)) at.current = { id: e.pointerId, x: e.clientX, y: e.clientY }; },
     move: (e: PointerEvent) => {
       const a = at.current;
       if (a?.id !== e.pointerId) return;
@@ -63,6 +72,8 @@ export const spot = (id: ControlId, v: Place): CSSProperties => {
 function Stick({ v }: { v: Place }) {
   const base = useRef<HTMLDivElement>(null), knob = useRef<HTMLDivElement>(null), lock = useRef<HTMLDivElement>(null);
   const at = useRef<{ id: number; x: number; y: number; latch: boolean } | null>(null);
+  /** the thumb that was steering when something else put the stick to rest */
+  const paused = useRef<{ id: number; x: number; y: number } | null>(null);
   const reach = v.size * REACH, half = v.size / 2, edge = v.side === "l" ? "left" : "right";
   const rest = { left: "auto", right: "auto", top: "auto", [edge]: `calc(var(--s${v.side}) + ${v.x - half}px)`, bottom: `calc(var(--lift) + ${v.y - half}px)` };
   const draw = (x: number, y: number, run: boolean, latch: boolean) => {
@@ -70,23 +81,30 @@ function Stick({ v }: { v: Place }) {
     knob.current!.style.background = run ? "rgb(217 129 58 / 0.85)" : "";
     lock.current!.style.opacity = latch ? "1" : run ? "0.75" : "0";
   };
-  const drop = () => { at.current = null; Object.assign(base.current!.style, rest); setMove(0); draw(0, 0, false, false); };
+  const drop = () => { paused.current = at.current; at.current = null; Object.assign(base.current!.style, rest); setMove(0); draw(0, 0, false, false); };
   const calm = useRef(drop);
   useEffect(() => { calm.current = drop; });
+  useLoose(() => { if (at.current) drop(); paused.current = null; });
   // The menu, a notification, death or a vehicle can all interrupt a run: the drawn stick and the movement always stop together.
   useEffect(() => { input.onRest = () => calm.current(); return () => { input.onRest = null; input.auto = false; setMove(0); }; }, []);
   const down = (e: PointerEvent<HTMLDivElement>) => {
     // A thumb the browser lost track of must not block the next one.
-    if (at.current && e.currentTarget.hasPointerCapture(at.current.id)) return;
+    if (at.current && holds(e, at.current.id)) return;
     input.auto = false;
-    e.currentTarget.setPointerCapture(e.pointerId);
+    hold(e);
     const r = e.currentTarget.getBoundingClientRect(), m = reach + 14;
-    const x = Math.min(window.innerWidth - m, Math.max(m, e.clientX)), y = Math.min(r.bottom - m, e.clientY);
-    at.current = { id: e.pointerId, x, y, latch: false };
-    Object.assign(base.current!.style, { left: `${x - r.left - half}px`, top: `${y - r.top - half}px`, right: "auto", bottom: "auto" });
+    grip(e, Math.min(window.innerWidth - m, Math.max(m, e.clientX)), Math.min(r.bottom - m, e.clientY));
     setMove(0); move(e);
   };
+  const grip = (e: PointerEvent, x: number, y: number) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    at.current = { id: e.pointerId, x, y, latch: false }; paused.current = null;
+    Object.assign(base.current!.style, { left: `${x - r.left - half}px`, top: `${y - r.top - half}px`, right: "auto", bottom: "auto" });
+  };
   const move = (e: PointerEvent) => {
+    // Still on the glass after an interruption: it steers on from where it was, without having to lift first.
+    const p = paused.current;
+    if (!at.current && p?.id === e.pointerId && input.locked && !input.auto && e.currentTarget.hasPointerCapture(e.pointerId)) grip(e, p.x, p.y);
     const a = at.current;
     if (a?.id !== e.pointerId) return;
     const dx = e.clientX - a.x, dy = e.clientY - a.y, d = Math.hypot(dx, dy) / reach;
@@ -101,8 +119,9 @@ function Stick({ v }: { v: Place }) {
   };
   const up = (e: PointerEvent) => {
     const a = at.current;
+    if (paused.current?.id === e.pointerId) paused.current = null;
     if (a?.id !== e.pointerId) return;
-    drop();
+    drop(); paused.current = null;
     // Only a thumb that was lifted on purpose locks the run, not one the system took away.
     if (a.latch && e.type === "pointerup") { input.auto = true; setMove(BTN.FWD | BTN.SPRINT); draw(0, -reach, true, true); }
   };
@@ -121,12 +140,14 @@ function Pad({ id, v, label, text, icon, active, look, onDown, onUp }: {
   id: ControlId; v: Place; label: string; /** shown in place of the icon */ text?: string; /** another picture than the usual one */ icon?: IconId; active?: boolean; /** dragging from here also turns the view */ look?: boolean; onDown: () => void; onUp?: () => void;
 }) {
   const l = useLook(), held = useRef<number | null>(null);
+  const free = () => { if (held.current !== null) { held.current = null; onUp?.(); } };
+  useLoose(free);
   const up = (e: PointerEvent) => { l.up(e); if (held.current === e.pointerId) { held.current = null; onUp?.(); } };
   // A control that disappears mid-press (death, menu) must not stay pressed.
   useEffect(() => () => { if (held.current !== null) onUp?.(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div role="button" aria-label={label} aria-pressed={active} className={`touch-pad ${active ? "touch-pad-on" : ""} ${id === "fire" ? "touch-pad-big" : ""}`} style={spot(id, v)}
-      onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); if (held.current !== null) return; held.current = e.pointerId; if (look) l.down(e); buzz(); onDown(); }}
+      onPointerDown={(e) => { hold(e); if (held.current !== null) { if (holds(e, held.current)) return; free(); } held.current = e.pointerId; if (look) l.down(e); buzz(); onDown(); }}
       onPointerMove={look ? l.move : undefined} onPointerUp={up} onPointerCancel={up} onLostPointerCapture={up}>
       <Face id={id} size={v.size} text={text} icon={icon} />
     </div>
@@ -161,13 +182,22 @@ export default function TouchControls({ alive, playing }: { alive: boolean; play
     el.addEventListener("touchstart", stop, { passive: false });
     document.addEventListener("touchmove", move, { passive: false });
     document.addEventListener("gesturestart", stop, { passive: false });
-    // The back gesture opens the menu instead of throwing the player out of the match.
-    const back = () => { window.history.pushState(null, "", window.location.href); input.pauseTouch(); };
+    // The back gesture opens the menu instead of throwing the player out of the match. A thumb that lands on the very
+    // edge of the glass, down where the controls are, looks like that gesture to the phone but only wanted to play.
+    let edge = -1e9, fingers = 0;
+    const back = () => { window.history.pushState(null, "", window.location.href); if (performance.now() - edge > 1200) input.pauseTouch(); };
+    const count = (e: TouchEvent) => {
+      fingers = e.touches.length;
+      if (e.type === "touchstart") { for (const t of e.changedTouches) if (Math.min(t.clientX, window.innerWidth - t.clientX) < 36 && t.clientY > window.innerHeight * 0.4) edge = performance.now(); }
+      else if (!fingers) setTimeout(() => { if (!fingers) for (const f of loose) f(); }, 80);
+    };
+    const watched = ["touchstart", "touchend", "touchcancel"] as const;
+    for (const k of watched) document.addEventListener(k, count, { capture: true, passive: true });
     window.history.pushState(null, "", window.location.href);
     window.addEventListener("popstate", back);
     return () => {
       el.removeEventListener("touchstart", stop); document.removeEventListener("touchmove", move); document.removeEventListener("gesturestart", stop);
-      window.removeEventListener("popstate", back);
+      window.removeEventListener("popstate", back); for (const k of watched) document.removeEventListener(k, count, { capture: true });
       input.touchButtons = 0; input.fire = input.touchSteady = false;
     };
   }, []);
@@ -208,7 +238,7 @@ function UseStrip({ l }: { l: Layout }) {
 const TRAVEL = 21;
 function ZoomRing({ v }: { v: Place }) {
   const at = useRef<{ id: number; y: number; from: number; moved: boolean } | null>(null), [mark, setMark] = useState(dial.to), [held, setHeld] = useState(false), top = DIAL[DIAL.length - 1];
-  const down = (e: PointerEvent<HTMLButtonElement>) => { e.currentTarget.setPointerCapture(e.pointerId); at.current = { id: e.pointerId, y: e.clientY, from: dial.to, moved: false }; setHeld(true); buzz(); };
+  const down = (e: PointerEvent<HTMLButtonElement>) => { hold(e); at.current = { id: e.pointerId, y: e.clientY, from: dial.to, moved: false }; setHeld(true); buzz(); };
   const move = (e: PointerEvent) => {
     const a = at.current; if (a?.id !== e.pointerId) return;
     const dy = a.y - e.clientY; if (Math.abs(dy) > 7) a.moved = true;

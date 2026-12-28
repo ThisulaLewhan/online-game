@@ -19,7 +19,7 @@ export default function HowToPlay() {
       <dl className="mb-8">
         {Object.values(MODES).map((m) => <div key={m.id} className="grid gap-x-6 border-b border-steel py-2 text-lg leading-snug sm:grid-cols-[11rem_1fr]"><dt className="font-display font-semibold">{m.name}</dt><dd className="text-ash">{m.summary}</dd></div>)}
       </dl>
-      <p className="-mt-4 mb-8 text-lg leading-snug text-ash">In every mode except Classic royale you come back {RESPAWN_S} seconds after a death, and your health returns by itself once nobody has hit you for a while. In Classic royale the host decides how large the teams are, from solo to two big teams.</p>
+      <p className="-mt-4 mb-8 text-lg leading-snug text-ash">In every mode except Classic royale you come back {RESPAWN_S} seconds after a death, and your health returns by itself once nobody has hit you for a while. In every mode the host decides how large the teams are: solo, duo, trio, squad or two big teams. Classic royale can also be played as one team: everybody together against the zone and, if you like, the zombies. You win if somebody is still alive when the final circle closes.</p>
       <h2 className="mb-2 font-display text-2xl font-bold uppercase">Surviving a zombie night</h2>
       <p className="text-lg leading-snug text-ash">{ZOMBIE_HOURS} on the extra large island, if the host switches them on.</p>
       <ZombieKinds />

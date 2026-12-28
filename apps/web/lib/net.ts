@@ -21,6 +21,10 @@ function serverUrl(raw: string | undefined) {
   return local;
 }
 export const SERVER_URL = serverUrl(process.env.NEXT_PUBLIC_GAME_SERVER_URL);
+/** The server answers a ping every two seconds. This long without a word means the connection is gone. */
+const SILENCE_MS = 7000;
+/** The close code after which the library connects again by itself (CloseCode.MAY_TRY_RECONNECT). */
+const TRY_AGAIN = 4010;
 const TOKEN_KEY = "dropzone-session";
 
 /** The parts of the synced state the client reads. Mirrors apps/server/src/schemas/state.ts. */
@@ -41,7 +45,7 @@ export interface NetVehicle { kind: VehicleKind; x: number; y: number; z: number
 export interface NetSmoke { x: number; y: number; z: number; at: number }
 export interface NetLoot { kind: string; n: number; x: number; y: number; z: number }
 export interface NetState extends MatchSettings {
-  code: string; phase: LobbyInfo["phase"]; endAt: number; teamA: number; teamB: number; hostId: string; time: number; startAt: number; alive: number;
+  code: string; phase: LobbyInfo["phase"]; endAt: number; /** points of every team */ scores: number[]; hostId: string; time: number; startAt: number; alive: number;
   zone: { x: number; z: number; r: number; nx: number; nz: number; nr: number; stage: number; shrinking: boolean; until: number };
   hold: { x: number; y: number; z: number; r: number; team: number; fight: boolean; left: number };
   flight: Flight;
@@ -103,11 +107,17 @@ class Net {
   }
   private lobbyKey = "";
   private pinger: ReturnType<typeof setInterval> | null = null;
+  /** when the server was last heard, and when that was last looked at */
+  private heard = 0; private looked = 0;
 
   get state(): NetState | null { return this.room ? (this.room.state as unknown as NetState) : null; }
   get id() { return this.room?.sessionId ?? ""; }
   get isHost() { return !!this.room && this.state?.hostId === this.id; }
-  send(type: string, payload?: unknown) { this.room?.send(type, payload as any); }
+  /**
+   * What cannot be sent now is dropped. The library would keep it and send it after a reconnect, and old inputs with their high
+   * numbers would make the server ignore every new one, whose numbers start over.
+   */
+  send(type: string, payload?: unknown) { if (this.room?.connection.isOpen) this.room.send(type, payload as any); }
 
   /**
    * Wakes a sleeping server, and finds out early when it runs an older release than the page. The two are deployed
@@ -212,9 +222,9 @@ class Net {
     save();
     const ev = () => this.events;
     room.reconnection.minUptime = 1000;
-    room.reconnection.maxRetries = 12;
+    room.reconnection.maxRetries = 15;
     room.reconnection.maxDelay = 4000;
-    room.onStateChange(() => { this.syncLobby(); if (this.state) ev()?.state(this.state); });
+    room.onStateChange(() => { this.heard = performance.now(); this.syncLobby(); if (this.state) ev()?.state(this.state); });
     room.onMessage("ack", (m: AckMsg) => ev()?.ack(m));
     room.onMessage("inv", (m: InvMsg) => ev()?.inv(m));
     room.onMessage("shot", (m: ShotMsg) => ev()?.shot(m));
@@ -233,9 +243,9 @@ class Net {
     room.onMessage("dead", (m: Uint8Array) => ev()?.hear(m));
     room.onMessage("emote", ([id, k]: [string, number]) => ev()?.emote(id, k));
     room.onMessage("notice", (t: string) => useGame.getState().toast(t, "bad"));
-    room.onMessage("pong", (t: number) => { this.ping = Math.round(performance.now() - t); });
+    room.onMessage("pong", (t: number) => { this.heard = performance.now(); this.ping = Math.round(performance.now() - t); });
     room.onDrop(() => useGame.getState().set({ link: "dropped" }));
-    room.onReconnect(() => { save(); ev()?.reset(); useGame.getState().set({ link: "ok" }); });
+    room.onReconnect(() => { room.reconnection.enqueuedMessages = []; this.heard = performance.now(); save(); ev()?.reset(); useGame.getState().set({ link: "ok" }); });
     room.onLeave((code) => {
       if (this.room !== room) return;
       this.clear();
@@ -245,7 +255,17 @@ class Net {
         error: code === LEAVE_KICKED ? "The host removed you from the room." : code === LEAVE_MOVED ? "You are playing this match in another window now." : "You lost connection to the room.",
       });
     });
-    this.pinger = setInterval(() => room.connection.isOpen && room.send("ping", performance.now()), 2000);
+    this.heard = this.looked = performance.now();
+    this.pinger = setInterval(() => {
+      const now = performance.now();
+      // The page itself was asleep or busy: give the server a moment to be heard first.
+      if (now - this.looked > 4000) this.heard = Math.max(this.heard, now - 3500);
+      this.looked = now;
+      if (!room.connection.isOpen) return;
+      // A phone that changes networks keeps a dead connection open for minutes. Nobody answers on it, so a new one is made.
+      if (now - this.heard > SILENCE_MS) { this.heard = now; room.connection.close(TRY_AGAIN); return; }
+      room.send("ping", now);
+    }, 2000);
     this.syncLobby();
   }
 

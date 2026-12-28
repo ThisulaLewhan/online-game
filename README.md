@@ -21,16 +21,16 @@ Open http://localhost:3000. The game server runs on port 2567.
 
 ## Game modes
 
-The host picks the mode and its rules in the lobby. The server checks and applies them.
+The host picks the mode and its rules in the lobby. The server checks and applies them. Every mode can be played solo, as duo, trio or squad, or in two teams of any size.
 
 | Mode | Maps | Wins | Ends |
 | --- | --- | --- | --- |
-| Classic royale | The five islands | Last team standing. The host picks the team size: solo, duo, trio, squad, or two teams of any size. Teammates can revive each other | Last team. The zone closes over 15, 20 or 25 minutes, on the extra large map over 20, 25 or 30 |
-| Team deathmatch | Freight Yard, Temple Ruins | Higher team score. Each team has a base, and everyone chooses their weapons | Timer or team kill target |
-| Hold the zone | Market Town, Temple Ruins | First team to the point target. Every second a team holds the zone alone, it wins a point and the other team loses one. After 25 points the zone moves | Point target, no clock |
-| Gun game | Old Library, Freight Yard | First to get a kill with every one of the 13 guns on the list | List finished, optional timer |
+| Classic royale | The five islands | Last team standing. With One team everybody plays together against the zone and the zombies, and wins if somebody is alive when the final circle closes. Teammates can revive each other | Last team. The zone closes over 15, 20 or 25 minutes, on the extra large map over 20, 25 or 30 |
+| Team deathmatch | Freight Yard, Temple Ruins | Higher score. Everyone chooses their weapons. Two teams have a base each, smaller teams and solo players start anywhere | Timer or team kill target |
+| Hold the zone | Market Town, Temple Ruins | First side to the point target. Every second a side holds the zone alone, it wins a point and the others lose one. After 25 points the zone moves | Point target, no clock |
+| Gun game | Old Library, Freight Yard | First to get a kill with every one of the 13 guns on the list, for their team too if they have one | List finished, optional timer |
 | Snipers only | Dry Gulch, Market Town | Most kills | Timer or kill target |
-| Survival | Freight Yard, Old Library, Temple Ruins | Everyone for themselves, with a new gun after every death. Most kills | Timer or kill target |
+| Survival | Freight Yard, Old Library, Temple Ruins | A new gun after every death. Most kills | Timer or kill target |
 
 Any mode can be started alone. Everywhere except in Classic royale a player comes back 4 seconds after a death, with a short protection that ends when they shoot, and health returns by itself 6 seconds after the last hit. A tie on kills goes to fewer deaths, then more damage. If those match too, it is a draw.
 

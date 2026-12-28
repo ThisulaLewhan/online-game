@@ -1,9 +1,14 @@
 import { useSyncExternalStore } from "react";
 
-/** True when a finger is the main pointer: phones and tablets, not laptops that happen to have a touchscreen. */
-let coarse: MediaQueryList | null = null;
-const query = () => (coarse ??= window.matchMedia("(hover: none) and (pointer: coarse)"));
-export const isTouch = () => typeof window !== "undefined" && query().matches;
+/**
+ * True when a finger is the main pointer: phones and tablets, not laptops that happen to have a touchscreen.
+ * Whether it can hover is not asked, since a number of phones say yes to that.
+ */
+let coarse: MediaQueryList | null = null, playing = false;
+const query = () => (coarse ??= window.matchMedia("(pointer: coarse)"));
+export const isTouch = () => typeof window !== "undefined" && (playing || query().matches);
+/** A match that began with touch controls keeps them, even if a pen or a mouse turns up in the middle of it. */
+export const keepTouch = (on: boolean) => { playing = on; };
 
 const watch = (mq: () => MediaQueryList) => (cb: () => void) => { const m = mq(); m.addEventListener("change", cb); return () => m.removeEventListener("change", cb); };
 const watchTouch = watch(query);

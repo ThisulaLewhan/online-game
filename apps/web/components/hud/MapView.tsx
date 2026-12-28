@@ -9,7 +9,7 @@ import { net } from "@/lib/net";
 import { useGame } from "@/stores/game";
 import { mateColor } from "@/lib/mates";
 import { numberOf, setPin } from "@/game/systems/pins";
-import { TEAM_COLORS } from "../screens/MatchSetup";
+import { holderOf, roster } from "@/lib/sides";
 import { SEA, mapImage } from "./mapImage";
 
 /** Middle of the full map in metres, and how far it is zoomed in. */
@@ -60,7 +60,7 @@ export default function MapView({ size, span, follow, look, className = "" }: { 
       }
       const h = s.hold;
       if (h?.r > 0) {
-        const col = h.fight ? "#fff" : h.team >= 0 ? TEAM_COLORS[h.team] : "#e9e6da";
+        const col = h.fight ? "#fff" : holderOf(roster(s), h.team, net.id)?.color ?? "#e9e6da";
         // Off the edge of the small map it stays on the rim, so there is always a direction to go.
         const lim = S / 2 - 9 * dpr, hx = clamp(px(h.x), S / 2 - lim, S / 2 + lim), hz = clamp(pz(h.z), S / 2 - lim, S / 2 + lim);
         c.beginPath(); c.arc(px(h.x), pz(h.z), h.r * k, 0, 7); c.globalAlpha = 0.45; c.fillStyle = col; c.fill(); c.globalAlpha = 1; c.lineWidth = 2 * dpr; c.strokeStyle = col; c.stroke();

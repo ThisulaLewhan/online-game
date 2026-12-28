@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import {
-  LADDER, MAPS, MAP_SIZES, MODES, RESPAWN_S, SQUADS, SQUAD_NAMES, aboutMap, acrossOf, durationsOf, hasNight, mapsOf, mergeSettings, rulesOf, sidesLabel, sizesOf, targetsOf,
+  LADDER, MAPS, MAP_SIZES, MODES, RESPAWN_S, SQUAD_NAMES, aboutMap, acrossOf, durationsOf, hasNight, mapsOf, mergeSettings, rulesOf, squadsOf, sizesOf, targetsOf,
   type GameModeId, type MatchSettings, type RoyaleSize,
 } from "@dropzone/shared";
 import { sfx } from "@/game/audio";
@@ -14,11 +14,11 @@ import { Facts, ModeImage, targetLabel } from "./MatchSetup";
 
 /** The limits of a match in a few words. */
 export function brief(s: MatchSettings) {
-  const m = MODES[s.mode], out: string[] = m.royale ? [SQUAD_NAMES[s.squad]] : [];
+  const m = MODES[s.mode], out: string[] = [SQUAD_NAMES[s.squad]];
   if (s.duration) out.push(`${s.duration} min`);
   if (s.zombies) out.push("zombies");
   if (!m.royale && m.hasTarget && s.target) out.push(s.mode === "hold" ? `first to ${s.target} points` : `first to ${s.target}`);
-  return out.join(", ") || sidesLabel(m);
+  return out.join(", ");
 }
 
 /** What the next match is, as one thing to press. Used in the lobby and when making a room. */
@@ -29,7 +29,7 @@ export function MatchCard({ s, onClick, canEdit }: { s: MatchSettings; onClick: 
       className="relative flex w-full items-stretch overflow-hidden border border-line bg-coal/95 text-left hover:border-ash active:bg-steel">
       <span className="relative w-[24%] shrink-0"><ModeImage id={s.mode} className="absolute inset-0 size-full" /></span>
       <span className="min-w-0 flex-1 py-2 pl-2.5 pr-1.5 desk:py-3 desk:pl-4">
-        <b className="block truncate font-display text-xl font-bold leading-tight desk:text-2xl desk:leading-tight" data-testid="mode-name">{MODES[s.mode].name}</b>
+        <b className="block truncate font-display text-xl font-bold leading-tight desk:text-2xl desk:leading-tight" data-testid="mode-name">{rulesOf(s).name}</b>
         <span className="block truncate leading-tight">{MAPS[s.map].name}{s.size !== "A" && `, ${MAP_SIZES[s.size].name.toLowerCase()}`}</span>
         <span className="block truncate text-sm leading-tight text-ash desk:text-base desk:leading-tight">{loading ? `Loading map, ${Math.round(loaded * 100)}%` : brief(s)}</span>
       </span>
@@ -65,7 +65,7 @@ function Rule<T extends string | number>({ label, value, options, onChange }: { 
       <span className="flex min-w-0 flex-1 gap-1.5">
         {options.map((o) => (
           <button key={o.id} type="button" role="radio" aria-checked={o.id === value} onClick={() => { sfx.ui(); onChange(o.id); }}
-            className={`h-11 min-w-0 flex-1 font-display text-lg font-semibold leading-none ${o.id === value ? "bg-ember text-[#1a130b]" : "bg-steel hover:bg-line active:bg-line"}`}>{o.name}</button>
+            className={`h-11 min-w-0 flex-1 font-display font-semibold leading-none ${options.length > 5 ? "text-lg touch:text-[15px] tall:text-[13px]" : "text-lg"} ${o.id === value ? "bg-ember text-[#1a130b]" : "bg-steel hover:bg-line active:bg-line"}`}>{o.name}</button>
         ))}
       </span>
     </div>
@@ -73,6 +73,8 @@ function Rule<T extends string | number>({ label, value, options, onChange }: { 
 }
 
 type Tab = "mode" | "map";
+/** Every mode in a few words, under its name. */
+const NOTES: Record<GameModeId, string> = { classic: "Last team standing", tdm: "Choose your guns", hold: "Keep the marked spot", gungame: "A new gun for every kill", sniper: "Sniper rifles only", survival: "A new gun every life" };
 const num = (list: readonly number[], none = "None") => list.map((id) => ({ id, name: id ? String(id) : none }));
 
 /** Mode with its rules, and map, on a screen of their own. Nothing changes for the room until it is confirmed. */
@@ -119,11 +121,11 @@ export default function MatchPicker({ value, canEdit, onDone, onClose }: { value
         ) : tab === "mode" ? (
           <div className="space-y-3">
             <div role="radiogroup" aria-label="Game mode" className="grid grid-cols-3 gap-2 tall:grid-cols-2 desk:gap-3">
-              {(Object.keys(MODES) as GameModeId[]).map((id) => <Tile key={id} testid={`mode-${id}`} on={id === s.mode} name={MODES[id].name} note={MODES[id].royale ? "Solo, duo or squad" : sidesLabel(MODES[id])} onPick={() => id !== s.mode && set({ mode: id })}><ModeImage id={id} className="aspect-[2/1] w-full desk:aspect-[5/2]" /></Tile>)}
+              {(Object.keys(MODES) as GameModeId[]).map((id) => <Tile key={id} testid={`mode-${id}`} on={id === s.mode} name={MODES[id].name} note={NOTES[id]} onPick={() => id !== s.mode && set({ mode: id })}><ModeImage id={id} className="aspect-[2/1] w-full desk:aspect-[5/2]" /></Tile>)}
             </div>
-            <p className="leading-snug desk:text-lg" data-testid="mode-about">{m.summary}</p>
+            <p className="leading-snug desk:text-lg" data-testid="mode-about">{rulesOf(s).summary}</p>
             <section aria-label="Rules" className="border-t border-steel" data-testid="rules">
-              {m.royale && <Rule<number> label="Team size" value={s.squad} options={SQUADS.map((id) => ({ id, name: SQUAD_NAMES[id] }))} onChange={(squad) => set({ squad })} />}
+              <Rule<number> label="Team size" value={s.squad} options={squadsOf(s.mode).map((id) => ({ id, name: SQUAD_NAMES[id] }))} onChange={(squad) => set({ squad })} />
               {durationsOf(s.mode, s.size).length > 1 && <Rule label="Match length in minutes" value={s.duration} options={num(durationsOf(s.mode, s.size))} onChange={(duration) => set({ duration })} />}
               {hasNight(s) && <Rule<number> label="Zombies at night" value={Number(s.zombies)} options={[{ id: 0, name: "Off" }, { id: 1, name: "On" }]} onChange={(v) => set({ zombies: !!v })} />}
               {s.zombies && <p className="py-2 leading-snug text-ash">From 8 PM to 4 AM zombies rise one by one all over the map and wander alone. They hear running from 40 m and walking from 18 m, but not somebody who crouches or lies down. They climb roofs and towers, and six of them can break a door down. More bullets lie about. The sunrise kills them.</p>}

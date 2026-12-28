@@ -1,12 +1,12 @@
 import type { ChildProcess } from "node:child_process";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { WEAPONS } from "@dropzone/shared";
+import { ONE_TEAM, WEAPONS, getWorld } from "@dropzone/shared";
 import { Bot, sleep, startServer, until } from "./harness";
 
-const FAST = "http://localhost:2602", REAL = "http://localhost:2603";
-let fast: ChildProcess, real: ChildProcess;
-beforeAll(async () => { [fast, real] = await Promise.all([startServer(2602, { DROPZONE_TIME_SCALE: "0.03" }), startServer(2603, { DROPZONE_TEST: "1" })]); }, 20000);
-afterAll(() => { fast.kill(); real.kill(); });
+const FAST = "http://localhost:2602", REAL = "http://localhost:2603", CREW = "http://localhost:2604";
+let fast: ChildProcess, real: ChildProcess, crew: ChildProcess;
+beforeAll(async () => { [fast, real, crew] = await Promise.all([startServer(2602, { DROPZONE_TIME_SCALE: "0.03" }), startServer(2603, { DROPZONE_TEST: "1" }), startServer(2604, { DROPZONE_TEST: "1", DROPZONE_TIME_SCALE: "0.02" })]); }, 20000);
+afterAll(() => { fast.kill(); real.kill(); crew.kill(); });
 
 async function lobby(url: string, n: number, mode: string, more: object = {}) {
   const host = await new Bot(url, "P0").create({ mode, ...more });
@@ -96,3 +96,27 @@ it.concurrent("shows the first safe zone only after a while", async () => {
   expect([z.x, z.z, z.r]).toEqual(first); expect(Math.hypot(z.nx - z.x, z.nz - z.z) + z.nr).toBeLessThanOrEqual(z.r + 0.01);
   await a.room.leave();
 }, 45000);
+
+it.concurrent("four friends in one team play a zombie royale together and win by lasting until the final circle", async () => {
+  const all = await lobby(CREW, 4, "classic", { squad: ONE_TEAM, map: "island", size: "XL", zombies: true }), [a, b] = all, w = getWorld("island", "XL"), z = () => a.state.zone;
+  expect(a.state).toMatchObject({ squad: ONE_TEAM, zombies: true, size: "XL" }); expect(new Set([...a.state.players.values()].map((p: any) => p.team)).size).toBe(1);
+  const safe = setInterval(() => all.forEach((p, i) => { if (!p.me.alive || (p === b && hit)) return; const x = z().nx + i, y = z().nz; p.test({ at: [x, w.groundAt(x, y, 1e3) + 0.1, y], state: { hp: 250 } }); }), 60); let hit = false;
+  try {
+    // One of them dies: the others play on.
+    await sleep(1500); hit = true; b.test({ at: [w.map.radius * 0.98, 30, 0], state: { hp: 1 } });
+    const sick = setInterval(() => b.me?.alive && b.test({ state: { hp: 1 } }), 200);
+    await until(() => a.state.zone.stage >= 3, 40000, "the later circles"); clearInterval(sick); expect(a.results).toHaveLength(0);
+    await until(() => a.results.length, 40000, "the end");
+  } finally { clearInterval(safe); }
+  expect(a.results[0]).toMatchObject({ why: "time", team: 0, squad: ONE_TEAM }); expect(a.results[0].rows).toHaveLength(4);
+  expect(a.others.filter((p) => p.alive).length).toBeGreaterThanOrEqual(2);
+  await Promise.all(all.map((p) => p.room.leave()));
+}, 90000);
+
+it.concurrent("one team loses when nobody is left", async () => {
+  const all = await lobby(CREW, 2, "classic", { squad: ONE_TEAM });
+  const far = getWorld(all[0].state.map, all[0].state.size).map.radius, out = setInterval(() => all.forEach((p) => p.me?.alive && p.test({ at: [far * 0.9, 30, 0], state: { hp: 1 } })), 200);
+  try { await until(() => all[0].results.length, 60000, "the end"); } finally { clearInterval(out); }
+  expect(all[0].results[0]).toMatchObject({ why: "last", team: -1 }); expect(all[0].kills.every((k) => !k.place)).toBe(true);
+  await Promise.all(all.map((p) => p.room.leave()));
+}, 70000);

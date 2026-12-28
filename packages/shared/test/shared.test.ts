@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   packBody, unpackBody, hasZombies, packZombies, unpackZombies, hitZombie, hitLamp, Z, clockText, dayAt, DARK, PALE, hasNight,
-  ARENA_IDS, MAX_PLAYERS, TEAM_NAMES, ISLE_SHIFT, royaleMaps, type Box, type MapId, sizesOf, SQUADS, mapsOf, rulesOf, BREATH_S, DROWN_DPS, GRID, SWIM_DEPTH, WATER_LEVEL, layoutOf, submerged, type MapSize, DOOR, THROWS, VEHICLES, VEHICLE_IDS, blastAt, canReach, driveSpeed, driveStep, exposure, nadeStep, newDrive, newHull, seatAt, setHull, smoked, throwFrom,
+  ARENA_IDS, ONE_TEAM, isCoop, MAX_PLAYERS, TEAM_NAMES, ISLE_SHIFT, royaleMaps, type Box, type MapId, sizesOf, SQUADS, mapsOf, rulesOf, BREATH_S, DROWN_DPS, GRID, SWIM_DEPTH, WATER_LEVEL, layoutOf, submerged, type MapSize, DOOR, THROWS, VEHICLES, VEHICLE_IDS, blastAt, canReach, driveSpeed, driveStep, exposure, nadeStep, newDrive, newHull, seatAt, setHull, smoked, throwFrom,
   DIAL, SIGHTS, dialZoom, nextMark, turnDial, zoomFov, BTN, GUNS, MODE, MODES, World, allowedGuns, damageAt, defaultSettings, mergeSettings, ZONE_SECONDS, ZONE_STAGES, zonePace, buildMap, planFlight, flightAt, spreadFor, heatNow, heatUp, recoilOf, nextTeam, seatTeam, teamGap, makeRng, newMoveState, type MoveState, pelletDirs, planZones, rayPlayer, MAPS, MAP_IDS, MAX_HP, getWorld, heightOf, stanceOf, FLAG, CROUCH_HEIGHT, WEAPONS, zoneAt, PLAYER_RADIUS, inRock, rayRock,
 } from "../src";
 
@@ -465,7 +465,7 @@ describe("weapons and modes", () => {
   });
   it("closes the classic zone in the 15 to 25 minutes the host picked, and in 30 on the extra large map", () => {
     const xl = defaultSettings("classic"); expect(xl).toMatchObject({ map: "island", size: "XL", duration: 30 }); expect(mergeSettings(xl, { duration: 15 }).duration).toBe(30); expect(mergeSettings(xl, { map: "valley" })).toMatchObject({ size: "L", duration: 25 });
-    const d = mergeSettings(xl, { size: "L" }); expect(d.duration).toBe(25); expect(mergeSettings(d, { size: "XL" }).duration).toBe(30); expect(mergeSettings(d, { duration: 30 }).duration).toBe(25); expect(d.squad).toBe(4); expect(MODES.classic.teams).toBe(true);
+    const d = mergeSettings(xl, { size: "L" }); expect(d.duration).toBe(25); expect(mergeSettings(d, { size: "XL" }).duration).toBe(30); expect(mergeSettings(d, { duration: 30 }).duration).toBe(25); expect(d.squad).toBe(4); expect(rulesOf(d).teams).toBe(true);
     for (const duration of [15, 20, 25]) { const s = mergeSettings(d, { duration }); expect(s.duration).toBe(duration); expect((zonePace(s) * ZONE_SECONDS) / 60).toBeCloseTo(duration, 6); }
     expect(mergeSettings(d, { duration: 5 }).duration).toBe(25);
     expect(mergeSettings(defaultSettings("hold"), { target: 150 }).target).toBe(150); expect(mergeSettings(defaultSettings("hold"), { target: 0 }).target).toBe(100);
@@ -794,9 +794,24 @@ describe("teams in a royale", () => {
       if (m.teams) { for (let i = 0; i < MAX_PLAYERS; i++) n[seatTeam(m, n)]++; expect(n.reduce((a, b) => a + b)).toBe(MAX_PLAYERS); expect(TEAM_NAMES.length).toBeGreaterThanOrEqual(m.sides); if (m.crew) expect(Math.max(...n)).toBeLessThanOrEqual(m.crew); }
     }
   });
+  it("comes in every size in every mode, starting out as each mode always was", () => {
+    for (const mode of Object.keys(MODES) as (keyof typeof MODES)[]) for (const squad of SQUADS) {
+      const m = rulesOf({ mode, squad }); expect(m).toMatchObject({ id: mode, teams: squad !== 1, respawns: MODES[mode].respawns }); if (squad) expect(m.teams ? m.crew : 1).toBe(squad);
+      expect(mergeSettings(defaultSettings(mode), { squad }).squad).toBe(squad);
+    }
+    expect((["classic", "tdm", "hold", "gungame", "sniper", "survival"] as const).map((m) => defaultSettings(m).squad)).toEqual([4, 0, 0, 1, 1, 1]);
+    expect(mergeSettings(defaultSettings("classic"), { mode: "sniper" }).squad).toBe(1); expect(mergeSettings(defaultSettings("classic"), { mode: "sniper", squad: 3 }).squad).toBe(3);
+  });
+  it("lets everybody play in one team, in a royale only", () => {
+    const s = mergeSettings(defaultSettings("classic"), { squad: ONE_TEAM, zombies: true }), m = rulesOf(s); expect(s).toMatchObject({ squad: ONE_TEAM, zombies: true, size: "XL" }); expect(isCoop(m)).toBe(true);
+    for (let i = 0; i < MAX_PLAYERS; i++) expect(seatTeam(m, [i])).toBe(0);
+    expect(teamGap(m, [0, 0, 0, 0])).toBeNull(); expect(nextTeam(m, [0, 0], 0)).toBeNull(); expect(ONE_TEAM).toBeGreaterThanOrEqual(MAX_PLAYERS);
+    expect(mergeSettings(s, { mode: "tdm" }).squad).toBe(0); expect(mergeSettings(defaultSettings("tdm"), { squad: ONE_TEAM }).squad).toBe(0);
+    for (const squad of SQUADS) expect(isCoop(rulesOf({ mode: "classic", squad }))).toBe(false);
+  });
   it("needs two teams before a match can start", () => {
     expect(teamGap(size(2), [2, 2])).toBeTruthy(); expect(teamGap(size(2), [1, 2])).toBeNull(); expect(teamGap(size(2), [0])).toBeNull();
-    expect(teamGap(MODES.tdm, [0, 0])).toBe("Blue team needs a player"); expect(teamGap(size(1), [0, 0])).toBeNull();
+    expect(teamGap(rulesOf({ mode: "tdm", squad: 0 }), [0, 0])).toBe("Blue team needs a player"); expect(teamGap(size(1), [0, 0])).toBeNull();
   });
 });
 

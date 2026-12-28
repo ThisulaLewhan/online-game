@@ -26,27 +26,36 @@ export interface GameMode {
   lootFill: number;
   /** players choose the two guns they start and come back with */
   loadout: boolean;
+  /** team size the mode starts out with, one of SQUADS */
+  squad: number;
 }
 
-const arena = { royale: false, respawns: true, teams: false, sides: 2, crew: 0, hasTarget: true, endless: false, duration: 10, target: 20, lootFill: 0.9, loadout: false };
+const arena = { royale: false, respawns: true, teams: false, sides: 2, crew: 0, hasTarget: true, endless: false, duration: 10, target: 20, lootFill: 0.9, loadout: false, squad: 1 };
 
 export const MODES: Record<GameModeId, GameMode> = {
-  classic: { ...arena, royale: true, respawns: false, hasTarget: false, endless: true, teams: true, id: "classic", name: "Classic royale", summary: "Jump from the plane, find weapons and stay inside the closing zone. Alone, in pairs or as a squad. The last team standing wins.", duration: 25, target: 0 },
-  tdm: { ...arena, teams: true, loadout: true, id: "tdm", name: "Team deathmatch", summary: "Two teams, each with a base. Choose your weapons before it starts, and again after any death. The higher score wins.", target: 30 },
-  hold: { ...arena, teams: true, id: "hold", name: "Hold the zone", summary: "Two teams fight over a marked spot in a small town. Every second one team holds it alone, that team wins a point and the other loses one. No clock: the match runs until a team has the points.", endless: true, duration: 0, target: 100 },
-  gungame: { ...arena, id: "gungame", name: "Gun game", summary: "Every kill hands you the next weapon. The first player to finish the list wins.", hasTarget: false, endless: true, duration: 0, target: 0 },
+  classic: { ...arena, royale: true, respawns: false, hasTarget: false, endless: true, squad: 4, id: "classic", name: "Classic royale", summary: "Jump from the plane, find weapons and stay inside the closing zone. Alone, in pairs or as a squad. The last team standing wins.", duration: 25, target: 0 },
+  tdm: { ...arena, squad: 0, loadout: true, id: "tdm", name: "Team deathmatch", summary: "Choose your weapons before it starts, and again after any death. Two teams have a base each, smaller teams and solo players start anywhere. The higher score wins.", target: 30 },
+  hold: { ...arena, squad: 0, id: "hold", name: "Hold the zone", summary: "Everybody fights over a marked spot. Every second one side holds it alone, it wins a point and the others lose one. No clock: the match runs until a side has the points.", endless: true, duration: 0, target: 100 },
+  gungame: { ...arena, id: "gungame", name: "Gun game", summary: "Every kill hands you the next weapon. The first player to finish the list wins, for their team too if they have one.", hasTarget: false, endless: true, duration: 0, target: 0 },
   sniper: { ...arena, id: "sniper", name: "Snipers only", summary: "Sniper rifles and nothing else, on a long map with lookouts, ruins and tall grass to hide in. Most kills wins.", target: 15 },
-  survival: { ...arena, id: "survival", name: "Survival", summary: "Everyone alone on a small map. You come straight back after every death with a new weapon. Most kills when time runs out wins.", target: 0 },
+  survival: { ...arena, id: "survival", name: "Survival", summary: "Close fights on a small map. You come straight back after every death with a new weapon. Most kills when time runs out wins.", target: 0 },
 };
 
-/** Players in one team of a royale. 0 is two teams of any size. */
+/** Players in one team, in every mode. 0 is two teams of any size. */
 export const SQUADS = [1, 2, 3, 4, 0] as const;
-export const SQUAD_NAMES: Record<number, string> = { 1: "Solo", 2: "Duo", 3: "Trio", 4: "Squad", 0: "Two teams" };
+/** Everybody in the room in one team, against the zone and the zombies. Only a royale can be played like that. */
+export const ONE_TEAM = 10;
+export const squadsOf = (mode: GameModeId): readonly number[] => (MODES[mode].royale ? [...SQUADS, ONE_TEAM] : SQUADS);
+/** Whether nobody in the match is an opponent, so that it is won by lasting until the final circle closes. */
+export const isCoop = (m: GameMode) => m.teams && m.sides === 1;
+export const SQUAD_NAMES: Record<number, string> = { 1: "Solo", 2: "Duo", 3: "Trio", 4: "Squad", 0: "Two teams", [ONE_TEAM]: "One team" };
 /** Room for everybody in teams of that size. */
-const SQUAD_SIDES: Record<number, number> = { 2: 5, 3: 4, 4: 3, 0: 2 };
-const royales = new Map<number, GameMode>(SQUADS.map((n) => [n, n === 1 ? { ...MODES.classic, teams: false } : { ...MODES.classic, sides: SQUAD_SIDES[n], crew: n }]));
-/** A mode as this room plays it: the host picks how large the teams of a royale are. */
-export const rulesOf = (s: { mode: string; squad: number }): GameMode => (s.mode === "classic" && royales.get(s.squad)) || MODES[s.mode as GameModeId];
+const SQUAD_SIDES: Record<number, number> = { 2: 5, 3: 4, 4: 3, 0: 2, [ONE_TEAM]: 1 };
+const played = new Map<string, GameMode>(Object.values(MODES).flatMap((m) => [...SQUADS, ONE_TEAM].map((n): [string, GameMode] => [`${m.id}${n}`, n === 1 ? { ...m, name: m.id === "tdm" ? "Deathmatch" : m.name } : { ...m, teams: true, sides: SQUAD_SIDES[n], crew: n, ...(n === ONE_TEAM && { summary: "Everybody jumps from the plane as one team, against the closing zone and the zombies if you switch them on. You win if somebody is still alive when the final circle closes." }) }])));
+/** A mode as this room plays it: the host picks how large the teams are. */
+export const rulesOf = (s: { mode: string; squad: number }): GameMode => played.get(`${s.mode}${s.squad}`) ?? MODES[s.mode as GameModeId];
+/** The side somebody is on: their team, or in a match without teams a side of their own. */
+export const sideOf = (m: GameMode, p: { team: number; slot: number }) => (m.teams ? p.team : p.slot);
 /** Every mode has the maps that suit it. */
 const ARENA_MAPS: Partial<Record<GameModeId, MapId[]>> = { tdm: ["depot", "ruins"], hold: ["town", "ruins"], gungame: ["library", "depot"], sniper: ["range", "town"], survival: ["depot", "library", "ruins"] };
 export const mapsOf = (mode: GameModeId): MapId[] => ARENA_MAPS[mode] ?? MAP_IDS;
@@ -75,7 +84,7 @@ export interface MatchSettings {
   mode: GameModeId;
   duration: number;
   target: number;
-  /** players in a team of a royale, one of SQUADS */
+  /** players in a team, one of SQUADS */
   squad: number;
   /** the dead rise at night; only ever true on a map that has one */
   zombies: boolean;
@@ -84,7 +93,7 @@ export interface MatchSettings {
 export const defaultSettings = (mode: GameModeId): MatchSettings => {
   const m = MODES[mode], map = mapsOf(mode)[0];
   const size = sizesOf(map).at(-1)!;
-  return { map, size, mode, duration: size === "XL" ? 30 : m.duration, target: m.target, squad: 4, zombies: false };
+  return { map, size, mode, duration: size === "XL" ? 30 : m.duration, target: m.target, squad: m.squad, zombies: false };
 };
 
 /** Applies a request from the network to valid settings. Anything malformed or not allowed in the mode is ignored. */
@@ -94,7 +103,7 @@ export function mergeSettings(cur: MatchSettings, raw: unknown): MatchSettings {
   if (typeof o.mode === "string" && Object.hasOwn(MODES, o.mode) && o.mode !== s.mode) {
     // A new mode brings its own limits; the rest of the room's choices carry over.
     const d = defaultSettings(o.mode as GameModeId);
-    s = { ...s, mode: d.mode, duration: d.duration, target: d.target };
+    s = { ...s, mode: d.mode, duration: d.duration, target: d.target, squad: d.squad };
   }
   const maps = mapsOf(s.mode), was = s.size;
   if (typeof o.map === "string" && maps.includes(o.map as MapId)) s.map = o.map as MapId;
@@ -107,7 +116,7 @@ export function mergeSettings(cur: MatchSettings, raw: unknown): MatchSettings {
   if (typeof o.zombies === "boolean") s.zombies = o.zombies;
   if (!MODES[s.mode].royale || s.size !== "XL") s.zombies = false;
   const m = MODES[s.mode], one = (list: readonly number[], v: unknown): v is number => list.includes(v as number);
-  if (one(SQUADS, o.squad)) s.squad = o.squad;
+  if (one(squadsOf(s.mode), o.squad)) s.squad = o.squad;
   if (one(durationsOf(s.mode, s.size), o.duration)) s.duration = o.duration;
   if (m.royale) return s;
   if (one(targetsOf(s.mode), o.target)) s.target = o.target;
@@ -137,7 +146,6 @@ export const LADDER: GunId[] = ["rifle", "smg", "ak", "scar", "pdw", "lmg", "sho
 export const goalOf = (s: Pick<MatchSettings, "mode" | "target">) => (s.mode === "gungame" ? LADDER.length : MODES[s.mode].hasTarget ? s.target : 0);
 
 export const TEAM_NAMES = ["Orange", "Blue", "Green", "Red", "Purple"] as const;
-export const sidesLabel = (m: GameMode) => (!m.teams ? "Everyone for themselves" : m.crew ? `Teams of ${["", "", "two", "three", "four"][m.crew]}` : "Two teams");
 /** The next team with a free place for someone in team `mine`, or null. `all` holds everyone's team, theirs included. */
 export function nextTeam(m: GameMode, all: number[], mine: number): number | null {
   for (let i = 1; i < m.sides; i++) { const t = (mine + i) % m.sides; if (!m.crew || all.filter((x) => x === t).length < m.crew) return t; }
@@ -151,7 +159,7 @@ export function seatTeam(m: GameMode, n: number[]) {
 }
 /** Why these teams cannot play each other yet, or null. */
 export function teamGap(m: GameMode, all: number[]): string | null {
-  if (!m.teams || all.length < 2 || new Set(all).size > 1) return null;
+  if (!m.teams || isCoop(m) || all.length < 2 || new Set(all).size > 1) return null;
   return m.sides > 2 ? "Everyone is in the same team" : `${TEAM_NAMES[1 - all[0]]} team needs a player`;
 }
 

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Vector3 } from "three";
-import { AMMO, ARMOR_VALUE, BREATH_S, DOWN_HP, MAX_CANS, MAX_FLARES, MAX_FRAGS, MAX_HP, MAX_MEDKITS, MAX_SMOKES, MAX_STONES, REJOIN_MS, TEAM_NAMES, hasZombies, mayDrop, rulesOf, isAmmo, lootLabel, shown, WEAPONS, type DropWhat, type InvMsg, type KillMsg } from "@dropzone/shared";
+import { AMMO, ARMOR_VALUE, BREATH_S, DOWN_HP, MAX_CANS, MAX_FLARES, MAX_FRAGS, MAX_HP, MAX_MEDKITS, MAX_SMOKES, MAX_STONES, REJOIN_MS, hasZombies, mayDrop, rulesOf, isAmmo, lootLabel, shown, WEAPONS, type DropWhat, type InvMsg, type KillMsg } from "@dropzone/shared";
 import { eye } from "@/game/systems/glass";
 import { BAG, BAG_KEYS, input } from "@/game/systems/input";
 import { numberOf } from "@/game/systems/pins";
@@ -17,7 +17,7 @@ import { useSettings } from "@/stores/settings";
 import { SettingsForm } from "../screens/SettingsScreen";
 import { sfx } from "@/game/audio";
 import { ZOMBIE_GUIDE, ZOMBIE_HOURS } from "@/lib/zombieGuide";
-import { TEAM_COLORS } from "../screens/MatchSetup";
+import { holderOf } from "@/lib/sides";
 import { BackBtn, Btn, FullscreenBtn, TurnPhone, clock } from "../ui";
 import { Icon } from "./icons";
 import { ItemImage, PickupCard, Taken } from "./items";
@@ -55,7 +55,7 @@ function Dusk() {
 
 export default function Hud() {
   const hud = useGame((s) => s.hud);
-  const inv = useGame((s) => s.inv);
+  const inv = useGame((s) => s.inv), me = useGame((s) => s.me);
   const phase = useGame((s) => s.lobby?.phase), haunted = useGame((s) => !!s.lobby && hasZombies(s.lobby));
   const dead = useGame((s) => s.dead);
   const mapOpen = useGame((s) => s.mapOpen), kitOpen = useGame((s) => s.kitOpen), crew = useGame((s) => s.lobby?.players);
@@ -64,7 +64,7 @@ export default function Hud() {
   const board = useGame((s) => s.board), bag = useGame((s) => s.bag);
   const alive = !dead, mode = rulesOf(hud), royale = mode.royale;
   if (touch && portrait) return <TurnPhone text="DropZone is played in landscape. The match is running." />;
-  const driving = hud.ride?.seat === 0;
+  const driving = hud.ride?.seat === 0, holder = hud.hold && holderOf({ mode: hud.mode, squad: hud.squad, players: hud.ranks }, hud.hold.team, me ?? "");
   return (
     <div className="hud-shadow pointer-events-none absolute inset-0 z-10 font-display">
       {/* the air turns blue outside, so there is no missing it when the wall passes */}
@@ -92,8 +92,8 @@ export default function Hud() {
         </div>
         {hud.hold && (
           <p className="mt-1 flex items-center gap-2 bg-ink/70 py-0.5 pl-1 pr-3 text-lg font-semibold tabular-nums touch:text-sm" data-testid="hold">
-            <i className="h-5 w-2 touch:h-4" style={{ background: hud.hold.fight ? "#fff" : hud.hold.team >= 0 ? TEAM_COLORS[hud.hold.team] : "#6b705f" }} />
-            {hud.hold.fight ? "Contested" : hud.hold.team >= 0 ? `${TEAM_NAMES[hud.hold.team]} holds it` : "Nobody holds it"}
+            <i className="h-5 w-2 touch:h-4" style={{ background: hud.hold.fight ? "#fff" : holder?.color ?? "#6b705f" }} />
+            {hud.hold.fight ? "Contested" : holder ? `${holder.name} ${holder.name === "You" ? "hold" : "holds"} it` : "Nobody holds it"}
             {hud.hold.far > 0 && <span className="flex items-center gap-1"><svg viewBox="0 0 12 12" className="size-3.5" style={{ rotate: `${-hud.hold.turn}rad` }} aria-hidden><path d="M6 0l4.500 11L6 8.500 1.500 11z" fill="currentColor" /></svg>{hud.hold.far} m</span>}
             <span className="font-medium text-ash">moves in {hud.hold.left} {hud.hold.left === 1 ? "point" : "points"}</span>
           </p>
@@ -145,7 +145,7 @@ export default function Hud() {
       {phase === "playing" && alive && (hud.plane || hud.falling) && (
         <div className="absolute inset-x-0 bottom-[22%] flex flex-col items-center gap-2 text-center touch:bottom-[calc(var(--sb)+64px)]" data-testid={hud.plane ? "plane" : "falling"}>
           {hud.plane && <p className={`text-xl font-semibold tabular-nums touch:text-base ${hud.plane.left < 6 ? "text-ember" : ""}`}>{hud.plane.left < 6 ? `Everyone out in ${Math.ceil(hud.plane.left)}` : `${hud.plane.aboard} still aboard`}</p>}
-          {touch ? <button type="button" className={`pointer-events-auto touch-none px-10 py-3 font-display text-2xl font-bold [text-shadow:none] ${hud.plane ? "bg-ember text-ink" : "bg-ink/75 text-bone"}`} onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); input.jumpPad(true); }} onPointerUp={() => input.jumpPad(false)} onPointerCancel={() => input.jumpPad(false)}>{hud.plane ? "Jump" : "Open parachute"}</button>
+          {touch ? <button type="button" className={`pointer-events-auto touch-none px-10 py-3 font-display text-2xl font-bold [text-shadow:none] ${hud.plane ? "bg-ember text-ink" : "bg-ink/75 text-bone"}`} onPointerDown={(e) => { try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* it lifted before this ran */ } input.jumpPad(true); }} onPointerUp={() => input.jumpPad(false)} onPointerCancel={() => input.jumpPad(false)}>{hud.plane ? "Jump" : "Open parachute"}</button>
             : <p className="flex items-stretch bg-ink/80 text-2xl font-semibold"><kbd className="flex items-center bg-bone px-3 py-2 font-bold text-ink [text-shadow:none]">Space</kbd><span className="px-4 py-2">{hud.plane ? "Jump" : "Open the parachute early"}</span></p>}
         </div>
       )}
@@ -198,7 +198,7 @@ export default function Hud() {
       {dead && (
         <div className="absolute inset-x-0 top-[16%] px-4 text-center">
           <p className="font-stencil text-7xl leading-none touch:text-5xl">ELIMINATED</p>
-          <p className="mt-2 text-2xl font-semibold touch:text-lg">{dead.weapon === "zone" ? "The zone got you" : dead.weapon === "fall" ? "You fell" : dead.weapon === "bleed" ? "Nobody reached you in time" : dead.weapon === "water" ? "You drowned" : dead.weapon === "zombie" && !dead.by ? "The dead got you" : dead.by ? (dead.weapon === "crash" ? `${dead.by} ran you over` : `${dead.by} got you with ${causeName(dead.weapon)}`) : dead.weapon === "crash" ? "You crashed" : `You were caught by ${causeName(dead.weapon)}`}. {dead.place > 0 && <>You placed {ordinal(dead.place)}.</>}</p>
+          <p className="mt-2 text-2xl font-semibold touch:text-lg">{dead.weapon === "left" ? "You were out while the connection was gone" : dead.weapon === "zone" ? "The zone got you" : dead.weapon === "fall" ? "You fell" : dead.weapon === "bleed" ? "Nobody reached you in time" : dead.weapon === "water" ? "You drowned" : dead.weapon === "zombie" && !dead.by ? "The dead got you" : dead.by ? (dead.weapon === "crash" ? `${dead.by} ran you over` : `${dead.by} got you with ${causeName(dead.weapon)}`) : dead.weapon === "crash" ? "You crashed" : `You were caught by ${causeName(dead.weapon)}`}. {dead.place > 0 && <>You placed {ordinal(dead.place)}.</>}</p>
           {dead.back && phase === "playing" && <p className="mt-6 text-3xl font-semibold tabular-nums touch:mt-2 touch:text-xl" data-testid="back">Back in {Math.max(1, Math.ceil(hud.back))}</p>}
           {dead.back && phase === "playing" && mode.loadout && <ChangeWeapons touch={touch} className="mt-4 touch:mt-2" />}
           {hud.watching && !dead.back && phase === "playing" && <p className="mt-6 text-xl touch:mt-2 touch:text-lg">Watching <b>{hud.watching}</b>.{!touch && " Press A or D to switch."}</p>}

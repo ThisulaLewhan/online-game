@@ -231,11 +231,11 @@ it.concurrent("pays a point a second for holding the zone alone, takes one from 
   const all = await match(4, "hold", [0, 0, 1, 1]), [a, , c] = all, s = a.state, h = () => s.hold, on = (b: Bot) => b.test({ at: [h().x, a.world.map.height(h().x, h().z), h().z] }), away = (b: Bot) => b.test({ at: yard(b, -30, 0) });
   expect(h().r).toBe(HOLD_RADIUS); expect(s.target).toBe(100);
   for (const b of all) away(b); await sleep(300); expect(h().team).toBe(-1);
-  on(a); await until(() => h().team === 0, 2000, "orange holds"); const t0 = s.teamA; await sleep(3100); expect(s.teamA - t0).toBeGreaterThanOrEqual(2); expect(s.teamA - t0).toBeLessThanOrEqual(4); expect(s.teamB).toBe(0); expect(a.me.score).toBe(s.teamA);
-  on(c); await until(() => h().fight && h().team === -1, 2000, "contested"); const t1 = s.teamA; await sleep(1500); expect(s.teamA).toBe(t1); expect(s.teamB).toBe(0);
-  away(a); await until(() => h().team === 1 && s.teamB > 0, 4000, "blue scores");
+  on(a); await until(() => h().team === 0, 2000, "orange holds"); const t0 = s.scores[0]; await sleep(3100); expect(s.scores[0] - t0).toBeGreaterThanOrEqual(2); expect(s.scores[0] - t0).toBeLessThanOrEqual(4); expect(s.scores[1]).toBe(0); expect(a.me.score).toBe(s.scores[0]);
+  on(c); await until(() => h().fight && h().team === -1, 2000, "contested"); const t1 = s.scores[0]; await sleep(1500); expect(s.scores[0]).toBe(t1); expect(s.scores[1]).toBe(0);
+  away(a); await until(() => h().team === 1 && s.scores[1] > 0, 4000, "blue scores");
   // blue holding costs orange what it earned
-  const [a1, b1] = [s.teamA, s.teamB]; await until(() => s.teamB >= b1 + 2, 5000, "blue goes on"); expect(a1 - s.teamA).toBe(Math.min(a1, s.teamB - b1)); expect(s.duration).toBe(0);
+  const [a1, b1] = [s.scores[0], s.scores[1]]; await until(() => s.scores[1] >= b1 + 2, 5000, "blue goes on"); expect(a1 - s.scores[0]).toBe(Math.min(a1, s.scores[1] - b1)); expect(s.duration).toBe(0);
   // every point brings the next spot closer, and an empty zone stays where it is
   away(c); await until(() => h().team === -1, 2000, "empty"); const left = h().left; expect(left).toBeGreaterThan(0); await sleep(1500); expect(h().left).toBe(left); on(c); await until(() => h().left < left, 4000, "counts down");
   const was = [h().x, h().z]; c.test({ moveHold: 1 }); await until(() => h().x !== was[0] || h().z !== was[1], 2000, "moved"); expect(Math.hypot(h().x - s.zone.x, h().z - s.zone.z)).toBeLessThan(s.zone.r);
@@ -319,7 +319,7 @@ it.concurrent("keeps duo teams to two players and moves people who no longer fit
   await until(() => host.state.players.size === 4); expect(Math.max(...count())).toBe(2);
   const full = count().indexOf(2), out = all.find((b) => b.me.team !== full)!; out.room.send("team", full); await until(() => out.notices.includes("That team is full"));
   out.room.send("team", 7); host.room.send("settings", { mode: "tdm" }); await until(() => host.state.mode === "tdm" && all.every((b) => host.state.players.get(b.room.sessionId).team < 2));
-  all.forEach((b) => b.room.send("team", 0)); await until(() => count()[0] === 4); host.room.send("settings", { mode: "classic" }); await until(() => host.state.mode === "classic" && Math.max(...count()) === 2);
+  all.forEach((b) => b.room.send("team", 0)); await until(() => count()[0] === 4); host.room.send("settings", { mode: "classic", squad: 2 }); await until(() => host.state.mode === "classic" && Math.max(...count()) === 2);
   await leave(all);
 }, 20000);
 

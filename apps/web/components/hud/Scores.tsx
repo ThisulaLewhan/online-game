@@ -36,14 +36,16 @@ export function Leaderboard({ hud, touch }: { hud: Hud; touch: boolean }) {
 export function Progress({ hud }: { hud: Hud }) {
   const me = useGame((s) => s.me);
   const mine = hud.ranks.find((r) => r.id === me);
-  if (rulesOf(hud).teams) return (
+  // Of many small teams, only those somebody plays in.
+  const sides = hud.teams.map((_, t) => t).filter((t) => !rulesOf(hud).crew || hud.ranks.some((r) => r.team === t));
+  if (rulesOf(hud).teams && hud.mode !== "gungame") return (
     <span className="flex items-center gap-2" data-testid="score">
-      {[0, 1].map((t) => <b key={t} className="min-w-8 px-1.5 text-center text-ink [text-shadow:none]" style={{ background: TEAM_COLORS[t] }} aria-label={`${TEAM_NAMES[t]} team`}>{hud.teams[t]}</b>)}
+      {sides.map((t) => <b key={t} className="min-w-8 px-1.5 text-center text-ink [text-shadow:none]" style={{ background: TEAM_COLORS[t] }} aria-label={`${TEAM_NAMES[t]} team`}>{hud.teams[t] ?? 0}</b>)}
       {hud.goal > 0 && <span className="text-ash">of {hud.goal}</span>}
     </span>
   );
   const at = mine?.score ?? 0;
-  return <span data-testid="score">{hud.mode === "gungame" ? <>Weapon <b>{Math.min(at + 1, hud.goal)}</b></> : <><b>{at}</b> {at === 1 ? "kill" : "kills"}</>}{hud.goal > 0 && <span className="text-ash"> of {hud.goal}</span>}</span>;
+  return <span data-testid="score">{hud.mode === "gungame" ? <>Weapon <b>{Math.min(at + 1, hud.goal)}</b></> : <><b>{at}</b> {hud.mode === "hold" ? (at === 1 ? "point" : "points") : at === 1 ? "kill" : "kills"}</>}{hud.goal > 0 && <span className="text-ash"> of {hud.goal}</span>}</span>;
 }
 
 export function Board({ hud }: { hud: Hud }) {

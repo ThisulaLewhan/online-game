@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import {
-  BREATH_S, BTN, CRATE, FLARE_REACH, crateY, flareAt, DOOR, FLAG, HEAL_MS, MODE, PICKUP_RANGE, REVIVE_MS, REVIVE_RANGE, RIDE_RANGE, TEAM_NAMES, THROWS, VEHICLES, WEAPONS, canReach, canUseDoor, seatAt, byRank, clamp, clockText, dayAt, dayOf, hasNight, BOOMS, goalOf, LADDER, MAPS, rulesOf, heightOf, lerp, pelletDirs, heatNow, heatUp, recoilOf, flightAt, shotOrigin, smoothstep, EMOTE_S, type ResultMsg, spreadFor, stanceOf, dialZoom, nextMark, turnDial, submerged, wrapAngle, zoomFov, WATER_LEVEL, isMapSize, mapKey, MAX_HP, SIGHTS,
+  BREATH_S, BTN, CRATE, FLARE_REACH, crateY, flareAt, DOOR, FLAG, HEAL_MS, MODE, PICKUP_RANGE, REVIVE_MS, REVIVE_RANGE, RIDE_RANGE, THROWS, VEHICLES, WEAPONS, canReach, canUseDoor, seatAt, byRank, clamp, clockText, dayAt, dayOf, hasNight, BOOMS, goalOf, LADDER, MAPS, rulesOf, heightOf, lerp, pelletDirs, heatNow, heatUp, recoilOf, flightAt, shotOrigin, smoothstep, EMOTE_S, type ResultMsg, spreadFor, stanceOf, dialZoom, nextMark, turnDial, submerged, wrapAngle, zoomFov, WATER_LEVEL, isMapSize, mapKey, MAX_HP, SIGHTS,
   hasZombies, sees, hitZombie, behind, sirenOn, stepNoise, STAB_REACH, SLASH_MS, inKnifeReach, Z, ZK, Z_HEAR, DARK, SUNRISE, type DropWhat, type Daytime, type FireMsg, type MapId, type MapSize, type Phase, type SightId, type VehicleKind, type WeaponId,
 } from "@dropzone/shared";
 import { nextHeld, throwables, type Held } from "@/lib/throwables";
@@ -12,6 +12,7 @@ import { lineup, standing } from "@/lib/lineup";
 import { qualitySpec, useSettings, type Quality } from "@/stores/settings";
 import { sfx } from "./audio";
 import { TEAM_BANDS } from "./characters/parts";
+import { holderOf, roster } from "@/lib/sides";
 import { OWN, Soldier, type Pose, type Seat, type View } from "./characters/soldier";
 import { Effects, SmokeView, makeHoldMark, makeZoneWall } from "./effects/effects";
 import { NadeView } from "./effects/grenades";
@@ -286,7 +287,7 @@ export class Engine {
     this.smokeIn = this.smoke.update(inMatch ? s.smokes : undefined, session.renderTime(), this.cam.position);
     // In a royale there is nothing to see until the first circle is drawn.
     this.wall.update(inMatch && s.zone && rulesOf(s).royale && !(s.zone.r > 0.5 && s.zone.nr >= s.zone.r) ? s.zone : null);
-    this.hold.update(inMatch ? s.hold : null, this.cam);
+    this.hold.update(inMatch ? s.hold : null, inMatch && s.hold?.team >= 0 ? holderOf(roster(s), s.hold.team, net.id)?.color ?? null : null, this.cam);
     this.pins(inMatch ? s : null, me);
     if (!inMatch) { if (!this.haunt) this.horde?.clear(); this.drops.update(dt, undefined, 0, this.cam.position, 1); this.cars.clear(); this.plane.group.visible = false; }
     this.built.doors.update(dt);
@@ -843,7 +844,7 @@ export class Engine {
     if (!play || !h?.r) { this.heldBy = -1; this.holdAt = 0; return; }
     const at = h.x * 1000 + h.z || 1;
     if (at !== this.holdAt) { if (this.holdAt) { sfx.zone(); g.toast("The zone has moved"); } this.holdAt = at; }
-    if (h.team !== this.heldBy) { this.heldBy = h.team; if (h.team >= 0) { sfx.zone(h.team !== me.team); g.toast(h.team === me.team ? "Your team holds the zone" : `${TEAM_NAMES[h.team]} team holds the zone. You are losing points`, h.team === me.team ? "good" : "bad"); } }
+    if (h.team !== this.heldBy) { this.heldBy = h.team; const by = holderOf(roster(s), h.team, me.id), teams = rulesOf(s).teams; if (by) { sfx.zone(!by.mine); g.toast(by.mine ? `${teams ? "Your team holds" : "You hold"} the zone` : `${by.name}${teams ? " team" : ""} holds the zone. You are losing points`, by.mine ? "good" : "bad"); } }
   }
 
   /** Arenas: who has just gone ahead, and that time is running out. */
@@ -854,7 +855,7 @@ export class Engine {
     if (mark > 0 && mark !== this.ends && left > 1) { this.ends = mark; sfx.zone(true); g.toast(mark === 60 ? "One minute left" : "30 seconds left", "bad"); }
     // Hold the zone says who is winning by who stands in it.
     if (s.mode === "hold") return;
-    const all: [string, number][] = mode.teams ? [["0", s.teamA], ["1", s.teamB]] : [...s.players.values()].filter((p) => p.inMatch).map((p) => [p.id, p.score]);
+    const all: [string, number][] = mode.teams ? [...s.scores].map((n, t): [string, number] => [String(t), n]) : [...s.players.values()].filter((p) => p.inMatch).map((p) => [p.id, p.score]);
     const best = Math.max(...all.map((a) => a[1])), top = all.filter((a) => a[1] === best), own = mode.teams ? String(me.team) : me.id;
     if (all.length < 2 || best < 1 || top.length !== 1 || top[0][0] === this.leader) return;
     const was = this.leader; this.leader = top[0][0];
@@ -1222,7 +1223,7 @@ export class Engine {
     const ours = (p: NetPlayer) => p.id === net.id || (mode.teams && p.team === me.team);
     const ranks = [...s.players.values()].filter((p) => p.inMatch).map((p) => ({ id: p.id, name: p.name, slot: p.slot, team: p.team, score: mode.royale ? p.kills : p.score, kills: p.kills, deaths: p.deaths, alive: p.alive, damage: 0, hp: ours(p) ? p.hp : null, down: p.alive && !!(p.flags & FLAG.DOWN) })).sort((a, b) => (mode.royale ? Number(b.alive) - Number(a.alive) : 0) || byRank(a, b));
     const hud: Hud = {
-      mode: s.mode, squad: s.squad, goal: goalOf(s), ranks, teams: [s.teamA, s.teamB], safe: me.safe && phase === "playing", onTarget: input.onTarget, scoped: this.scoped, sighted: this.sighted, sight: w.sight, breath: this.breath, holding: this.calm < 0.5,
+      mode: s.mode, squad: s.squad, goal: goalOf(s), ranks, teams: [...s.scores], safe: me.safe && phase === "playing", onTarget: input.onTarget, scoped: this.scoped, sighted: this.sighted, sight: w.sight, breath: this.breath, holding: this.calm < 0.5,
       timeLeft: !s.endAt ? null : phase === "ended" ? old.timeLeft : Math.max(0, (s.endAt - Math.max(sv, s.startAt)) / 1000),
       back: !me.alive && me.backAt ? Math.max(0, (me.backAt - sv) / 1000) : 0, nextGun: ladder?.[me.score + 1] ? WEAPONS[ladder[me.score + 1]].name : null,
       hp: (target ?? me).hp, armor: (target ?? me).armor, helmet: (target ?? me).helmet, alive: s.alive, kills: me.kills,

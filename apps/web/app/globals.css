@@ -1,9 +1,9 @@
 @import "tailwindcss";
 
-@custom-variant touch (@media (hover: none) and (pointer: coarse));
-@custom-variant desk (@media not ((hover: none) and (pointer: coarse)));
-@custom-variant short (@media (hover: none) and (pointer: coarse) and (max-height: 520px));
-@custom-variant tall (@media (hover: none) and (pointer: coarse) and (orientation: portrait));
+@custom-variant touch (@media (pointer: coarse));
+@custom-variant desk (@media not (pointer: coarse));
+@custom-variant short (@media (pointer: coarse) and (max-height: 520px));
+@custom-variant tall (@media (pointer: coarse) and (orientation: portrait));
 
 @theme inline {
   --color-ink: #14170f;
@@ -61,7 +61,7 @@ button:disabled { cursor: not-allowed; }
 
 /* Phones and tablets. `short` is a phone held sideways. */
 :root { --sl: env(safe-area-inset-left, 0px); --sr: env(safe-area-inset-right, 0px); --st: env(safe-area-inset-top, 0px); --sb: env(safe-area-inset-bottom, 0px); --lift: calc(var(--sb) * 0.6); --bar: clamp(232px, calc(100vw - var(--sl) - var(--sr) - 470px), 308px); }
-@media (hover: none) and (pointer: coarse) {
+@media (pointer: coarse) {
   html, body { overscroll-behavior: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; touch-action: manipulation; -webkit-text-size-adjust: 100%; }
 }
 

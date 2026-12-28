@@ -2,7 +2,7 @@ import { Room, ServerError, type Client } from "@colyseus/core";
 import {
   ALONE_MS, LEAVE_MOVED, REJOIN_MS, AMMO, BLEED_PER_S, BOOMS, BTN, CAN_FUEL, CAN_HP, COUNTDOWN_MS, DOOR, DOOR_HP, DOWN_HP, DROPPED_MS, HEAL_AMOUNT, HEAL_MS, HARM, HOLD_RADIUS, HOLD_WORTH, LEAVE_KICKED, LOADOUT_MS, LOAD_GRACE_MS, LOBBY_RECONNECT_S, LONGEST_MATCH_MS, MATCH_RECONNECT_S, MAX_HP,
   MAX_PLAYERS, MAX_REWIND_MS, MODE, MODES, PATCH_MS, READY_MS, REFUEL_MS, RESTOCK_MS, REVIVE_HP, REVIVE_MS, REVIVE_RANGE, RIDE_RANGE, SERVER_ERR, SMOKE_MS, SPAWN_SAFE_MS, STEP_DT, SUNK, THROWS, TEAM_NAMES, TICK_HZ, WEAPONS, ZONE_STAGES, allowedGuns, blastAt, byRank, canReach, canUseDoor, cleanLoadout, cleanNickname, damageAt, driveSpeed, exposure, heightOf, nadeStep, throwFrom, zonePace,
-  ALARM_MS, CRATE, STAB_MS, SLASH_MS, slashDamage, inKnifeReach, sirenOn, STAB_REACH, Z_HP, FLARE_BURN_MS, FLARE_RISE_MS, MIDNIGHT, DROP_FALL_MS, DROP_LEAD_MS, DROWN_DPS, EMOTES, ZONE_REVEAL, crateBox, dropSeconds, planDrops, flightAt, heatNow, heatUp, nextTeam, planFlight, seatTeam, teamGap, fallDamage, goalOf, hasNight, hasZombies, packBody, Z_HEAR, hitLamp, hitZombie, sees, lampsOf, dayOf, DARK, PALE, SUNRISE, type Lamp, getWorld, mapKey, LADDER, RESPAWN_S, mayDrop, rulesOf, isAmmo, isWeapon, makeRng, mergeSettings, pelletDirs, planZones, shotOrigin, spreadFor, zoneAt,
+  ALARM_MS, CRATE, STAB_MS, SLASH_MS, slashDamage, inKnifeReach, sirenOn, STAB_REACH, Z_HP, FLARE_BURN_MS, FLARE_RISE_MS, MIDNIGHT, DROP_FALL_MS, DROP_LEAD_MS, DROWN_DPS, EMOTES, ZONE_REVEAL, crateBox, dropSeconds, planDrops, flightAt, heatNow, heatUp, nextTeam, planFlight, seatTeam, sideOf, isCoop, teamGap, fallDamage, goalOf, hasNight, hasZombies, packBody, Z_HEAR, hitLamp, hitZombie, sees, lampsOf, dayOf, DARK, PALE, SUNRISE, type Lamp, getWorld, mapKey, LADDER, RESPAWN_S, mayDrop, rulesOf, isAmmo, isWeapon, makeRng, mergeSettings, pelletDirs, planZones, shotOrigin, spreadFor, zoneAt,
   type AckMsg, type BoomKind, type BoomMsg, type DropWhat, type FireMsg, type KillCause, type Nade, type NadeMsg, type HandMsg, type KnifeMsg, type Rng, type SpitMsg, SPIT_R, type ThrowMsg, type UseMsg, type GameModeId, type GunId, type KillMsg, type MapId, type MapSize, type MatchSettings, type Phase, type ResultMsg, type ResultRow, type ShotMsg, type SpawnMsg, type World, type ZoneCircle,
 } from "@dropzone/shared";
 import { DropState, FlareState, PlayerState, HoldState, RoomState, SmokeState, ZoneState } from "../schemas/state";
@@ -355,7 +355,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
       if (m.at) { const [x, y, z] = m.at; if (c.state.ride) this.garage.leave(c); Object.assign(c.move, { x, y, z, vx: 0, vy: 0, vz: 0, mode: MODE.GROUND, grounded: true, climb: false, swim: false, vault: 0 }); if (m.air !== undefined) c.move.air = m.air; c.remember(this.now); }
       if (m.inv) Object.assign(c.inv, m.inv);
       if (m.state) Object.assign(c.state, m.state);
-      if (m.points) [this.state.teamA, this.state.teamB] = m.points;
+      if (m.points) m.points.forEach((n: number, t: number) => { this.state.scores[t] = n; });
       if (m.moveHold) this.moveHold();
       if (m.crate) this.sendDrop(this.now, m.crate === "night" ? "night" : undefined);
       if (m.loot) dropLoot(this.state, this.world, m.loot[0], m.loot[1], m.loot[2], m.loot[3], m.loot[4]);
@@ -755,7 +755,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     this.ladder = LADDER;
     this.goal = goalOf(s as any);
     this.litter = [];
-    s.teamA = s.teamB = 0;
+    s.scores.clear(); for (let t = 0; t < mode.sides; t++) s.scores.push(0);
     s.endAt = s.duration && !mode.royale ? s.startAt + s.duration * 60000 * TIME_SCALE : 0;
     if (mode.royale) { this.garage.scatter(rng, { S: 8, L: 18, XL: 28, A: 0 }[world.map.size]); scatterLoot(s, world, rng, mode.lootFill, this.guns, hasZombies(s as any), hasNight(s as any)); if (hasZombies(s as any)) strewStones(s, world, rng); }
     else {
@@ -778,7 +778,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     });
     // From here on, being ready means having chosen weapons.
     if (mode.loadout) for (const p of s.players.values()) p.ready = false;
-    this.solo = list.length === 1;
+    this.solo = list.length === 1 || isCoop(mode);
     s.alive = list.length;
     this.publishZone();
   }
@@ -817,7 +817,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
   private crew(c: Combatant) { return [...this.combatants.values()].filter((q) => q !== c && q.state.alive && this.mode.teams && q.state.team === c.state.team); }
   /** Puts a player into the arena, at the start or after an elimination, with what the mode gives them. */
   private enterArena(c: Combatant, back: boolean) {
-    const [x, y, z] = spawnPoint(this.world, this.mode.teams ? c.state.team : -1, this.foesOf(c), this.crew(c), this.rng), yaw = Math.atan2(x, z);
+    const [x, y, z] = spawnPoint(this.world, this.mode.teams && !this.mode.crew ? c.state.team : -1, this.foesOf(c), this.crew(c), this.rng), yaw = Math.atan2(x, z);
     c.spawn(x, y, z, yaw, MODE.GROUND, back);
     c.safeUntil = Math.max(this.now, this.state.startAt) + SPAWN_SAFE_MS;
     c.state.safe = true;
@@ -850,20 +850,21 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     h.x = at[0]; h.y = at[1]; h.z = at[2]; h.r = HOLD_RADIUS; h.team = -1; h.fight = false; h.left = HOLD_WORTH;
     this.holdFor = 0;
   }
-  /** Every full second one team has the spot to itself is a point for it, and one less for the other team. */
+  /** Every full second one side has the spot to itself is a point for it, and one less for the others. */
   private runHold(ms: number) {
     const s = this.state, h = s.hold;
     const on = [...this.combatants.values()].filter((c) => c.state.alive && !c.move.down && !c.state.ride && Math.hypot(c.move.x - h.x, c.move.z - h.z) < h.r && Math.abs(c.move.y - h.y) < 7);
-    const fight = new Set(on.map((c) => c.state.team)).size > 1, team = on.length && !fight ? on[0].state.team : -1;
+    const side = (c: Combatant) => sideOf(this.mode, c.state), fight = new Set(on.map(side)).size > 1, team = on.length && !fight ? side(on[0]) : -1;
     if (h.fight !== fight) h.fight = fight;
     if (h.team !== team) { h.team = team; this.holdFor = 0; }
     if (team < 0) return;
     this.holdFor += ms;
     if (this.holdFor < 1000) return;
     this.holdFor -= 1000;
-    if (team) { s.teamB++; s.teamA = Math.max(0, s.teamA - 1); } else { s.teamA++; s.teamB = Math.max(0, s.teamB - 1); }
+    if (this.mode.teams) for (let t = 0; t < this.mode.sides; t++) s.scores[t] = Math.max(0, s.scores[t] + (t === team ? 1 : -1));
+    else for (const c of this.combatants.values()) if (side(c) !== team) c.state.score = Math.max(0, c.state.score - 1);
     for (const c of on) c.state.score = Math.min(255, c.state.score + 1);
-    if (this.goal && Math.max(s.teamA, s.teamB) >= this.goal) this.finish("score");
+    if (this.goal && (this.mode.teams ? this.teamScore(team) : on[0].state.score) >= this.goal) this.finish("score");
     else if (--h.left <= 0) this.moveHold();
   }
 
@@ -939,6 +940,8 @@ export class BattleRoom extends Room<{ state: RoomState }> {
       }
       if (this.phase === "playing") this.publishZone();
       if (this.phase === "playing" && ((s.endAt && now >= s.endAt) || now - this.started > LONGEST_MATCH_MS)) this.finish("time");
+      // One team against the zone has won once the final circle, which leaves no room for anybody, begins to close.
+      if (this.phase === "playing" && isCoop(this.mode) && s.zone.shrinking && s.zone.stage >= ZONE_STAGES.length - 1) this.finish("time");
     }
     if (this.live) this.waitForPlayers(now);
     if (s.phase === "ended" && now - this.endedAt > ENDED_MS) this.toLobby();
@@ -1188,14 +1191,14 @@ export class BattleRoom extends Room<{ state: RoomState }> {
       if (g && isWeapon(g.w)) this.litter.push([dropLoot(s, this.world, g.w, Math.max(g.mag, 1), c.move.x, c.move.y, c.move.z), this.now + DROPPED_MS]);
     }
     this.broadcast("kill", {
-      killer: by?.state.name ?? "", killerId: by?.state.id ?? "", victim: c.state.name, victimId: c.state.id, weapon, head, down: false, place, back,
+      killer: by?.state.name ?? "", killerId: by?.state.id ?? "", victim: c.state.name, victimId: c.state.id, weapon, head, down: false, place: isCoop(mode) ? 0 : place, back,
     } satisfies KillMsg);
     if (!mode.respawns) {
       const left = mode.teams ? new Set([...this.combatants.values()].filter((q) => q.state.alive).map((q) => q.state.team)).size : s.alive;
       if (left <= (this.solo ? 0 : 1)) this.finish("last");
       return;
     }
-    if (this.goal && by && (mode.teams ? Math.max(s.teamA, s.teamB) : by.state.score) >= this.goal) this.finish("score");
+    if (this.goal && by && (mode.teams ? this.teamScore(by.state.team) : by.state.score) >= this.goal) this.finish("score");
   }
 
   /** What an elimination is worth in this mode. */
@@ -1205,7 +1208,8 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     // Hold the zone pays for holding it, not for kills.
     if (s.mode === "hold") return;
     p.score++;
-    if (this.mode.teams) { if (p.team) s.teamB++; else s.teamA++; }
+    // In the gun game a team is as far as its best player.
+    if (this.mode.teams) s.scores[p.team] = s.mode === "gungame" ? Math.max(this.teamScore(p.team), p.score) : this.teamScore(p.team) + 1;
     if (!p.alive) return;
     if (s.mode === "gungame" && p.score < this.ladder.length) {
       by.cancelActions();
@@ -1270,7 +1274,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
       rows.sort((a, b) => (mode.teams ? this.teamScore(b.team) - this.teamScore(a.team) || a.team - b.team : 0) || byRank(a, b));
       rows.forEach((r, i) => { r.place = i + 1; });
       const present = rows.filter((r) => this.combatants.get(r.id)?.state.connected);
-      if (mode.teams) team = why === "left" ? (present[0]?.team ?? -1) : s.teamA === s.teamB ? -1 : s.teamA > s.teamB ? 0 : 1;
+      if (mode.teams) { const best = Math.max(...s.scores), top = [...s.scores.keys()].filter((t) => s.scores[t] === best); team = why === "left" ? (present[0]?.team ?? -1) : top.length === 1 ? top[0] : -1; }
       else if (why === "left") win = present[0];
       else if (rows[0]?.score && (!rows[1] || byRank(rows[0], rows[1]) !== 0)) win = rows[0];
     }
@@ -1278,14 +1282,14 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     this.endedAt = this.now;
     for (const p of s.players.values()) p.backAt = 0;
     const result: ResultMsg = {
-      mode: mode.id, squad: s.squad, winner: team >= 0 ? TEAM_NAMES[team] : win?.name ?? "", winnerId: win?.id ?? "", team, teamScores: [s.teamA, s.teamB], why, goal: this.goal,
+      mode: mode.id, squad: s.squad, winner: team >= 0 ? TEAM_NAMES[team] : win?.name ?? "", winnerId: win?.id ?? "", team, teamScores: [...s.scores], why, goal: this.goal,
       duration: Math.max(0, this.now - s.startAt), rows,
     };
     this.broadcast("result", result);
     // Whoever is still away has missed it, and their place in the room is free again.
     for (const c of [...this.combatants.values()]) if (c.away) this.forget(c);
   }
-  private teamScore(t: number) { return t ? this.state.teamB : this.state.teamA; }
+  private teamScore(t: number) { return this.state.scores[t] ?? 0; }
 
   private toLobby() {
     const s = this.state;

@@ -96,14 +96,14 @@ export interface KillMsg { killer: string; victim: string; killerId: string; vic
 export interface ResultRow { id: string; name: string; place: number; kills: number; deaths: number; score: number; team: number; damage: number; survived: number; /** of the dead, killed by this player */ zombies: number }
 export interface ResultMsg {
   mode: GameModeId;
-  /** team size of a royale */
+  /** players in a team, one of SQUADS */
   squad: number;
   /** empty when nobody won */
   winner: string;
   winnerId: string;
   /** winning team, or -1 */
   team: number;
-  teamScores: [number, number];
+  teamScores: number[];
   why: "score" | "time" | "last" | "left";
   /** score that would have ended the match, 0 when there was none */
   goal: number;

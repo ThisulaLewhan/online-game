@@ -187,7 +187,9 @@ class Session implements NetEvents {
       if (s.phase === "countdown") { this.snaps.clear(); this.cars.clear(); this.crates.clear(); this.dropsSeen = 0; }
       const choose = s.phase === "countdown" && MODES[s.mode].loadout;
       input.begin(choose);
-      g.set({ result: null, dead: null, feed: [], screen: "lobby", mapOpen: false, kitOpen: choose, bag: false, board: false, paused: !input.locked, hurt: null, hit: null });
+      // Someone who was eliminated while the connection was gone finds that out now.
+      const dead = me && s.phase === "playing" && !me.alive ? { by: "", weapon: "left" as const, place: 0, back: me.backAt > 0 } : null;
+      g.set({ result: null, dead, feed: [], screen: "lobby", mapOpen: false, kitOpen: choose, bag: false, board: false, paused: !input.locked, hurt: null, hit: null });
     }
     else if (s.phase === "playing") g.set({ kitOpen: false });
     if (s.phase === "lobby" || s.phase === "countdown") { this.horde.clear(); this.hordeAt = 0; }
