@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { DOOR, MODE, Z, Z_BREAK, getWorld, makeRng, sampleGrid, type World } from "@dropzone/shared";
+import { DOOR, MODE, Z, ZK, Z_BREAK, getWorld, WATER_LEVEL, makeRng, type World } from "@dropzone/shared";
 import type { Combatant } from "../src/systems/player";
 import { Zombies, type ZombieHost } from "../src/systems/zombies";
 
@@ -8,10 +8,10 @@ beforeAll(() => { base = getWorld("island", "XL"); }, 60000);
 
 const person = (x: number, y: number, z: number, speed = 0, stance = 0) => ({ state: { alive: true, ride: "", flags: 0 }, move: { x, y, z, mode: MODE.GROUND, stance, swim: false, vx: speed, vz: 0 } }) as unknown as Combatant;
 function stage(seed = 5) {
-  const world = base.fork(), bites: Combatant[] = [], hp = new Map<number, number>(); let fallen = 0;
-  const host: ZombieHost = { world, rng: makeRng(seed), bite: (c) => { bites.push(c); }, pound: (i, n) => { hp.set(i, (hp.get(i) ?? 110) - n); if (hp.get(i)! <= 0) world.setDoor(i, DOOR.GONE); }, fell: () => { fallen++; } };
+  const world = base.fork(), bites: Combatant[] = [], hp = new Map<number, number>(); let fallen = 0; const spat: number[][] = [];
+  const host: ZombieHost = { world, rng: makeRng(seed), bite: (c) => { bites.push(c); }, pound: (i, n) => { hp.set(i, (hp.get(i) ?? 110) - n); if (hp.get(i)! <= 0) world.setDoor(i, DOOR.GONE); }, fell: () => { fallen++; }, spit: (q, x, y, z, ms) => { spat.push([x, y, z, ms]); } };
   const z = new Zombies(host); let now = 0;
-  return { world, z, bites, hp, fallen: () => fallen, now: () => now, run: (s: number, who: Combatant[], dark = false, day = false, each?: () => void) => { for (let i = 0; i < s * 30; i++) { now += 1000 / 30; z.tick(now, 1000 / 30, dark, day, who); each?.(); } } };
+  return { world, z, bites, hp, spat, fallen: () => fallen, now: () => now, run: (s: number, who: Combatant[], dark = false, day = false, each?: () => void) => { for (let i = 0; i < s * 30; i++) { now += 1000 / 30; z.tick(now, 1000 / 30, dark, day, who); each?.(); } } };
 }
 /** Doors of houses with a room behind them and open ground in front, with the side that is outside. */
 function fronts(w: World) {
@@ -23,18 +23,86 @@ function fronts(w: World) {
 }
 
 describe("the dead", () => {
-  it("rise in packs in and beside the forest once it is dark, not beyond a limit, and fall at sunrise", () => {
-    const s = stage(), { map } = s.world, p = map.trees[Math.floor(map.trees.length / 2)], who = person(p.x + 2, p.y, p.z);
-    who.state.alive = true;
+  it("are of every kind, most of them hollow, and sleepers lie in houses too", () => {
+    const s = stage(8), towns = base.map.pois.slice(0, 8), who = towns.map((p) => person(p.x, base.groundAt(p.x, p.z, 1e3), p.z, 0, 2)), kinds = [0, 0, 0, 0, 0]; let indoors = 0;
+    s.run(100, who, true); for (const q of s.z.all) { kinds[q.k]++; if (q.s === Z.SLEEP && base.raycast(q.x, q.y + 1, q.z, 0, 1, 0, 8, false) < 8) indoors++; }
+    console.error("kinds", kinds.join(), "asleep in houses", indoors); expect(kinds[0]).toBeGreaterThan(s.z.all.length * 0.35); expect(kinds.every((n) => n > 2)).toBe(true); expect(indoors).toBeGreaterThan(1);
+  });
+  it("rise one by one all over the land in the dark, well apart, up to a limit, and fall at sunrise", () => {
+    const s = stage(), { map } = s.world, [x, y, z] = flat(base), who = person(x, y, z, 0, 1), born: number[][] = [], ids = new Set<number>(); let close = 1e9, trees = 0;
     s.run(20, [who]); expect(s.z.all.length).toBe(0);
-    const seen = new Set<number>(); let near = 1;
-    s.run(60, [who], true, false, () => { for (const q of s.z.all) if (!seen.has(q.id)) { seen.add(q.id); near = Math.min(near, Math.max(...[[0, 0], [30, 0], [-30, 0], [0, 30], [0, -30], [20, 20], [-20, 20], [20, -20], [-20, -20]].map(([a, b]) => sampleGrid(map.grid, map.forest, q.x + a, q.z + b)))); } });
-    expect(seen.size).toBeGreaterThan(11); expect(near).toBeGreaterThan(0.1);
-    expect(s.z.all.length).toBeGreaterThan(11); expect(s.z.all.length).toBeLessThan(30);
-    expect(s.bites.length).toBeGreaterThan(3);
+    s.run(60, [who], true, false, () => { for (const q of s.z.all) if (!ids.has(q.id)) { ids.add(q.id); for (const o of s.z.all) if (o !== q) close = Math.min(close, Math.hypot(o.x - q.x, o.z - q.z)); born.push([q.x, q.z]); expect(Math.hypot(q.x - x, q.z - z)).toBeGreaterThan(40); if (map.trees.some((t) => Math.hypot(t.x - q.x, t.z - q.z) < 8)) trees++; } });
+    console.error(`${born.length} rose, ${trees} by trees, nearest two ${close.toFixed(1)} m apart`);
+    expect(close).toBeGreaterThan(25); expect(born.length).toBeGreaterThan(16); expect(born.length).toBeLessThan(45); expect(trees).toBeLessThan(born.length);
+    // Left alone for two minutes they are still spread out, and not in one half.
+    s.run(120, [who], true); const all = s.z.all.filter((q) => q.s !== Z.DEAD), alone = all.filter((q) => all.every((o) => o === q || Math.hypot(o.x - q.x, o.z - q.z) > 7)).length;
+    console.error(`${alone} of ${all.length} on their own after two minutes`); expect(alone / all.length).toBeGreaterThan(0.8); expect(all.some((q) => q.speed > 0.5)).toBe(true); expect(all.some((q) => q.speed < 0.1)).toBe(true);
     s.run(7, [who], false, true); expect(s.z.all.every((q) => q.s === Z.DEAD)).toBe(true);
     s.run(6, [who], true, true); expect(s.z.all.length).toBe(0); expect(s.fallen()).toBeGreaterThan(11);
   });
+  it("call only a few others when one finds somebody", () => {
+    const s = stage(6), [x, y, z] = flat(base, 24), who = person(x, y, z, 5);
+    s.z.rise(x + 10, z, 0, undefined, true).yaw = Math.PI / 2; for (let i = 0; i < 12; i++) { const q = s.z.rise(x + 12 + (i % 4) * 4, z + 14 + Math.floor(i / 4) * 5, 0, undefined, true); q.pack.until = 1e9; q.yaw = Math.PI; }
+    s.run(1.2, [who]); expect(s.z.all.filter((q) => q.target || q.pack.loud > s.now()).length).toBeLessThanOrEqual(8); expect(s.z.all.filter((q) => q.target || q.pack.loud > s.now()).length).toBeGreaterThan(1);
+  });
+  it("climb roofs and towers to whoever they notice there, and fall when shot", () => {
+    // Every place up high under open sky or in a watch tower where loot can lie.
+    const high = base.map.lootSpots.filter((l) => l.y - base.map.height(l.x, l.z) > 2.4 && base.clear(l.x, l.z, 0.35, l.y + 0.3, l.y + 1.8)
+      && (base.raycast(l.x, l.y + 1, l.z, 0, 1, 0, 12, false) >= 12 || Array.from({ length: 8 }, (_, i) => base.raycast(l.x, l.y + 1.45, l.z, Math.sin(i * 0.785), 0, Math.cos(i * 0.785), 6, false)).filter((d) => d >= 6).length >= 5));
+    let up = 0, tried = 0, knocked = 0, dropped = 0; expect(high.length).toBeGreaterThan(5);
+    for (const l of high.filter((_, i) => i % Math.ceil(high.length / 30) === 0)) {
+      const s = stage(tried + 1), who = person(l.x, l.y, l.z, 2);
+      const from = Array.from({ length: 24 }, (_, i) => [l.x + Math.cos(i * 0.262) * 16, l.z + Math.sin(i * 0.262) * 16]).find(([x, z]) => { const h = base.map.height(x, z); return h > WATER_LEVEL + 0.5 && Math.abs(h - base.map.height(l.x, l.z)) < 2.5 && base.clear(x, z, 0.5, h + 0.4, h + 1.8); }); if (!from) continue;
+      tried++; const q = s.z.rise(from[0], from[1], 0, undefined, true); let shot = tried % 2 === 0;
+      s.run(45, [who], false, false, () => { if (s.bites.length) return; q.target ??= who; q.seen = s.now(); if (shot && q.s === Z.CLIMB && q.y > base.groundAt(q.x, q.z, q.y - 1) + 1.2) { shot = false; knocked++; const y = q.y; s.z.hurt(q, 10, null, s.now()); expect(q.s).not.toBe(Z.CLIMB); s.run(0.6, [who]); if (q.y < y - 0.5) dropped++; } });
+      // One alone cannot open a shut door it meets up there.
+      if ((s.bites.length || q.s === Z.POUND) && Math.abs(q.y - l.y) < 1.7) up++; else console.error(`not up: ${l.x.toFixed(0)} ${l.y.toFixed(1)} ${l.z.toFixed(0)}, zombie ${q.x.toFixed(1)} ${q.y.toFixed(1)} ${q.z.toFixed(1)} state ${q.s} ${base.map.pois.find((p) => p.big && Math.hypot(p.x - l.x, p.z - l.z) < p.r)?.name}`);
+    }
+    console.error(`up ${up} of ${tried} high places, ${dropped} of ${knocked} knocked down`); expect(tried).toBeGreaterThan(5); expect(up / tried).toBeGreaterThan(0.75); expect(knocked).toBeGreaterThan(1); expect(dropped / knocked).toBeGreaterThan(0.8);
+  });
+  it("smell somebody who lies still on a roof for 45 seconds, but not on the ground", () => {
+    const l = base.map.lootSpots.find((l) => l.y - base.map.height(l.x, l.z) > 4 && Array.from({ length: 8 }, (_, i) => base.raycast(l.x, l.y + 1.45, l.z, Math.sin(i * 0.785), 0, Math.cos(i * 0.785), 6, false)).every((d) => d >= 6))!; expect(l).toBeDefined();
+    for (const up of [true, false]) {
+      const s = stage(12), [gx, gy, gz] = flat(base), who = up ? person(l.x, l.y, l.z, 0, 2) : person(gx, gy, gz, 0, 2), m = who.move;
+      const q = s.z.rise(m.x + 40, m.z, 0, undefined, true); q.pack = { x: q.x, z: q.z, until: 1e9, loud: 0 };
+      s.run(40, [who]); expect(q.target).toBeNull(); s.run(8, [who]); expect(!!q.target).toBe(up);
+    }
+  });
+  it("a sleeper lies still for whoever walks past, wakes from steps right beside it, and can be killed from any side", () => {
+    for (const [away, wakes] of [[6, false], [2, true]] as const) {
+      const s = stage(3), [x, y, z] = flat(base, 24), who = person(x + away, y, z, 2.6), q = s.z.rise(x, z, 0, undefined, true, ZK.SLEEPER); q.s = Z.SLEEP;
+      s.run(2, [who]); expect(q.s !== Z.SLEEP, `${away} m`).toBe(wakes); expect(q.target).toBe(wakes ? who : null);
+    }
+    const s = stage(3), [x, y, z] = flat(base), q = s.z.rise(x, z, 0, undefined, true, ZK.SLEEPER); q.s = Z.SLEEP; q.yaw = 0;
+    expect(s.z.prey(q.id, { x, y, z: z - 1.2 }, 0)).toBe(q); s.z.hurt(q, 10, null, 1); expect(q.s).not.toBe(Z.SLEEP);
+  });
+  it("a screamer brings others from far around unless it is killed in time", () => {
+    for (const killed of [false, true]) {
+      const s = stage(6), [x, y, z] = flat(base, 24), who = person(x, y, z, 2), q = s.z.rise(x + 9, z, 0, undefined, true, ZK.SCREAMER); q.yaw = Math.PI / 2;
+      const far = [0, 1, 2, 3].map((i) => { const o = s.z.rise(x + 50 + i * 3, z + 10, 0, undefined, true); o.yaw = -Math.PI / 2; o.pack = { x: o.x, z: o.z, until: 1e9, loud: 0 }; return o; }), was = far.map((o) => Math.hypot(o.x - x, o.z - z));
+      s.run(0.6, [who]); expect(q.s).toBe(Z.SCREAM); if (killed) s.z.hurt(q, 999, null, s.now()); s.run(9, [who]);
+      const came = far.filter((o, i) => Math.hypot(o.x - x, o.z - z) < was[i] - 6).length; if (killed) expect(came).toBe(0); else expect(came).toBeGreaterThan(2);
+    }
+  });
+  it("a spitter spits from afar at whoever it sees and only bites close by", () => {
+    const s = stage(6), [x, y, z] = flat(base, 24), who = person(x, y, z, 2), q = s.z.rise(x + 11, z, 0, undefined, true, ZK.SPITTER); q.yaw = Math.PI / 2;
+    s.run(9, [who]); expect(s.spat.length).toBeGreaterThan(1); expect(s.spat.length).toBeLessThan(4); expect(s.bites.length).toBe(0); expect(Math.hypot(s.spat[0][0] - x, s.spat[0][2] - z)).toBeLessThan(3); expect(s.spat[0][3]).toBeGreaterThan(400);
+    expect(Math.hypot(q.x - x, q.z - z)).toBeGreaterThan(8); who.move.x = q.x - 1.5; who.move.y = q.y; who.move.z = q.z; s.run(3, [who]); expect(s.bites.length).toBeGreaterThan(0);
+  });
+  it("a climber is up a wall in half the time", () => {
+    const l = base.map.lootSpots.find((l) => l.y - base.map.height(l.x, l.z) > 4 && Array.from({ length: 8 }, (_, i) => base.raycast(l.x, l.y + 1.45, l.z, Math.sin(i * 0.785), 0, Math.cos(i * 0.785), 6, false)).every((d) => d >= 6))!;
+    const time = (k: number) => { const s = stage(2), who = person(l.x, l.y, l.z, 2), q = s.z.rise(l.x + 9, l.z + 2, 0, undefined, true, k); let on = 0; s.run(40, [who], false, false, () => { if (s.bites.length) return; q.target ??= who; q.seen = s.now(); if (q.s === Z.CLIMB) on++; }); expect(s.bites.length, `kind ${k}`).toBeGreaterThan(0); return on / 30; };
+    const slow = time(ZK.HOLLOW), fast = time(ZK.CLIMBER); console.error(`climbing ${slow.toFixed(1)} s, climber ${fast.toFixed(1)} s`); expect(fast).toBeLessThan(slow * 0.6);
+  });
+  it("can be killed from behind only while they have noticed nobody", () => {
+    const s = stage(4), [x, y, z] = flat(base), q = s.z.rise(x, z, 0, undefined, true); q.yaw = 0;
+    const back = { x, y: q.y, z: z + 1.2 }; expect(s.z.prey(q.id, back, 0)).toBe(q); expect(s.z.prey(q.id, { ...back, z: z - 1.2 }, 0)).toBeNull(); expect(s.z.prey(q.id, { ...back, z: z + 3 }, 0)).toBeNull();
+    q.held = 2000; q.wx = x; q.wz = z - 20; q.speed = 1.3; s.run(1, []); expect(Math.hypot(q.x - x, q.z - z)).toBeLessThan(0.1);
+    // Somebody can sneak up to it without being noticed.
+    const w = person(x, y, z + 9, 0, 1); q.held = 0; q.pack = { x, z, until: 1e9, loud: 0 }; q.wx = x; q.wz = z; s.run(4, [w], false, false, () => { q.yaw = 0; w.move.z -= 2.3 / 30; if (w.move.z < z + 1.2) w.move.z = z + 1.2; }); expect(q.target).toBeNull();
+    q.target = w; expect(s.z.prey(q.id, back, 0)).toBeNull();
+  });
+  const flat = (w: World, clearOf = 14) => { for (let x = -300; x < 300; x += 12) for (let z = 100; z < 500; z += 12) { const y = w.map.height(x, z); if (y > 4 && Array.from({ length: 16 }, (_, i) => w.raycast(x, y + 1, z, Math.sin(i * 0.393), 0, Math.cos(i * 0.393), clearOf, true)).every((d) => d >= clearOf)) return [x, y, z] as const; } throw new Error("no open ground"); };
   it("five knock on a shut door in vain, six break it down and get in", () => {
     const list = fronts(base); expect(list.length).toBeGreaterThan(10);
     let through = 0, tried = 0;
@@ -43,7 +111,7 @@ describe("the dead", () => {
       for (let k = 0; k < n; k++) s.z.rise(f.d.x + f.nx * (3 + (k % 3)) + f.nz * (Math.floor(k / 3) - 0.5), f.d.z + f.nz * (3 + (k % 3)) - f.nx * (Math.floor(k / 3) - 0.5), 0, undefined, true);
       s.run(25, [who]);
       if (n < Z_BREAK) { expect(s.world.doors[f.i], `door ${f.i}`).toBe(DOOR.SHUT); expect(s.hp.size).toBe(0); }
-      else { tried++; if (s.world.doors[f.i] === DOOR.GONE && s.bites.length) through++; }
+      else { tried++; if (s.world.doors[f.i] === DOOR.GONE && s.bites.length) through++; else console.error(`shut out: ${f.d.x.toFixed(0)} ${f.d.y.toFixed(1)} ${f.d.z.toFixed(0)}, ${base.map.pois.find((p) => p.big && Math.hypot(p.x - f.d.x, p.z - f.d.z) < p.r)?.name}, door ${s.world.doors[f.i]}, ${s.z.all.map((q) => `${(q.x - f.d.x).toFixed(1)} ${(q.z - f.d.z).toFixed(1)} s${q.s}`).join("; ")}`); }
     }
     expect(through / tried).toBeGreaterThan(0.7);
   });
@@ -54,7 +122,6 @@ describe("the dead", () => {
     expect(Math.hypot(q.x - x, q.z - z)).toBeLessThan(was - 15);
     expect(s.z.hurt(q, 99, null, s.now())).toBe(false); expect(s.z.hurt(q, 1, null, s.now())).toBe(true); expect(q.s).toBe(Z.DEAD);
   });
-  const flat = (w: World, clearOf = 14) => { for (let x = -300; x < 300; x += 12) for (let z = 100; z < 500; z += 12) { const y = w.map.height(x, z); if (y > 4 && Array.from({ length: 16 }, (_, i) => w.raycast(x, y + 1, z, Math.sin(i * 0.393), 0, Math.cos(i * 0.393), clearOf, true)).every((d) => d >= clearOf)) return [x, y, z] as const; } throw new Error("no open ground"); };
   it("do not notice anybody who crouches or lies a few steps away, but do notice whoever walks", () => {
     for (const [stance, seen] of [[1, false], [2, false], [0, true]] as const) {
       const s = stage(4), [x, y, z] = flat(base, 24), who = person(x + 7, y, z, 1.5, stance); let found = false;
@@ -85,10 +152,10 @@ describe("the dead", () => {
     for (let i = 0; i < 600; i++) { const t = performance.now(); s.run(1 / 30, who); const d = performance.now() - t; if (i > 5) { worst = Math.max(worst, d); sum += d; n++; } }
     console.error(`${s.z.all.length} hunting: mean ${(sum / n).toFixed(2)} ms, worst ${worst.toFixed(1)} ms of a 33 ms tick`); expect(sum / n).toBeLessThan(6);
   });
-  it("ninety of them cost the server little", () => {
+  it("a full night of them costs the server little", () => {
     const s = stage(3), t = base.map.trees, who = Array.from({ length: 10 }, (_, i) => { const p = t[Math.floor((i + 0.5) * t.length / 10)]; return person(p.x + 2, p.y, p.z); });
     s.run(60, who, true); const n = s.z.all.length, from = performance.now(); s.run(20, who, true); const share = (performance.now() - from) / 20000;
     console.error(`${n} dead: ${(share * 100).toFixed(2)}% of one core`);
-    expect(n).toBeGreaterThan(60); expect(n).toBeLessThanOrEqual(90); expect(share).toBeLessThan(0.12);
+    expect(n).toBeGreaterThan(120); expect(n).toBeLessThanOrEqual(170); expect(share).toBeLessThan(0.12);
   });
 });

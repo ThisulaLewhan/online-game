@@ -380,6 +380,50 @@ export function prop(g: Geo, p: Prop) {
       for (const [y, z] of [[0.22, -0.6], [0.22, -0.2], [0.22, 0.2], [0.22, 0.6], [0.56, -0.4], [0.56, 0], [0.56, 0.4], [0.9, -0.2], [0.9, 0.2]]) { g.cyl(0.2, 0.21, 4.2 + r(y * 9 + z) * 0.3, "#6d5640", 0, y, z, 0, 0, Math.PI / 2, 10); for (const s of [-1, 1]) g.cyl(0.18, 0.18, 0.02, "#c2a278", s * 2.24, y, z, 0, 0, Math.PI / 2, 10); }
       for (const x of [-1.5, 1.5]) for (const z of [-0.88, 0.88]) g.box(0.1, 1.2, 0.1, "#7d6244", x, 0.6, z);
       break;
+    case "cooling": {
+      // The waist of the tower lies high up, and it stands on slanted legs with air between them.
+      const R = (y: number) => 8.6 * Math.sqrt(1 + ((y - 27) / 22.5) ** 2), out: THREE.Vector2[] = [], n = 14;
+      for (let i = 0; i <= n; i++) { const y = 2.6 + (i / n) * 33.4; out.push(new THREE.Vector2(R(y), y)); }
+      for (let i = n; i >= 0; i -= 2) { const y = 2.6 + (i / n) * 33.4; out.push(new THREE.Vector2(R(y) - 0.45, y)); }
+      g.add(new THREE.LatheGeometry(out, 36), "#c9c6ba", 0, 0, 0, 0, 0, 0, 1, 0.25);
+      for (const [y, c] of [[33.2, "#a8513f"], [35.6, "#8f8c83"]] as const) g.add(new THREE.CylinderGeometry(R(y + 0.5) + 0.06, R(y - 0.5) + 0.06, 1, 36, 1, true), c, 0, y, 0);
+      for (let i = 0; i < 26; i++) { const a = (i / 26) * Math.PI * 2; g.box(0.34, 3.1, 0.34, "#b5b1a6", Math.cos(a) * 12.8, 1.2, Math.sin(a) * 12.8, 0, -a, i % 2 ? 0.2 : -0.2); }
+      g.cyl(13.4, 13.6, 0.7, "#8f8c83", 0, 0.1, 0, 0, 0, 0, 36);
+      break;
+    }
+    case "dome": {
+      const pts: THREE.Vector2[] = []; for (let i = 0; i <= 9; i++) { const a = (i / 9) * (Math.PI / 2); pts.push(new THREE.Vector2(Math.max(0.001, Math.cos(a) * 10.6), 2 + Math.sin(a) * 6.4)); }
+      g.cyl(10.6, 10.6, 2.2, "#c3c1b6", 0, 0.9, 0, 0, 0, 0, 36); g.cyl(10.85, 10.85, 0.4, "#b98b2f", 0, 1.9, 0, 0, 0, 0, 36); g.add(new THREE.LatheGeometry(pts, 36), "#dcdad0");
+      for (let i = 0; i < 4; i++) for (let k = 0; k < 6; k++) { const a = ((k + 0.5) / 6) * (Math.PI / 2); g.box(1.8, 0.12, 0.16, "#a9a79c", Math.cos((i * Math.PI) / 2) * Math.cos(a) * 10.65, 2 + Math.sin(a) * 6.45, -Math.sin((i * Math.PI) / 2) * Math.cos(a) * 10.65, 0, (i * Math.PI) / 2, Math.PI / 2 + a * 0.85 - 0.1); }
+      g.cyl(0.5, 0.7, 1, "#8f8c83", 0, 8.7, 0);
+      break;
+    }
+    case "chimney":
+      for (let i = 0; i < 8; i++) g.cyl(1.55 - i * 0.075, 1.625 - i * 0.075, 5, i > 3 && i % 2 ? "#a8432f" : "#d3d1c8", 0, 2.5 + i * 5, 0, 0, 0, 0, 20);
+      g.cyl(1.9, 2.1, 1, "#8f8c83", 0, 0.3, 0, 0, 0, 0, 20); g.cyl(1.25, 1.25, 0.3, "#3a3a36", 0, 40, 0, 0, 0, 0, 20);
+      break;
+    case "airliner": {
+      const skin = "#e2e0d6", trim = "#3d5566", dark = "#22292d";
+      const hull = [[-15.4, 0.05, -0.35], [-15, 0.6, -0.3], [-14, 1.15, -0.15], [-12.2, 1.6, 0], [-10, 1.72, 0], [7, 1.72, 0], [11, 1.3, 0.35], [15, 0.3, 0.9]];
+      for (let i = 1; i < hull.length; i++) { const [x0, r0, y0] = hull[i - 1], [x1, r1, y1] = hull[i], l = x1 - x0; g.add(new THREE.CylinderGeometry(r1, r0, Math.hypot(l, y1 - y0) + 0.02, 20, 1, true), skin, (x0 + x1) / 2, 3.2 + (y0 + y1) / 2, 0, 0, 0, -Math.PI / 2 + Math.atan2(y1 - y0, l)); }
+      for (const s of [-1, 1]) {
+        g.box(24, 0.28, 0.05, trim, -1, 3.0, s * 1.71); for (let i = 0; i < 22; i++) g.box(0.34, 0.42, 0.05, dark, -10.4 + i * 0.86, 3.62, s * 1.675, s * -0.24);
+        g.box(0.95, 1.7, 0.06, "#c9c6ba", -11.4, 3.2, s * 1.62); g.box(0.9, 0.5, 0.9, dark, -13.5, 4.02, s * 0.5, s * 0.5, 0, 0.5);
+        g.add(new THREE.BoxGeometry(4.6, 0.36, 7.4), "#c9c8be", 0.8, 2.25, s * 4.4, s * -0.05, s * 0.38, 0); g.add(new THREE.BoxGeometry(2.7, 0.24, 6.6), "#c9c8be", 3.4, 2.56, s * 10.6, s * -0.05, s * 0.38, 0); g.box(1.6, 1.3, 0.12, trim, 4.9, 3.3, s * 13.8, 0, 0, -0.3);
+        g.cyl(0.78, 0.7, 3.2, "#b8b7ad", 0.4, 1.35, s * 5, 0, 0, Math.PI / 2, 18); g.cyl(0.66, 0.66, 0.1, dark, -1.2, 1.35, s * 5, 0, 0, Math.PI / 2, 18); g.box(1.8, 0.7, 0.2, "#b8b7ad", 0.6, 2.0, s * 5);
+        g.add(new THREE.BoxGeometry(1.9, 0.18, 4.4), "#c9c8be", 14, 4.4, s * 2.3, 0, s * 0.32, 0); g.cyl(0.55, 0.55, 0.42, "#1b1b19", 2.4, 0.55, s * 1.9, Math.PI / 2, 0, 0, 16); g.cyl(0.12, 0.12, 1.6, "#8b8f8c", 2.4, 1.3, s * 1.6);
+      }
+      g.box(3, 5.2, 0.3, trim, 13.6, 7, 0, 0, 0, -0.38); g.box(1.7, 0.5, 0.32, "#b98b2f", 14.7, 8.6, 0, 0, 0, -0.38); g.cyl(0.4, 0.4, 0.4, "#1b1b19", -11.8, 0.4, 0, Math.PI / 2, 0, 0, 14); g.cyl(0.1, 0.1, 1.5, "#8b8f8c", -11.8, 1.1, 0);
+      break;
+    }
+    case "missile": {
+      const c = "#59633f", d = "#454d32", k = "#1c1d1a";
+      g.box(7.4, 0.32, 2.1, d, 0, 0.95, 0); g.soft(1.7, 1.3, 2.3, c, -2.8, 1.75, 0, 0, 0, 0, 0.12); g.box(0.06, 0.55, 1.9, "#23303a", -3.66, 1.95, 0, 0, 0, -0.1); g.box(1, 0.9, 2.2, c, -1.4, 1.5, 0); g.box(0.2, 0.3, 2.3, d, -3.75, 0.85, 0);
+      for (const x of [-2.7, -1.2, 1.3, 2.7]) for (const z of [-0.95, 0.95]) { g.cyl(0.55, 0.55, 0.4, k, x, 0.55, z, Math.PI / 2, 0, 0, 16); g.cyl(0.24, 0.24, 0.42, "#555c44", x, 0.55, z, Math.PI / 2, 0, 0, 10); }
+      for (const z of [-0.56, 0.56]) for (const y of [0, 0.98]) { g.cyl(0.45, 0.45, 5, y ? c : d, 1.3, 1.75 + y, z, 0, 0, Math.PI / 2 - 0.09, 16); g.cyl(0.47, 0.47, 0.14, "#8a8d6a", -1.2, 1.54 + y, z, 0, 0, Math.PI / 2 - 0.09, 16); g.cyl(0.47, 0.47, 0.14, "#8a8d6a", 3.8, 1.97 + y, z, 0, 0, Math.PI / 2 - 0.09, 16); }
+      for (const x of [-0.4, 3]) g.box(0.2, 1.9, 2.1, d, x, 1.95, 0);
+      break;
+    }
     case "sofa": {
       const c = new THREE.Color(p.size), d = c.clone().multiplyScalar(0.8);
       g.soft(1.9, 0.36, 0.84, d, 0, 0.24, 0, 0, 0, 0, 0.15); for (const x of [-0.4, 0.4]) g.soft(0.76, 0.18, 0.66, c, x, 0.46, 0.06, 0, 0, 0, 0.3);

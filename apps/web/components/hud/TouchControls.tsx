@@ -8,6 +8,7 @@ import { fit, shapeOf, widthOf, type ControlId, type Frame, type Layout, type Pl
 import { layoutFor, useControls } from "@/stores/controls";
 import { useGame } from "@/stores/game";
 import { useSettings } from "@/stores/settings";
+import { HELD_NAME, throwables } from "@/lib/throwables";
 import { CONTROL_ICON, Icon, type IconId } from "./icons";
 import { PickupCard } from "./items";
 
@@ -129,7 +130,7 @@ function Pad({ id, v, label, text, icon, count, active, look, onDown, onUp }: {
       onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); if (held.current !== null) return; held.current = e.pointerId; if (look) l.down(e); buzz(); onDown(); }}
       onPointerMove={look ? l.move : undefined} onPointerUp={up} onPointerCancel={up} onLostPointerCapture={up}>
       <Face id={id} size={v.size} text={text} icon={icon} />
-      {count !== undefined && <span className="absolute -right-0.5 -top-0.5 min-w-[18px] bg-ink px-1 text-center text-sm font-bold leading-[18px] tabular-nums">{count}</span>}
+      {count !== undefined && <span className="absolute -right-0.5 -top-0.5 min-w-[18px] bg-ink px-1 text-center text-bone text-sm font-bold leading-[18px] tabular-nums">{count}</span>}
     </div>
   );
 }
@@ -189,7 +190,7 @@ export default function TouchControls({ alive, playing }: { alive: boolean; play
   );
 }
 
-const USE_ICON: Record<string, IconId> = { door: "door", ride: "ride", revive: "heal", refuel: "fuel" };
+const USE_ICON: Record<string, IconId> = { door: "door", ride: "ride", revive: "heal", refuel: "fuel", stab: "knife" };
 /** Says what it does in words, since it does something else at every door, car and friend. */
 function UseStrip({ l }: { l: Layout }) {
   const use = useGame((s) => s.hud.use), also = useGame((s) => s.hud.also), riding = useGame((s) => !!s.hud.ride);
@@ -251,7 +252,9 @@ function Driving({ l }: { l: Layout }) {
 
 function Pads({ l, riding }: { l: Layout; riding: boolean }) {
   const aiming = useGame((s) => s.hud.aiming), scoped = useGame((s) => s.hud.scoped), sight = useGame((s) => s.hud.sight), stance = useGame((s) => s.hud.stance), down = useGame((s) => s.hud.down);
-  const loot = useGame((s) => s.hud.loot), busy = useGame((s) => s.hud.heal > 0 || !!s.hud.busy), hurt = useGame((s) => s.hud.hp < MAX_HP), holding = useGame((s) => s.hud.holding), inv = useGame((s) => s.inv), cook = useGame((s) => s.hud.cook?.k);
+  const loot = useGame((s) => s.hud.loot), busy = useGame((s) => s.hud.heal > 0 || !!s.hud.busy), hurt = useGame((s) => s.hud.hp < MAX_HP), holding = useGame((s) => s.hud.holding), inv = useGame((s) => s.inv), cook = useGame((s) => s.hud.cook?.k), held = useGame((s) => s.hud.held);
+  const pick = useGame((s) => s.hud.pick), list = throwables(inv, riding), choice = list.find((o) => o.k === (held ?? pick)) ?? list[0];
+  const shoot = held ? { icon: held as IconId } : {}, verb = held === "flare" ? "Fire the flare gun" : held ? "Hold to aim, let go to throw" : "Shoot";
   const act = (a: Action) => () => input.onAction?.(a);
   // Buttons under the looking thumb also turn the view, so it never has to lift. The moving thumb does not.
   const looks = (id: ControlId) => l[id].side !== l.stick.side;
@@ -259,8 +262,8 @@ function Pads({ l, riding }: { l: Layout; riding: boolean }) {
   if (down) return pad("fire", "Call for help", act("use"), { icon: "help" });
   return (
     <>
-      {pad("fire", "Shoot", press.onDown, { onUp: press.onUp })}
-      {pad("fire2", "Shoot with the other thumb", press.onDown, { onUp: press.onUp })}
+      {pad("fire", verb, press.onDown, { onUp: press.onUp, ...shoot })}
+      {pad("fire2", "Shoot with the other thumb", press.onDown, { onUp: press.onUp, ...shoot })}
       {pad("aim", cook ? "Cancel throw" : "Aim", () => toggleAim(true), { onUp: () => toggleAim(false), active: aiming, text: cook ? "X" : undefined })}
       {!riding && pad("jump", "Jump", () => input.jumpPad(true), { onUp: () => input.jumpPad(false) })}
       {/* Both latch, since the thumb is needed elsewhere. Pressing the lit one, or jump, stands you up. */}
@@ -269,10 +272,8 @@ function Pads({ l, riding }: { l: Layout; riding: boolean }) {
       {pad("reload", "Reload", act("reload"))}
       {inv?.slots[0] && inv.slots[1] && pad("swap", "Switch weapon", act("swap"))}
       {hurt && !!inv?.medkits && !busy && pad("heal", "Use med kit", act("heal"), { count: inv.medkits })}
-      {/* Hold to see where it lands, drag to aim, let go to throw. */}
-      {!!inv?.frags && pad("frag", "Throw frag grenade", () => input.ready("frag"), { onUp: () => input.letGo("frag"), active: cook === "frag", count: inv.frags })}
-      {!!inv?.smokes && pad("smoke", "Throw smoke grenade", () => input.ready("smoke"), { onUp: () => input.letGo("smoke"), active: cook === "smoke", count: inv.smokes })}
-      {!!inv?.flares && !riding && pad("flare", "Fire flare gun", act("flare"))}
+      {/* Takes one in hand, tap again for the next. The fire control then aims and throws it. */}
+      {choice && pad("frag", held ? `${HELD_NAME[held]} in hand. Tap for the next` : "Take a grenade, stone or flare gun", act("hand"), { active: !!held, icon: choice.k, count: choice.n })}
       {scoped && SIGHTS[sight].max && <ZoomRing v={l.zoom} />}
       {scoped && (SIGHTS[sight].max ?? SIGHTS[sight].zoom) >= 4 && pad("breath", "Hold breath", () => { input.touchSteady = true; }, { onUp: () => { input.touchSteady = false; }, active: holding })}
       {loot && !busy && <button type="button" className="touch-card" data-testid="loot" style={spot("loot", l.loot)} onPointerDown={() => { buzz(); act("pickup")(); }}><PickupCard touch /></button>}

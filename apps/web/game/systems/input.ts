@@ -1,4 +1,4 @@
-import { BTN, MODES, clamp, type DropWhat, type ThrowKind } from "@dropzone/shared";
+import { BTN, MODES, clamp, type DropWhat } from "@dropzone/shared";
 import { enterGameView, isTouch } from "@/lib/device";
 import { useGame } from "@/stores/game";
 import { useSettings } from "@/stores/settings";
@@ -6,11 +6,11 @@ import { useSettings } from "@/stores/settings";
 /** Radians per CSS pixel dragged. A swipe across half a phone turns roughly a third of a circle. */
 const TOUCH_LOOK = 0.0062;
 
-export type Action = "reload" | "slot0" | "slot1" | "pickup" | "heal" | "next" | "prev" | "sightUp" | "sightDown" | "sight" | "swap" | "use" | "also" | "seat" | "jump" | "lamp" | "flare" | `drop:${DropWhat}`;
+export type Action = "reload" | "slot0" | "slot1" | "pickup" | "heal" | "next" | "prev" | "sightUp" | "sightDown" | "sight" | "swap" | "use" | "also" | "seat" | "jump" | "lamp" | "hand" | `drop:${DropWhat}`;
 /** Rows of the bag, in the order it lists them. The number keys drop them while it is open. */
-export const BAG: DropWhat[] = ["slot0", "slot1", "vest", "helmet", "medkit", "frag", "smoke", "fuelcan", "ghillie", "ammo556", "ammo762", "ammo9", "ammo50", "shells", "flare"];
+export const BAG: DropWhat[] = ["slot0", "slot1", "vest", "helmet", "medkit", "frag", "smoke", "fuelcan", "ghillie", "ammo556", "ammo762", "ammo9", "ammo50", "shells", "flare", "stone"];
 /** The key that drops each line of the bag: the whole number row, then the three keys behind P. A kind of thing always keeps its key. */
-export const BAG_KEYS: [code: string, label: string][] = [...[1, 2, 3, 4, 5, 6, 7, 8, 9, 0].map((n): [string, string] => [`Digit${n}`, String(n)]), ["Minus", "-"], ["Equal", "="], ["BracketLeft", "["], ["BracketRight", "]"], ["Backslash", "\\"]];
+export const BAG_KEYS: [code: string, label: string][] = [...[1, 2, 3, 4, 5, 6, 7, 8, 9, 0].map((n): [string, string] => [`Digit${n}`, String(n)]), ["Minus", "-"], ["Equal", "="], ["BracketLeft", "["], ["BracketRight", "]"], ["Backslash", "\\"], ["Quote", "'"]];
 
 /**
  * Player input. On desktop it is live while the pointer is locked to the game. On touch devices there is no
@@ -45,8 +45,6 @@ class Input {
   zoom = 1;
   /** the on-screen control for holding one's breath is down */
   touchSteady = false;
-  /** a grenade held ready to throw, and the one just let go */
-  cook: ThrowKind | null = null; hurl: ThrowKind | null = null;
   /** when the player last turned the view themselves */
   looked = 0;
   private wheelAt = 0;
@@ -61,7 +59,7 @@ class Input {
       if (this.touch) return;
       this.locked = document.pointerLockElement === el; this.settle(false);
       const g = useGame.getState();
-      if (this.mapping && !this.locked) { this.fire = this.aim = this.clicked = false; this.cook = this.hurl = null; return; }
+      if (this.mapping && !this.locked) { this.fire = this.aim = this.clicked = false; return; }
       if (!this.locked) this.release(); else if (g.mapOpen || g.kitOpen) g.set({ mapOpen: false, kitOpen: false });
       if (g.screen === "lobby" && g.lobby && g.lobby.phase !== "lobby" && !g.result) g.set({ paused: !this.locked });
     };
@@ -105,12 +103,10 @@ class Input {
       if (e.repeat) return;
       if (e.code === "Tab") useGame.getState().set({ board: true });
       this.keys.add(e.code);
-      const a = ({ KeyR: "reload", Digit1: "slot0", Digit2: "slot1", KeyE: "pickup", KeyF: "use", KeyB: "also", KeyX: "seat", KeyH: "heal", KeyQ: "sight", KeyV: "lamp", KeyN: "flare", KeyD: "next", KeyA: "prev" } as const)[e.code as "KeyR"];
+      const a = ({ KeyR: "reload", Digit1: "slot0", Digit2: "slot1", KeyE: "pickup", KeyF: "use", KeyB: "also", KeyX: "seat", KeyH: "heal", KeyQ: "sight", KeyV: "lamp", KeyG: "hand", KeyD: "next", KeyA: "prev" } as const)[e.code as "KeyR"];
       const g = useGame.getState(), row = g.bag ? BAG_KEYS.findIndex(([code]) => code === e.code) : -1;
       if (row >= 0) { e.preventDefault(); this.onAction?.(`drop:${BAG[row]}`); return; }
       if (a) this.onAction?.(a);
-      if (e.code === "KeyG") this.ready("frag");
-      if (e.code === "KeyT") this.ready("smoke");
       if (e.code === "KeyK") { const s = useSettings.getState(); s.set({ keyHints: !s.keyHints }); }
       if (e.code === "KeyI") g.set({ bag: !g.bag });
       if (e.code === "KeyC") this.toggle(1);
@@ -119,7 +115,7 @@ class Input {
       if (e.code === "KeyL" && g.lobby && MODES[g.lobby.mode].loadout) g.set({ kitOpen: true });
       if (e.code === "KeyM") useGame.getState().set({ mapOpen: !useGame.getState().mapOpen });
     };
-    const ku = (e: KeyboardEvent) => { this.keys.delete(e.code); if (e.code === "KeyG") this.letGo("frag"); if (e.code === "KeyT") this.letGo("smoke"); if (e.code === "Space") this.rising = false; if (e.code === "Tab") useGame.getState().set({ board: false }); };
+    const ku = (e: KeyboardEvent) => { this.keys.delete(e.code); if (e.code === "Space") this.rising = false; if (e.code === "Tab") useGame.getState().set({ board: false }); };
     const blur = () => this.release();
     const menu = (e: Event) => e.preventDefault();
     const chart = useGame.subscribe((s, was) => { const open = s.mapOpen || s.kitOpen; if (open !== (was.mapOpen || was.kitOpen)) this.chart(open); });
@@ -187,9 +183,6 @@ class Input {
     this.yaw -= dx * k;
     this.pitch = clamp(this.pitch - dy * k * 0.8 * (s.invertY ? -1 : 1), -1.35, 1.35);
   }
-  /** Holding takes aim, letting go throws. */
-  ready(k: ThrowKind) { if (this.locked) this.cook = k; }
-  letGo(k: ThrowKind) { if (this.cook === k) { this.cook = null; this.hurl = k; } }
   toggle(to: 1 | 2) { this.stopRun(); this.stance = this.stance === to ? 0 : to; }
   /** From a crouch or lying down, the first press gets the player up. The next one jumps. */
   pressJump() { this.rising = this.stance > 0; this.stance = 0; this.onAction?.("jump"); }
@@ -208,7 +201,7 @@ class Input {
   /** Ends the running lock. Anything that asks for a steady hand or another way of moving does this. */
   stopRun() { if (this.auto) this.rest(); }
   private rest() { this.auto = false; this.touchButtons &= ~(BTN.FWD | BTN.BACK | BTN.LEFT | BTN.RIGHT | BTN.SPRINT); this.onRest?.(); }
-  private release() { this.rest(); this.touchSteady = false; this.keys.clear(); useGame.getState().set({ board: false }); this.touchButtons = 0; this.fire = this.aim = this.clicked = false; this.cook = this.hurl = null; }
+  private release() { this.rest(); this.touchSteady = false; this.keys.clear(); useGame.getState().set({ board: false }); this.touchButtons = 0; this.fire = this.aim = this.clicked = false; }
   get buttons() {
     const k = this.keys;
     const b = (k.has("KeyW") ? BTN.FWD : 0) | (k.has("KeyS") ? BTN.BACK : 0) | (k.has("KeyA") ? BTN.LEFT : 0) | (k.has("KeyD") ? BTN.RIGHT : 0)

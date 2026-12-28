@@ -1,8 +1,9 @@
 import * as THREE from "three";
 import {
   BREATH_S, BTN, CRATE, FLARE_REACH, crateY, flareAt, DOOR, FLAG, HEAL_MS, MODE, PICKUP_RANGE, REVIVE_MS, REVIVE_RANGE, RIDE_RANGE, TEAM_NAMES, THROWS, VEHICLES, WEAPONS, canReach, canUseDoor, seatAt, byRank, clamp, clockText, dayAt, dayOf, hasNight, BOOMS, goalOf, LADDER, MAPS, rulesOf, heightOf, lerp, pelletDirs, heatNow, heatUp, recoilOf, flightAt, shotOrigin, smoothstep, EMOTE_S, type ResultMsg, spreadFor, stanceOf, dialZoom, nextMark, turnDial, submerged, wrapAngle, zoomFov, WATER_LEVEL, isMapSize, mapKey, MAX_HP, SIGHTS,
-  hasZombies, sees, hitZombie, type DropWhat, type Daytime, type FireMsg, type MapId, type MapSize, type Phase, type SightId, type VehicleKind, type WeaponId,
+  hasZombies, sees, hitZombie, behind, sirenOn, stepNoise, STAB_REACH, Z, ZK, Z_HEAR, DARK, SUNRISE, type DropWhat, type Daytime, type FireMsg, type MapId, type MapSize, type Phase, type SightId, type VehicleKind, type WeaponId,
 } from "@dropzone/shared";
+import { nextHeld, throwables, type Held } from "@/lib/throwables";
 import { mapImage } from "@/components/hud/mapImage";
 import { net, type NetPlayer, type NetState } from "@/lib/net";
 import { EMPTY_HUD, useGame, type Hud, type Use } from "@/stores/game";
@@ -87,7 +88,10 @@ export class Engine {
   private rideYaw: number | null = null;
   /** auto scope: raised by the trigger, and whether a shot waits for the glass to come up */
   private autoOn = false; private autoShot = false;
-  private cookAt = 0; private cooking = false; private threwAt = 0; private power = 0; private warned = -1; private wasShrinking = false;
+  private cookAt = 0; private cooking = false;
+  /** what is in the hand instead of the gun, the kind thrown last, and the presses since the gun was put away */
+  private held: Held | null = null; private lastHeld: Held = "frag"; private heldTurn = 0; private windUp = false; private letUp = false;
+  private threwAt = 0; private power = 0; private warned = -1; private wasShrinking = false;
   private aimHit = new V(); private blocked = false;
   /** 0 over the shoulder, 1 with the eye at the sight */
   private sightT = 0; private through = false; private sighted = false;
@@ -289,7 +293,7 @@ export class Engine {
     // shared follow-ups
     const low = this.cam.position.y < WATER_LEVEL && session.world.map.height(this.cam.position.x, this.cam.position.z) < WATER_LEVEL;
     if (low !== this.under) this.murk(low);
-    this.dawn(inMatch ? s : null);
+    this.dawn(inMatch ? s : null, dt);
     this.bulbs(inMatch ? s : null);
     if (this.day || this.under) (this.scene.fog as THREE.FogExp2).color.copy(this.under ? tmpC.copy(UNDER).multiply(daylight.tint.value) : HAZE);
     this.carry(dt, inMatch ? s : null);
@@ -317,7 +321,18 @@ export class Engine {
     this.light(theme);
     sfx.muffle(under);
   }
-  private light(theme = this.built!.theme) { paintDay(this.day, theme, { lift: this.post ? 1 : 1.45, sun: this.sun, hemi: this.hemi, scene: this.scene, sky: this.sky.material as THREE.ShaderMaterial }, this.under, !!this.haunt); }
+  private light(theme = this.built!.theme) { paintDay(this.day, theme, { lift: this.post ? 1 : 1.45, open: this.open, sun: this.sun, hemi: this.hemi, scene: this.scene, sky: this.sky.material as THREE.ShaderMaterial }, this.under, !!this.haunt); }
+  /** 1 under the open sky and near a burning lamp, 0 in a dark room. */
+  private open = 1; private roofed = false; private feelIn = 0;
+  private gloom(dt: number) {
+    const lamps = this.built!.lamps; if (!this.day || !lamps || this.day.night < 0.2) { this.open = 1; return; }
+    if ((this.feelIn -= dt) <= 0) {
+      this.feelIn = 0.2; const { x, y, z } = this.cam.position, W = session.world;
+      this.roofed = W.raycast(x, y, z, 0, 1, 0, 7, false) < 7 && [0, 1.57, 3.14, 4.71].filter((a) => W.raycast(x, y, z, Math.sin(a), 0, Math.cos(a), 9, false) < 9).length > 2
+        && !lamps.near(x, z).some((l) => !l.street && Math.hypot(l.x - x, l.z - z) < 9 && Math.abs(l.y - y) < 3 && sees(W, x, y, z, l.x, l.y - 0.1, l.z, 0.3));
+    }
+    this.open += ((this.roofed ? 0 : 1) - this.open) * (1 - Math.exp(-4 * dt));
+  }
   /** Lamps go out when the server says they were hit. A new match has all of them back. */
   private bulbs(s: NetState | null) {
     const lamps = this.built!.lamps, n = s?.dark?.size ?? 0; if (!lamps || n === lamps.out.size) return;
@@ -349,10 +364,10 @@ export class Engine {
     this.horde?.haunt(dt, this.haunt);
   }
   /** The time of day. Everybody reads it off the clock of the room, so it is equally dark for all. */
-  private dawn(s: NetState | null) {
+  private dawn(s: NetState | null, dt: number) {
     const was = this.day;
     this.day = this.haunt ? HAUNTED : s && hasNight(s) ? (this.dayTest !== null ? dayAt(this.dayTest) : s.phase === "ended" && was ? was : dayOf(s, session.serverNow())) : null;
-    if (this.day || was) this.light();
+    this.gloom(dt); if (this.day || was) this.light();
     if (was && !this.day) this.turned = -1;
     sfx.night(this.day && !this.under ? daylight.stars.value : 0);
     const me = s?.players.get(net.id);
@@ -396,6 +411,7 @@ export class Engine {
     if (this.day || beams.length) this.lights.update(dt, beams, lit, this.cam.position, this.gl.domElement.height, this.beacons);
     else if (this.lampsOn) this.lights.update(dt, beams, lit, this.cam.position, this.gl.domElement.height, this.beacons);
     this.lampsOn = !!this.day; this.beacons.length = 0;
+    this.loot.shine(this.day?.night ?? 0, performance.now() / 1000, beams.find((b) => b.own && !b.car) ?? null);
   }
   private lampsOn = false;
   /** how deep in smoke the camera is, 0..1 */
@@ -581,7 +597,7 @@ export class Engine {
 
     // local player
     const alive = me.alive, car = alive && session.ride ? session.cars.get(session.ride) ?? null : null, armed = this.armed;
-    if (car || session.cur.down) { if (car) input.stand(); if (session.cur.down || session.seat === 0) { input.aim = false; input.cook = null; } }
+    if (car || session.cur.down) { if (car) input.stand(); if (session.cur.down || session.seat === 0) { input.aim = false; this.putAway(); } }
     session.board();
     this.autoAim(now, armed && alive && play && input.locked);
     let k = 1;
@@ -624,11 +640,11 @@ export class Engine {
       if (on) {
         const c = session.carPose(on, k);
         actor.group.position.set(...seatAt(c, on.def, q.seat));
-        actor.update(dt, { ...STILL, yaw: q.seat ? p.yaw : c.yaw, pitch: p.pitch, flags: p.flags, weapon: p.weapon, alive: p.alive, ride: seatPose(on.net.kind, q.seat, c) });
+        actor.update(dt, { ...STILL, yaw: q.seat ? p.yaw : c.yaw, pitch: p.pitch, flags: p.flags, weapon: q.held ? "fists" : p.weapon, held: q.held || null, cook: q.cook, alive: p.alive, ride: seatPose(on.net.kind, q.seat, c) });
         continue;
       }
       actor.group.position.set(p.x, p.y, p.z);
-      actor.update(dt, { vx: p.vx, vy: p.vy, vz: p.vz, yaw: p.flags & FLAG.CLIMB ? this.ladderYaw(p.x, p.z, p.yaw) : p.yaw, pitch: p.pitch, flags: p.flags, stance: this.ease(id, p.flags, dt), tilt: p.flags & FLAG.PRONE ? session.world.tilt(p, p.yaw) : 0, weapon: p.weapon, alive: p.alive, room: actor.group.position.distanceToSquared(this.cam.position) < 3600 * (FOV / this.fov) ** 2 ? free : undefined });
+      actor.update(dt, { vx: p.vx, vy: p.vy, vz: p.vz, yaw: p.flags & FLAG.CLIMB ? this.ladderYaw(p.x, p.z, p.yaw) : p.yaw, pitch: p.pitch, flags: p.flags, stance: this.ease(id, p.flags, dt), tilt: p.flags & FLAG.PRONE ? session.world.tilt(p, p.yaw) : 0, weapon: q.held ? "fists" : p.weapon, held: q.held || null, cook: q.cook, alive: p.alive, room: actor.group.position.distanceToSquared(this.cam.position) < 3600 * (FOV / this.fov) ** 2 ? free : undefined });
     }
 
     this.horde?.update(dt, this.cam.position, this.fx, s.bodies);
@@ -679,14 +695,18 @@ export class Engine {
       mine.wear(me.vest, me.lid, this.shag(me.suit, this.stepY, mine));
       mine.outline(play && alive && !close && !session.ride);
       const seat = car && pose ? seatPose(car.net.kind, session.seat, pose) : null, still = seat ? 0 : 1;
-      mine.update(dt, { ride: seat, cook: this.cooking, vx: b.vx * still, vy: b.vy, vz: b.vz * still, yaw: !alive ? me.yaw : seat && session.seat === 0 ? pose!.yaw : b.climb ? this.ladderYaw(b.x, b.z, input.yaw) : input.yaw + (close ? this.swayX : 0), pitch: input.pitch, flags: this.selfFlags(), stance: b.stance, tilt: b.stance > 1 && !seat ? session.world.tilt(b, input.yaw) : 0, weapon: this.weapon, alive, room: free }, view);
+      mine.update(dt, { ride: seat, cook: this.cooking, held: this.held, vx: b.vx * still, vy: b.vy, vz: b.vz * still, yaw: !alive ? me.yaw : seat && session.seat === 0 ? pose!.yaw : b.climb ? this.ladderYaw(b.x, b.z, input.yaw) : input.yaw + (close ? this.swayX : 0), pitch: input.pitch, flags: this.selfFlags(), stance: b.stance, tilt: b.stance > 1 && !seat ? session.world.tilt(b, input.yaw) : 0, weapon: this.held ? "fists" : this.weapon, alive, room: free }, view);
     }
     if (!alive || !play) input.onTarget = false;
-    if (alive && play) { this.findAim(s, ids, b); this.throwing(now, mine, armed); this.shooting(now, w, mine, px - e.x, py - e.y, pz - e.z, armed); } else { this.nades.aim(null, 0, 0, 0, NONE); this.cooking = false; input.cook = input.hurl = null; }
+    if (alive && play) { this.findAim(s, ids, b); this.throwing(now, mine, armed); this.shooting(now, w, mine, px - e.x, py - e.y, pz - e.z, armed); } else { this.putAway(); }
     input.clicked = false;
 
-    session.flyNades(dt);
-    for (const id of session.thrown) if (id !== net.id) this.actors.get(id)?.toss();
+    this.showHand(); session.flyNades(dt);
+    for (const { by, f } of session.thrown) {
+      const actor = by === net.id ? null : this.actors.get(by), h = actor?.itemAt(); if (!actor) continue;
+      if (h) f.off = [h.x - f.n.x, h.y - f.n.y, h.z - f.n.z];
+      actor.toss();
+    }
     session.thrown.length = 0;
     for (const m of session.booms) {
       const d = this.cam.position.distanceTo(tmp.set(m.x, m.y, m.z));
@@ -730,10 +750,17 @@ export class Engine {
       this.beacons.push({ x: f.x, y: q.y, z: f.z, tone: FLARE, size: q.light ? 3.4 * (0.3 + 0.7 * q.light) : 0.8, power: 30 * q.light * flicker, reach: Math.hypot(FLARE_REACH, q.y - f.y) + 14 });
     });
     s.drops.forEach((d, id) => {
-      if (!d.lit || now >= d.lit) return;
+      if (!d.lit) return;
+      if (now >= d.lit) {
+        // Whatever was left in it burns.
+        const k = 1 - (now - d.lit) / 45000; if (k <= 0) return;
+        if (Math.random() < 0.4) this.fx.fumes(d.x, d.y + CRATE.h * 0.8, d.z, k, true);
+        this.beacons.push({ x: d.x, y: d.y + CRATE.h + 0.8, z: d.z, tone: FLARE, size: 2 * k, power: 7 * k * (0.8 + 0.2 * Math.sin(now / 53) * Math.sin(now / 91)), reach: 30 });
+        return;
+      }
       const y = crateY(d, now); if (y === null) return;
       this.beacons.push({ x: d.x, y: y + CRATE.h + (now < d.land ? 0.4 : 1.1), z: d.z, tone: CRATE_LIGHT, size: 2.6 + 0.5 * Math.sin(now / 500), power: 9, reach: 46 });
-      if (now >= d.land && turn(`d${id}`, Math.floor(now / 2600)) && cam.distanceTo(tmp.set(d.x, d.y, d.z)) < 340) sfx.siren([d.x, d.y + 1, d.z]);
+      if (sirenOn(d, now) && turn(`d${id}`, Math.floor(now / 2600)) && cam.distanceTo(tmp.set(d.x, d.y, d.z)) < 340) sfx.siren([d.x, d.y + 1, d.z]);
     });
     for (const c of session.cars.values()) if (c.net.alarm > now && turn(`c${c.id}`, Math.floor(now / 800)) && cam.distanceTo(tmp.set(c.net.x, c.net.y, c.net.z)) < 260) sfx.horn([c.net.x, c.net.y + 0.8, c.net.z]);
   }
@@ -757,25 +784,38 @@ export class Engine {
    */
   private autoAim(now: number, able: boolean) {
     const w = WEAPONS[this.weapon];
-    if (!useSettings.getState().autoScope || !able || input.aim || this.cooking || w.id === "fists" || !QUICK.has(w.sight) || session.reloadEnd > now) { this.autoOn = this.autoShot = false; return; }
+    if (!useSettings.getState().autoScope || !able || input.aim || this.held || w.id === "fists" || !QUICK.has(w.sight) || session.reloadEnd > now) { this.autoOn = this.autoShot = false; return; }
     if (input.clicked) this.autoOn = this.autoShot = true;
     if (!input.fire && !this.autoShot && now > session.lastShot + 340) this.autoOn = false;
   }
-  /** Holding the key takes aim and draws the arc, longer means farther. Letting go throws; aiming a weapon cancels. */
+  private get inHand() { return throwables(useGame.getState().inv, !!session.ride); }
+  private stopWind() { this.windUp = false; if (this.cooking) { this.cooking = false; this.nades.aim(null, 0, 0, 0, NONE); } }
+  /** Tells the others what is in the hand, whenever that changes. */
+  private handTold = "";
+  private showHand() { const now = `${this.held ?? ""} ${this.cooking}`; if (now !== this.handTold) { this.handTold = now; net.send("hand", [this.held ?? "", this.cooking]); } }
+  /** Back to the gun. Fire has to be let go once before it shoots. */
+  private putAway() { this.stopWind(); if (this.held) { this.held = null; this.letUp = input.fire; } }
+  /** Holding fire takes aim and draws the arc, longer means farther. Letting go throws, the aim control calls it off. The flare gun goes off at once. */
   private throwing(now: number, mine: Soldier | undefined, armed: boolean) {
-    const k = input.cook ?? input.hurl, inv = useGame.getState().inv, n = k ? inv?.[k === "frag" ? "frags" : "smokes"] ?? 0 : 0;
-    if (!k || !armed || now - this.threwAt < 700 || (input.aim && this.cooking)) { if (k && this.cooking) { input.cook = null; } input.hurl = null; if (this.cooking) { this.cooking = false; this.nades.aim(null, 0, 0, 0, NONE); } return; }
-    if (!n) { useGame.getState().toast(k === "frag" ? "No frag grenades" : "No smoke grenades", "bad"); input.cook = input.hurl = null; return; }
-    if (!this.cooking) { this.cooking = true; this.cookAt = now; input.aim = false; sfx.pin(); }
+    const k = this.held;
+    if (!k) return;
+    if (!this.inHand.some((o) => o.k === k)) { this.putAway(); return; }
+    if (input.aim) { this.stopWind(); input.aim = false; return; }
+    if (!armed) { this.stopWind(); return; }
+    if (k === "flare") { if (input.clicked && now - this.threwAt > 700) { this.threwAt = now; session.flush(); net.send("flare"); } return; }
+    if (input.clicked) this.windUp = true;
+    if (!this.windUp) return;
+    if (now - this.threwAt < (k === "stone" ? 1200 : 700)) { if (!input.fire) this.windUp = false; return; }
+    if (!this.cooking) { this.cooking = true; this.cookAt = now; if (k !== "stone") sfx.pin(); }
     this.power = clamp(0.3 + (now - this.cookAt) / 1100, 0, 1);
-    if (input.hurl) {
-      session.flush();
-      net.send("throw", { k, yaw: input.yaw, pitch: input.pitch, p: this.power });
-      mine?.toss(); sfx.whoosh(); this.threwAt = now; this.nextFire = Math.max(this.nextFire, now + 450);
-      input.hurl = null; this.cooking = false; this.nades.aim(null, 0, 0, 0, NONE);
-      return;
-    }
-    this.nades.aim(k, input.yaw, input.pitch, this.power, { x: session.cur.vx, z: session.cur.vz });
+    if (input.fire) { this.nades.aim(k, input.yaw, input.pitch, this.power, { x: session.cur.vx, z: session.cur.vz }); return; }
+    session.flush();
+    net.send("throw", { k, yaw: input.yaw, pitch: input.pitch, p: this.power });
+    this.lastHeld = k;
+    // It leaves the hand at once. The answer of the server takes it over in flight.
+    session.launch(k, input.yaw, input.pitch, this.power, mine?.itemAt() ?? null);
+    mine?.toss(); sfx.whoosh(); this.threwAt = now; this.nextFire = Math.max(this.nextFire, now + 450);
+    this.stopWind();
   }
   /** Sound and words when the circle is about to move and when it does. */
   private veiled = false;
@@ -950,9 +990,9 @@ export class Engine {
       best = off; dy = yaw; dp = pitch;
     }
     for (const q of session.dead) {
-      const x = q.x - c.x, z = q.z - c.z, flat = Math.hypot(x, z); if (flat < 2 || flat > Math.min(w.range, 60)) continue;
-      const yaw = wrapAngle(Math.atan2(-x, -z) - input.yaw), pitch = clamp(input.pitch, Math.atan2(q.y + 0.6 - c.y, flat), Math.atan2(q.y + 1.4 - c.y, flat)) - input.pitch, off = Math.hypot(yaw, pitch); if (off >= best) continue;
-      const y = q.y + 1.2 - c.y, l = Math.hypot(x, y, z); if (W.raycast(c.x, c.y, c.z, x / l, y / l, z / l, l) < l - 0.6) continue;
+      const low = q.s === Z.SLEEP || q.k === ZK.CLIMBER, x = q.x - c.x, z = q.z - c.z, flat = Math.hypot(x, z); if (flat < 2 || flat > Math.min(w.range, 60)) continue;
+      const yaw = wrapAngle(Math.atan2(-x, -z) - input.yaw), pitch = clamp(input.pitch, Math.atan2(q.y + (low ? 0.2 : 0.6) - c.y, flat), Math.atan2(q.y + (low ? 0.6 : 1.4) - c.y, flat)) - input.pitch, off = Math.hypot(yaw, pitch); if (off >= best) continue;
+      const y = q.y + (low ? 0.5 : 1.2) - c.y, l = Math.hypot(x, y, z); if (W.raycast(c.x, c.y, c.z, x / l, y / l, z / l, l) < l - 0.6) continue;
       best = off; dy = yaw; dp = pitch;
     }
     if (best >= cone) return;
@@ -987,7 +1027,8 @@ export class Engine {
     const b = session.cur;
     if (w.id !== this.lastWeapon) { this.lastWeapon = w.id; this.nextFire = Math.max(this.nextFire, now + 260); sfx.swap(); }
     const up = this.sightT > 0.85 || (useSettings.getState().sightView !== "sight" && !SIGHTS[w.sight].tube), pull = this.autoOn ? up && (w.auto ? input.fire || this.autoShot : this.autoShot && !input.fire) : w.auto ? input.fire || input.clicked : input.clicked;
-    if (!input.locked || !armed || this.cooking || now < this.nextFire || !pull) return;
+    if (!input.fire) this.letUp = false;
+    if (!input.locked || !armed || this.held || this.letUp || now < this.nextFire || !pull) return;
     this.autoShot = false;
     const inv = useGame.getState().inv, slot = inv?.active ?? 0;
     if (w.ammo) {
@@ -1066,8 +1107,18 @@ export class Engine {
     }
     if (a === "jump") { if (session.cur.mode === MODE.PLANE) { session.flush(); net.send("jump"); } }
     else if (a === "lamp") { if (hasNight(s)) { net.send("lamp", !me.lamp); sfx.lamp(); } }
-    else if (a === "flare") { if (!hasNight(s)) return; if (!g.inv?.flares) g.toast("No flare gun", "bad"); else { session.flush(); net.send("flare"); } }
-    else if (a === "reload") this.reload(performance.now());
+    else if (a === "hand") {
+      const list = this.inHand, seated = session.ride && session.seat === 0;
+      if (seated || session.cur.down) return;
+      if (!list.length) { g.toast("Nothing to throw", "bad"); return; }
+      if (!this.held) this.heldTurn = 0;
+      const next = nextHeld(list, this.held, this.lastHeld, this.heldTurn++);
+      if (!next) { this.putAway(); sfx.swap(); return; }
+      this.stopWind(); this.held = next; input.aim = false; sfx.swap();
+    }
+    else if (a === "reload") { this.putAway(); this.reload(performance.now()); }
+    // Either gun control also puts a grenade away.
+    else if (this.held && (a === "slot0" || a === "slot1" || a === "swap")) { this.putAway(); sfx.swap(); const n = a === "slot1" ? 1 : 0; if (a !== "swap" && g.inv && g.inv.active !== n) net.send("switch", n); }
     else if (a === "slot0" || a === "slot1") { const n = a === "slot0" ? 0 : 1; if (g.inv && g.inv.active !== n) net.send("switch", n); }
     else if (a === "swap") { if (g.inv) net.send("switch", g.inv.active ? 0 : 1); }
     else if (a === "sight") this.turnRing(nextMark(dial.to));
@@ -1082,16 +1133,14 @@ export class Engine {
     }
   }
 
-  /** Frag grenades that would hurt here, a little beyond their blast because they roll. The closest three are plenty to run from. */
-  private nearNades(b: { x: number; y: number; z: number }): Hud["nades"] {
-    const R = BOOMS.frag.r + 2.5, out: (Hud["nades"][number] & { d: number })[] = [];
-    for (const f of session.nades) {
-      if (f.k !== "frag") continue;
-      const dx = f.n.x - b.x, dz = f.n.z - b.z, d = Math.hypot(dx, f.n.y - b.y - 0.8, dz);
-      if (d < R) out.push({ id: f.id, turn: wrapAngle(Math.atan2(-dx, -dz) - input.yaw), near: clamp(1 - d / R, 0, 1), d });
-    }
-    return out.length ? out.sort((p, q) => p.d - q.d).slice(0, 3) : NO_NADES;
+  /** Metres from which zombies hear this player: a shot for a moment, otherwise an engine or steps. */
+  private loudness(gun: boolean) {
+    if (gun && performance.now() - session.lastShot < 1500) return Z_HEAR.shot;
+    const c = session.ride ? session.cars.get(session.ride) : null;
+    return c ? (Math.abs(session.carPose(c).speed) > 2 ? Z_HEAR.engine : 0) : session.cur.climb || session.cur.swim ? 0 : stepNoise(session.cur);
   }
+  /** A frag grenade has come down so close that it would hurt here. */
+  private nadeNear(b: { x: number; y: number; z: number }) { return session.nades.some(({ k, n }) => k === "frag" && n.bounced > 0 && Math.hypot(n.x - b.x, n.y - b.y - 0.8, n.z - b.z) < BOOMS.frag.r); }
 
   private use(u: Use) { session.flush(); net.send("use", { k: u.k, id: u.id }); }
 
@@ -1110,12 +1159,14 @@ export class Engine {
     const b = session.cur, w = session.world, inv = useGame.getState().inv;
     if (!me.alive || b.down || b.mode !== MODE.GROUND) return [null, null];
     if (session.ride) return [{ k: "ride", id: session.ride, text: "Get out" }, null];
-    if (session.busyEnd > performance.now()) return [{ k: session.busyKind === "refuel" ? "refuel" : "revive", id: "", text: "Stop" }, null];
+    if (session.busyEnd > performance.now()) return session.busyKind === "stab" ? [null, null] : [{ k: session.busyKind === "refuel" ? "refuel" : "revive", id: "", text: "Stop" }, null];
     this.cam.getWorldDirection(tmp);
     const p = this.cam.position, score = (x: number, y: number, z: number) => { const dx = x - p.x, dy = y - p.y, dz = z - p.z; return 1 - (dx * tmp.x + dy * tmp.y + dz * tmp.z) / (Math.hypot(dx, dy, dz) || 1); };
     let use: Use | null = null, also: Use | null = null, best = 9;
     const offer = (u: Use, at: number) => { if (at < best) { best = at; use = u; } };
     if (rulesOf(s).teams) for (const q of s.players.values()) if (q.id !== net.id && q.alive && q.team === me.team && q.flags & FLAG.DOWN && !q.help && Math.hypot(q.x - b.x, q.z - b.z) < REVIVE_RANGE && canReach(w, b, q)) offer({ k: "revive", id: q.id, text: `Revive ${q.name}` }, -1);
+    // One that has noticed nobody, from behind. That goes before any door.
+    for (const q of session.dead) if ((q.s === Z.WALK || q.s === Z.SLEEP) && Math.abs(q.x - b.x) < STAB_REACH && Math.abs(q.z - b.z) < STAB_REACH && behind(q, b) && canReach(w, b, q, 0.6)) offer({ k: "stab", id: String(q.id), text: "Silent kill" }, -1 + Math.hypot(q.x - b.x, q.z - b.z) * 0.1);
     w.map.doors.forEach((d, i) => {
       if (Math.abs(d.x - b.x) > 3 || Math.abs(d.z - b.z) > 3 || !canUseDoor(w, b, i)) return;
       offer({ k: "door", id: String(i), text: w.doors[i] === DOOR.OPEN ? "Close door" : "Open door" }, score(d.x, d.y + 1.1, d.z) + Math.hypot(d.x - b.x, d.z - b.z) * 0.04);
@@ -1171,11 +1222,12 @@ export class Engine {
       spread: (Math.tan(spreadFor(w, aiming, Math.hypot(b.vx, b.vz), b.stance, !b.grounded, heatNow(w, this.heat, now - session.lastShot))) / Math.tan((this.fov * Math.PI) / 360)) * (window.innerHeight / 2),
       blocked: this.blocked, aiming, stance: input.stance, watching: target ? target.name : null, fps: this.fps, ping: net.ping,
       vestLevel: me.vest, lidLevel: me.lid, suit: me.suit, use, also, down: me.alive && b.down, help: me.help ? clamp(1 - (me.help - sv) / REVIVE_MS, 0, 1) : null,
-      busy: session.busyEnd > now ? { text: session.busyKind === "refuel" ? "Refuelling" : "Reviving", t: 1 - (session.busyEnd - now) / (session.busyMs || 1) } : null,
-      cook: this.cooking && input.cook ? { k: input.cook, p: this.power } : null,
+      busy: session.busyEnd > now ? { text: session.busyKind === "refuel" ? "Refuelling" : session.busyKind === "stab" ? "Silent kill" : "Reviving", t: 1 - (session.busyEnd - now) / (session.busyMs || 1) } : null,
+      cook: this.cooking && this.held && this.held !== "flare" ? { k: this.held, p: this.power } : null, held: this.held, pick: this.lastHeld,
       ride: car && car.net ? { kind: car.net.kind, name: car.def.name, speed: Math.round(Math.abs(car.id === session.ride && session.drive ? session.carPose(car).speed : car.net.speed) * 3.6), hp: Math.max(0, car.net.hp / car.def.hp), fuel: car.net.fuel / 100, seat: session.seat, seats: car.def.seats.length, taken: [car.net.s0, car.net.s1, car.net.s2, car.net.s3].slice(0, car.def.seats.length).map(Boolean) } : null,
       day: this.day ? { clock: clockText(this.day.hour), night: Math.round(this.day.night * 20) / 20, lamp: me.lamp } : null,
-      nades: me.alive && phase === "playing" ? this.nearNades(b) : NO_NADES,
+      noise: me.alive && phase === "playing" && this.day && this.day.t >= DARK && this.day.t < SUNRISE && hasZombies(s) ? this.loudness(w.ammo !== null) : null,
+      nade: me.alive && phase === "playing" && this.nadeNear(b),
       fallen: mode.teams ? [...s.players.values()].filter((p) => p.id !== net.id && p.alive && p.team === me.team && p.flags & FLAG.DOWN).map((p) => ({ name: p.name, far: Math.round(Math.hypot(p.x - b.x, p.z - b.z)) })) : [],
     };
     useGame.getState().set({ hud });
@@ -1183,7 +1235,7 @@ export class Engine {
 }
 /** The light of a flare and of the crate that comes at midnight. */
 const FLARE = new THREE.Color(1, 0.62, 0.36), CRATE_LIGHT = new THREE.Color(0.78, 0.9, 1);
-const NO_NADES: Hud["nades"] = [], tmpC = new THREE.Color();
+const tmpC = new THREE.Color();
 const tmp = new V(), tmp2 = new V(), tmp3 = new V(), hand = new V();
 const NONE = { x: 0, y: 0, z: 0 };
 /** How somebody sits, per vehicle and seat. */

@@ -6,6 +6,7 @@ import { ZOMBIE_GUIDE, ZOMBIE_HOURS } from "@/lib/zombieGuide";
 import { useTouch } from "@/lib/device";
 import { useGame } from "@/stores/game";
 import { InstallTip, Sheet } from "../ui";
+import ZombieKinds from "../ZombieKinds";
 
 export default function HowToPlay() {
   const touch = useTouch();
@@ -21,6 +22,7 @@ export default function HowToPlay() {
       <p className="-mt-4 mb-8 text-lg leading-snug text-ash">In every mode except Classic royale you come back {RESPAWN_S} seconds after a death, and your health returns by itself once nobody has hit you for a while. In Classic royale the host decides how large the teams are, from solo to two big teams.</p>
       <h2 className="mb-2 font-display text-2xl font-bold uppercase">Surviving a zombie night</h2>
       <p className="text-lg leading-snug text-ash">{ZOMBIE_HOURS} on the extra large island, if the host switches them on.</p>
+      <ZombieKinds />
       <dl className="mb-8 text-lg leading-snug">{ZOMBIE_GUIDE.map(([what, why]) => <div key={what} className="grid gap-x-6 border-b border-steel py-2 sm:grid-cols-[14rem_1fr]"><dt className="font-display font-semibold">{what}</dt><dd className="text-ash">{why}</dd></div>)}</dl>
       <h2 className="mb-3 font-display text-2xl font-bold uppercase">Battle royale and controls</h2>
       <div className="grid gap-10 md:grid-cols-2 touch:gap-6">

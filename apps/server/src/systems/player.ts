@@ -50,7 +50,7 @@ export class Combatant {
   nextMark = 0;
   nextEmote = 0;
   /** what they are holding the use button for */
-  busy: { k: "revive" | "refuel"; id: string; until: number; x: number; z: number } | null = null;
+  busy: { k: "revive" | "refuel" | "stab"; id: string; until: number; x: number; z: number } | null = null;
   /** knocked down: by whom, with what, and the health still owed to bleeding */
   downBy: Combatant | null = null;
   downWith: KillCause = "bleed";
@@ -162,7 +162,12 @@ export class Combatant {
     if (m.mode === MODE.PLANE) f |= FLAG.PLANE;
     s.flags = f;
     s.weapon = this.weapon.id;
+    if (s.held && (!s.alive || !this.has(s.held) || m.down || m.swim || m.mode !== MODE.GROUND || (s.ride && s.seat === 0))) s.held = "";
+    if (s.cook && !s.held) s.cook = false;
   }
+
+  /** Whether there is one left of something that goes in the hand. */
+  has(k: string) { const i = this.inv; return k === "frag" ? i.frags > 0 : k === "smoke" ? i.smokes > 0 : k === "stone" ? i.stones > 0 : k === "flare" && i.flares > 0; }
 
   remember(t: number) {
     const m = this.move;
@@ -212,5 +217,5 @@ export class Combatant {
 }
 
 function emptyInventory(): InvMsg {
-  return { slots: [null, null], active: 0, ammo: { ammo556: 0, ammo762: 0, ammo9: 0, ammo50: 0, shells: 0 }, medkits: 0, frags: 0, smokes: 0, cans: 0, flares: 0, reload: 0, heal: 0, busy: "", busyMs: 0, busyLeft: 0 };
+  return { slots: [null, null], active: 0, ammo: { ammo556: 0, ammo762: 0, ammo9: 0, ammo50: 0, shells: 0 }, medkits: 0, frags: 0, smokes: 0, stones: 0, cans: 0, flares: 0, reload: 0, heal: 0, busy: "", busyMs: 0, busyLeft: 0 };
 }

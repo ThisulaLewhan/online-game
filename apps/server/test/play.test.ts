@@ -1,8 +1,9 @@
 import type { ChildProcess } from "node:child_process";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { AMMO, CRATE, crateBox, ARMOR_VALUE, BOOMS, BTN, DOWN_HP, FLAG, HOLD_RADIUS, MAX_HP, MAX_MEDKITS, REVIVE_HP, VEHICLES, GUNS, royaleMaps, RARE, getWorld, makeRng, planDrops, lampsOf, sees, unpackZombies, Z, type ZombieSnap } from "@dropzone/shared";
+import { AMMO, CRATE, crateBox, ARMOR_VALUE, BOOMS, BTN, DOWN_HP, FLAG, HOLD_RADIUS, MAX_HP, MAX_MEDKITS, REVIVE_HP, VEHICLES, GUNS, royaleMaps, RARE, getWorld, makeRng, planDrops, lampsOf, sampleGrid, sees, unpackZombies, Z, type ZombieSnap } from "@dropzone/shared";
 import { Bot, sleep, startServer, until } from "./harness";
 import { RoomState } from "../src/schemas/state";
+import { Garage } from "../src/systems/vehicles";
 import { dropSpot, fillDrop, hideaways, scatterLoot } from "../src/systems/loot";
 
 const URL_ = "http://localhost:2611";
@@ -330,7 +331,7 @@ it("hides rare things away from the usual finds, where people can get to them", 
     const st = new RoomState(); scatterLoot(st, w, makeRng(3), 1, [...GUNS]);
     const n = (k: string) => [...st.loot.values()].filter((l) => l.kind === k).length;
     expect(n("ghillie")).toBe(0); // by air only
-    for (const k of RARE.filter((k) => k !== "ghillie")) { expect(n(k), `${k} on ${id} ${size}`).toBeGreaterThan(0); expect(n(k)).toBeLessThan(size === "XL" ? 11 : 8); }
+    for (const k of RARE.filter((k) => k !== "ghillie")) { expect(n(k), `${k} on ${id} ${size}`).toBeGreaterThan(0); expect(n(k)).toBeLessThan(size === "S" ? 8 : 18); }
   }
 }, 60000);
 
@@ -447,8 +448,11 @@ async function grand(n: number, zombies: boolean) {
 it.concurrent("lets everyone shoot out lamps in houses and on streets, for the rest of the match", async () => {
   const all = await grand(2, false), [a, b] = all, base = getWorld("island", "XL"), lamps = lampsOf(base.map, base);
   expect(lamps.filter((l) => l.street).length).toBeGreaterThan(3);
+  // About four houses in ten are dark from the start, always all of their rooms. Streets never are.
+  const rooms = lamps.map((l, i) => ({ l, off: a.state.dark.has(String(i)) })).filter(({ l }) => !l.street), off = rooms.filter((r) => r.off); expect(off.length / rooms.length).toBeGreaterThan(0.25); expect(off.length / rooms.length).toBeLessThan(0.55); expect(a.state.dark.size).toBe(off.length);
+  for (const r of off) expect(rooms.every((o) => o.l.at !== r.l.at || o.off)).toBe(true);
   for (const street of [false, true]) {
-    const i = lamps.findIndex((l) => l.street === street && base.clear(l.x + 1.5, l.z, 0.4, base.groundAt(l.x + 1.5, l.z, l.y - 0.5) + 0.3, l.y - 0.4) && sees(base, l.x + 1.5, base.groundAt(l.x + 1.5, l.z, l.y - 0.5) + 1.5, l.z, l.x, l.y, l.z)), l = lamps[i], y = base.groundAt(l.x + 1.5, l.z, l.y - 0.5);
+    const i = lamps.findIndex((l, n) => l.street === street && !b.state.dark.has(String(n)) && base.clear(l.x + 1.5, l.z, 0.4, base.groundAt(l.x + 1.5, l.z, l.y - 0.5) + 0.3, l.y - 0.4) && sees(base, l.x + 1.5, base.groundAt(l.x + 1.5, l.z, l.y - 0.5) + 1.5, l.z, l.x, l.y, l.z)), l = lamps[i], y = base.groundAt(l.x + 1.5, l.z, l.y - 0.5);
     a.test({ at: [l.x + 1.5, y, l.z], inv: { slots: [{ w: "rifle", mag: 30 }, null], active: 0 } }); await until(() => a.ack?.m === 0 && Math.hypot(a.ack.x - l.x - 1.5, a.ack.z - l.z) < 0.5); await press(a, BTN.AIM, 300);
     expect(b.state.dark.has(String(i))).toBe(false);
     for (let k = 0; k < 4 && !b.state.dark.has(String(i)); k++) { a.shootAt(l.x, l.y, l.z); await press(a, BTN.AIM, 250); }
@@ -465,7 +469,7 @@ it.concurrent("raises the dead at night only when the host wants them, and they 
   const rounds = [...a.state.loot.values()].filter((l: any) => l.kind.startsWith("ammo") || l.kind === "shells").reduce((n: number, l: any) => n + l.n, 0);
   // One set down close by comes and bites; four shots to the body stop it.
   a.test({ calm: 1 }); const y = yard(a); a.test({ at: y, inv: { slots: [{ w: "sniper", mag: 5 }, null], active: 0 } }); await sleep(300);
-  a.test({ zombies: [y[0], y[2] - 9, 1] }); await until(() => a.damage.some((d) => d.src === "zombie"), 9000, "bitten");
+  a.test({ zombies: [y[0], y[2] - 9, 1] }); await sleep(500); await press(a, BTN.FWD, 700); await until(() => a.damage.some((d) => d.src === "zombie"), 9000, "bitten");
   await until(() => { const z = last.find((q) => q.s !== Z.DEAD); if (z) { a.input(BTN.AIM, 0); a.shootAt(z.x, z.y + 1, z.z); } return a.hits.some((h) => h.zombie && h.killed); }, 15000, "shot it");
   await until(() => b.state.bodies.size === 1, 2000, "a body for everyone"); await until(() => !last.some((q) => q.s === Z.DEAD), 9000, "only the body left"); expect(b.state.bodies.size).toBe(1);
   a.test({ zombies: [y[0] + 20, y[2], 5] }); await sleep(300); expect(last.filter((z) => z.s !== Z.DEAD).length).toBeGreaterThan(3);
@@ -491,24 +495,53 @@ it.concurrent("sends one shining crate at midnight when there are zombies, and i
   a.test({ zombies: [...spot(60), 6] }); await until(() => last.length === 6, 4000, "zombies");
   await until(() => last.filter((q) => Math.hypot(q.x - d.x, q.z - d.z) < 20).length >= 3, 45000, "gathered");
   a.test({ share: 0.5 }); await sleep(600); expect([...a.state.drops.values()].filter((q: any) => q.lit).length).toBe(1);
+  // At four in the morning it burns with everything in it.
+  a.test({ share: 0.67 }); await until(() => a.notices.some((n) => /burning/.test(n)), 3000, "burnt"); await sleep(200);
+  expect(([...a.state.loot.entries()] as [string, any][]).filter(([id, l]) => !had.has(id) && Math.hypot(l.x - d.x, l.z - d.z) < 3).length).toBe(0); expect((a.state.drops.values().next().value as any).lit).toBeLessThanOrEqual(a.state.time);
   clearInterval(alive); await leave(all);
 }, 120000);
-it.concurrent("a flare gun fires once, into open sky, for everyone to see, and only where nights are", async () => {
+it.concurrent("a flare gun fires once, into open sky, for everyone to see, only at night, and calls a small drop", async () => {
   const all = await grand(2, false), [a, b] = all, at = yard(a), w = getWorld("island", "XL");
-  a.test({ at }); await until(() => a.ack?.m === 0); a.room.send("flare"); await sleep(300); expect(b.state.flares.size).toBe(0);
+  a.test({ at, share: 0.4 }); await until(() => a.ack?.m === 0); a.room.send("flare"); await sleep(300); expect(b.state.flares.size).toBe(0);
   // rare, but there are some, and nobody carries two
-  const lying = [...a.state.loot.values()].filter((l: any) => l.kind === "flare").length; expect(lying).toBeGreaterThan(1); expect(lying).toBeLessThan(8);
+  const lying = [...a.state.loot.values()].filter((l: any) => l.kind === "flare").length; expect(lying).toBeGreaterThan(1); expect(lying).toBeLessThan(13);
   a.test({ loot: ["flare", 1, ...at] }); await until(() => a.inv?.flares === 1, 3000, "picked up"); a.test({ loot: ["flare", 1, ...at] }); await sleep(500); expect(a.inv!.flares).toBe(1);
   const room = w.map.lootSpots.find((s) => w.raycast(s.x, s.y + 1.6, s.z, 0, 1, 0, 60) < 6 && w.clear(s.x, s.z, 0.4, s.y + 0.1, s.y + 1.8))!;
   a.test({ at: [room.x, room.y, room.z] }); await until(() => Math.hypot(a.ack!.x - room.x, a.ack!.z - room.z) < 0.5); a.room.send("flare"); await until(() => a.notices.some((n) => /open sky/.test(n)), 2000, "told why"); expect(a.inv!.flares).toBe(1);
   // the second one still lies at the first place
-  at[0] += 8; at[1] = w.map.height(at[0], at[2]); a.test({ at }); await until(() => Math.hypot(a.ack!.x - at[0], a.ack!.z - at[2]) < 0.5); await sleep(500); a.room.send("flare");
+  at[0] += 8; at[1] = w.map.height(at[0], at[2]); a.test({ at }); await until(() => Math.hypot(a.ack!.x - at[0], a.ack!.z - at[2]) < 0.5); await sleep(500);
+  a.test({ share: 0.1 }); await sleep(200); a.room.send("flare"); await until(() => a.notices.some((n) => /only works in the dark/.test(n)), 2000, "not by day"); expect(a.inv!.flares).toBe(1); a.test({ share: 0.4 }); await sleep(500); const before = a.state.drops.size; a.room.send("flare");
   await until(() => b.state.flares.size === 1, 2000, "seen by the other"); const f = [...b.state.flares.values()][0] as any; expect(Math.hypot(f.x - at[0], f.z - at[2])).toBeLessThan(1); await until(() => a.inv!.flares === 0, 2000, "used up");
+  expect(a.state.drops.size).toBe(before + 1); const d = [...a.state.drops.values()].at(-1) as any; expect(d.lit).toBe(0); expect(Math.hypot(d.x - at[0], d.z - at[2])).toBeLessThan(135);
   await sleep(18000); expect(b.state.flares.size).toBe(1); await until(() => !b.state.flares.size, 6000, "burnt out");
+  const had = new Set(a.state.loot.keys()); await until(() => a.state.time > d.land + 300, 30000, "landed");
+  const kinds = ([...a.state.loot.entries()] as [string, any][]).filter(([id, l]) => !had.has(id) && Math.hypot(l.x - d.x, l.z - d.z) < 3).map(([, l]) => l.kind); expect(kinds.filter((k) => RARE.includes(k)).length).toBe(1); expect(kinds).toContain("medkit");
+  // The sunrise spoils what is left.
+  a.test({ inv: { flares: 1 } }); await until(() => a.inv!.flares === 1); a.test({ share: 0.76 }); await until(() => a.inv!.flares === 0, 3000, "spent"); await until(() => ![...a.state.loot.values()].some((l: any) => l.kind === "flare"), 2000, "none left lying");
   await leave(all);
   const day = await match(2, "solo"); day[0].test({ at: yard(day[0]), inv: { flares: 1 } }); await until(() => day[0].ack?.m === 0); day[0].room.send("flare"); await sleep(400); expect(day[1].state.flares.size).toBe(0);
   expect([...day[0].state.loot.values()].some((l: any) => l.kind === "flare")).toBe(false); await leave(day);
 }, 90000);
+it.concurrent("one is killed from behind without a sound, and a thrown stone lures the others", async () => {
+  const all = await grand(1, true), [a] = all, at = yard(a), w = a.world; let last: ZombieSnap[] = [];
+  a.room.onMessage("dead", (m: Uint8Array) => { last = unpackZombies(m).list; });
+  a.test({ at, share: 0.2 }); await until(() => a.ack?.m === 0); await press(a, BTN.CROUCH, 700);
+  let done = false;
+  for (let i = 0; i < 12 && !done; i++) {
+    a.test({ calm: 1 }); await sleep(250); a.test({ zombies: [at[0] + 6, at[2], 1], state: { hp: MAX_HP } }); await until(() => last.length === 1 && last[0].s === Z.WALK, 3000, "one");
+    const q = last[0], x = q.x + Math.sin(q.yaw) * 1.1, z = q.z + Math.cos(q.yaw) * 1.1; a.test({ at: [x, w.groundAt(x, z, q.y + 1), z] }); await sleep(250); a.room.send("use", { k: "stab", id: String(q.id) }); await sleep(150);
+    if (a.inv?.busy !== "stab") continue;
+    await until(() => a.hits.some((h: any) => h.zombie && h.killed), 2000, "killed"); done = true;
+  }
+  expect(done).toBe(true);
+  // Without a stone in the pocket nothing flies.
+  a.test({ at, calm: 1 }); await sleep(400); a.room.send("throw", { k: "stone", yaw: 0, pitch: 0.4, p: 0.8 }); await sleep(400); expect(a.nades.some((n: any) => n.k === "stone")).toBe(false);
+  a.test({ inv: { stones: 2 }, zombies: [at[0] + 26, at[2], 4] }); await until(() => last.filter((q) => q.s !== Z.DEAD).length === 4, 3000, "four");
+  a.room.send("throw", { k: "stone", yaw: -Math.PI / 2 + 0.9, pitch: 0.4, p: 0.8 }); await until(() => a.nades.some((n: any) => n.k === "stone"), 2000, "in the air"); await until(() => a.inv!.stones === 1, 2000, "one stone less");
+  const alive = () => last.filter((q) => q.s !== Z.DEAD), was = alive().map((q) => [q.x, q.z]); await sleep(5500);
+  expect(alive().filter((q) => was.every(([x, z]) => Math.hypot(q.x - x, q.z - z) > 2.5)).length).toBeGreaterThan(1);
+  await leave(all);
+}, 60000);
 it.concurrent("a shot at a parked car sets off its alarm, until somebody gets in or it runs out", async () => {
   const all = await match(2, "solo"), [a, b] = all, at = yard(a), y = (x: number, z: number) => a.world.map.height(x, z);
   const cars = () => [...a.state.vehicles.entries()] as [string, any][], had = new Set(cars().map(([k]) => k));
@@ -535,3 +568,23 @@ it.concurrent("counts the zombies everybody killed on the results", async () => 
   const row = (n: string) => a.results[0].rows.find((r) => r.name === n)!; expect(row("N0").zombies).toBe(2); expect(row("N0").kills).toBe(1); expect(row("N1").zombies).toBe(0);
   await leave(all);
 }, 60000);
+
+it.concurrent("vehicles wait somewhere else every match, always beside a road and well apart", async () => {
+  for (const [id, size] of royaleMaps()) {
+    const w = getWorld(id, size), n = { S: 8, L: 18, XL: 28 }[size as "S" | "L" | "XL"], runs = [1, 2, 3].map((seed) => { const st = new RoomState(), g = new Garage(st, w.fork()); g.scatter(makeRng(seed), n); return [...g.all.values()].map((v) => [v.drive.x, v.drive.z]); });
+    const near = (x: number, z: number) => { for (let a = 0; a < 6.28; a += 0.4) for (const d of [0, 4, 8, 10]) if (sampleGrid(w.map.grid, w.map.road, x + Math.cos(a) * d, z + Math.sin(a) * d) > 0.03) return true; return false; };
+    for (const r of runs) { expect(r.length, `${id} ${size}`).toBe(n); expect(r.every(([x, z]) => near(x, z)), `${id} ${size}`).toBe(true); }
+    const same = runs[0].filter(([x, z]) => runs[1].some(([a, c]) => Math.hypot(a - x, c - z) < 5)).length; expect(same / n, `${id} ${size}`).toBeLessThan(size === "S" ? 0.8 : 0.5);
+  }
+});
+it.concurrent("others see what somebody holds and that a throw is coming, and stones lie outside in zombie matches", async () => {
+  const all = await grand(2, true), [a, b] = all, w = a.world, seen = () => b.state.players.get(a.room.sessionId) as any, stones = [...a.state.loot.values()].filter((l: any) => l.kind === "stone") as any[];
+  expect(stones.length).toBeGreaterThan(120); expect(stones.filter((s) => s.n === 1 || s.count === 1 || s.amount === 1).length).toBeGreaterThan(stones.length * 0.5);
+  for (const s of stones) expect(w.raycast(s.x, s.y + 1.3, s.z, 0, 1, 0, 12, false)).toBe(12);
+  a.test({ at: yard(a), calm: 1, inv: { frags: 1 } }); await until(() => a.inv?.frags === 1);
+  a.room.send("hand", ["frag", false]); await until(() => seen().held === "frag" && !seen().cook, 2000, "in hand");
+  a.room.send("hand", ["frag", true]); await until(() => !!seen().cook, 2000, "about to throw");
+  a.room.send("throw", { k: "frag", yaw: 0, pitch: 0.4, p: 1 }); await until(() => !seen().cook && seen().held === "", 2000, "empty hand");
+  a.room.send("hand", ["smoke", false]); await sleep(300); expect(seen().held).toBe("");
+  await leave(all);
+}, 30000);

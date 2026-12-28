@@ -36,6 +36,9 @@ export const PlayerState = schema({
   /** room time (ms) at which a team mate finishes reviving this player, 0 when nobody is */
   help: t.float64().default(0),
   weapon: t.string().default("fists"),
+  /** a grenade, stone or flare gun in hand instead of the weapon, or "", and whether the arm is back to throw it */
+  held: t.string().default(""),
+  cook: t.boolean().default(false),
   flags: t.uint16().default(0),
   kills: t.uint8().default(0),
   deaths: t.uint8().default(0),

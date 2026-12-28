@@ -1,9 +1,10 @@
+import type { Held as InHand } from "./throwables";
 import { type AirDrop, type Flare, type Flight } from "@dropzone/shared";
 import { input } from "@/game/systems/input";
 import type { Client, Room } from "@colyseus/sdk";
 import {
   CODE_ALPHABET, CODE_LENGTH, LEAVE_KICKED, LEAVE_MOVED, SEAT_HEADER, PROTOCOL, ROOM_NAME, SERVER_ERR,
-  type AckMsg, type BoomMsg, type NadeMsg, type VehicleKind, type DamageMsg, type HitMsg, type GameModeId, type InvMsg, type MatchSettings, type SpawnMsg, type JoinErrorCode, type KillMsg, type PickedMsg, type ResultMsg, type RoomInfo, type ShotMsg,
+  type AckMsg, type BoomMsg, type NadeMsg, type SpitMsg, type VehicleKind, type DamageMsg, type HitMsg, type GameModeId, type InvMsg, type MatchSettings, type SpawnMsg, type JoinErrorCode, type KillMsg, type PickedMsg, type ResultMsg, type RoomInfo, type ShotMsg,
 } from "@dropzone/shared";
 import { useGame, type LobbyInfo } from "@/stores/game";
 import { useSettings } from "@/stores/settings";
@@ -33,6 +34,8 @@ export interface NetPlayer {
   ride: string; seat: number;
   /** when the revive under way is done, 0 without one */
   help: number;
+  /** thrown thing or flare gun in hand instead of the weapon, or "", and whether the arm is back */
+  held: "" | InHand; cook: boolean;
 }
 export interface NetVehicle { kind: VehicleKind; x: number; y: number; z: number; yaw: number; pitch: number; roll: number; steer: number; speed: number; hp: number; fuel: number; wreck: boolean; /** room time until which its alarm goes, or 0 */ alarm: number; s0: string; s1: string; s2: string; s3: string }
 export interface NetSmoke { x: number; y: number; z: number; at: number }
@@ -70,7 +73,7 @@ export interface NetEvents {
   spawn(m: SpawnMsg): void;
   result(m: ResultMsg): void;
   picked(m: PickedMsg): void;
-  nade(m: NadeMsg): void;
+  nade(m: NadeMsg): void; spit(m: SpitMsg): void;
   boom(m: BoomMsg): void; help(id: string): void; mark(m: [string, number, number] | [string]): void;
   emote(id: string, k: number): void;
   hear(m: Uint8Array): void;
@@ -221,6 +224,7 @@ class Net {
     room.onMessage("spawn", (m: SpawnMsg) => ev()?.spawn(m));
     room.onMessage("result", (m: ResultMsg) => ev()?.result(m));
     room.onMessage("picked", (m: PickedMsg) => ev()?.picked(m));
+    room.onMessage("spit", (m: SpitMsg) => ev()?.spit(m));
     room.onMessage("nade", (m: NadeMsg) => ev()?.nade(m));
     room.onMessage("boom", (m: BoomMsg) => ev()?.boom(m));
     room.onMessage("help", (id: string) => ev()?.help(id));

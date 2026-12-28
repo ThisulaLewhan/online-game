@@ -1,7 +1,7 @@
 import { flightAt, EMOTES, crateBox, type EmoteId } from "@dropzone/shared";
 import {
-  BREATH_S, DOOR, FLAG, INTERP_DELAY_MS, MODE, MODES, STEP_DT, VEHICLES, driveSpeed, driveStep, getWorld, hasWorld, lerp, nadeStep, newHull, newMoveState, seatAt, setHull, wrapAngle, unpackZombies, type ZombiePose, type ZombieSnap,
-  type Box, type BoomMsg, type DriveState, type Nade, type NadeMsg, type VehicleDef, type World, type AckMsg, type DamageMsg, type HitMsg, type InvMsg, type InputTuple, type KillMsg, type MapId, type MapSize, type PickedMsg, type MoveState, type ResultMsg, type ShotMsg, type SpawnMsg, type WeaponId,
+  BREATH_S, DOOR, FLAG, INTERP_DELAY_MS, MODE, MODES, STEP_DT, VEHICLES, driveSpeed, driveStep, getWorld, hasWorld, lerp, nadeStep, throwFrom, newHull, newMoveState, seatAt, setHull, wrapAngle, unpackZombies, type ZombiePose, type ZombieSnap,
+  type Box, type BoomMsg, type DriveState, type Nade, type NadeMsg, type SpitMsg, type VehicleDef, type World, type AckMsg, type DamageMsg, type HitMsg, type InvMsg, type InputTuple, type KillMsg, type MapId, type MapSize, type PickedMsg, type MoveState, type ResultMsg, type ShotMsg, type SpawnMsg, type WeaponId,
 } from "@dropzone/shared";
 import { net, type NetEvents, type NetState, type NetVehicle } from "@/lib/net";
 import { nextKey, useGame } from "@/stores/game";
@@ -16,7 +16,7 @@ export interface CarPose { x: number; y: number; z: number; yaw: number; pitch: 
 /** A vehicle as this browser knows it: what the server last said, the recent past, and the box it blocks. */
 export interface Car { id: string; def: VehicleDef; net: NetVehicle; hull: Box; snaps: (CarPose & { t: number })[] }
 /** A grenade in the air or on the ground. */
-export interface Flying { id: number; k: NadeMsg["k"]; n: Nade; until: number; owed: number }
+export interface Flying { id: number; k: NadeMsg["k"]; n: Nade; until: number; owed: number; /** how far from its path it is drawn, and since when: it starts in the hand and glides onto the path */ off: [number, number, number]; born: number }
 
 /** Everything about the running match that changes too often for React. */
 class Session implements NetEvents {
@@ -75,7 +75,7 @@ class Session implements NetEvents {
   /** what the server said about each of them lately */
   horde = new Map<number, (ZombieSnap & { t: number })[]>();
   /** where those still walking are drawn in this frame */
-  dead: (ZombiePose & { id: number })[] = [];
+  dead: (ZombiePose & { id: number; s: number; k: number })[] = [];
   private hordeAt = 0;
   // --- everyone else ---
   snaps = new Map<string, Snap[]>();
@@ -258,18 +258,40 @@ class Session implements NetEvents {
     const now = performance.now();
     for (const f of this.nades) for (f.owed = Math.min(f.owed + dt / STEP_DT, 12); f.owed >= 1; f.owed--) {
       const was = f.n.bounced; nadeStep(this.world, f.n);
-      if (f.n.bounced > was && Math.hypot(f.n.vx, f.n.vy, f.n.vz) > 1.2) sfx.clink([f.n.x, f.n.y, f.n.z]);
+      if (f.n.bounced > was && Math.hypot(f.n.vx, f.n.vy, f.n.vz) > 1.2) { if (f.k === "stone") sfx.knock([f.n.x, f.n.y, f.n.z]); else sfx.clink([f.n.x, f.n.y, f.n.z]); }
     }
     this.nades = this.nades.filter((f) => now < f.until);
+  }
+  /** Where one is drawn: between two steps of its flight, so it moves evenly on every screen. */
+  nadeAt(f: Flying): [number, number, number] {
+    const t = f.owed * STEP_DT, k = Math.max(0, 1 - (performance.now() - f.born) / 260), e = k * k * (3 - 2 * k);
+    return [f.n.x + f.n.vx * t + f.off[0] * e, f.n.y + f.n.vy * t + f.off[1] * e, f.n.z + f.n.vz * t + f.off[2] * e];
+  }
+  private launchedAt = 0;
+  /** The player's own throw, shown before the server has answered. */
+  launch(k: NadeMsg["k"], yaw: number, pitch: number, power: number, hand: { x: number; y: number; z: number } | null) {
+    const n = throwFrom(this.world, this.cur, yaw, pitch, power, { x: this.cur.vx, z: this.cur.vz }), now = performance.now();
+    this.launchedAt = now;
+    this.nades = this.nades.filter((f) => f.id !== -1);
+    this.nades.push({ id: -1, k, n, until: now + 900, owed: 0, off: hand ? [hand.x - n.x, hand.y - n.y, hand.z - n.z] : [0, 0, 0], born: now });
   }
   nade(m: NadeMsg) {
     const [x, y, z, vx, vy, vz] = m.s;
     // The message that ends it can be late; the grenade waits a moment for it.
-    this.nades.push({ id: m.id, k: m.k, n: { x, y, z, vx, vy, vz, bounced: 0 }, until: performance.now() + m.fuse + 600, owed: 0 });
-    this.thrown.push(m.by);
+    const now = performance.now(), f: Flying = { id: m.id, k: m.k, n: { x, y, z, vx, vy, vz, bounced: 0 }, until: now + m.fuse + 600, owed: 0, off: [0, 0, 0], born: now };
+    const mine = m.by === net.id ? this.nades.find((q) => q.id === -1) : undefined;
+    if (mine) {
+      // Its own picture is ahead by the time the message took. The real one catches up with it, and what is left is smoothed out.
+      const [px, py, pz] = this.nadeAt(mine);
+      this.nades = this.nades.filter((q) => q !== mine);
+      for (let i = Math.min(60, Math.round((now - this.launchedAt) / 1000 / STEP_DT)); i > 0; i--) nadeStep(this.world, f.n);
+      f.off = [px - f.n.x, py - f.n.y, pz - f.n.z];
+    }
+    this.nades.push(f);
+    this.thrown.push({ by: m.by, f });
   }
   /** who has just thrown something */
-  thrown: string[] = [];
+  thrown: { by: string; f: Flying }[] = [];
   /** Knocked down teammates who called in the last few seconds, for their marker. */
   calls = new Map<string, number>();
   mark(m: [string, number, number] | [string]) {
@@ -292,6 +314,9 @@ class Session implements NetEvents {
     net.send("input", fresh);
   }
 
+  /** What the dead have spat and is still in the air or on the ground. */
+  spits: { m: SpitMsg; at: number; hit: boolean }[] = [];
+  spit(m: SpitMsg) { this.spits.push({ m, at: performance.now(), hit: false }); }
   hear(m: Uint8Array) {
     const { time, list } = unpackZombies(m); if (time <= this.hordeAt && this.hordeAt - time < 5000) return;
     this.hordeAt = time; const here = new Set<number>();

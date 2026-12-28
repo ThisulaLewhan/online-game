@@ -1,8 +1,8 @@
-// Takes the pictures of maps, game modes and items from the running game and writes them to apps/web/public.
+// Takes the pictures of maps, game modes, items and zombies from the running game and writes them to apps/web/public.
 // Run it again after changing a map, a theme or a weapon model:
 //   1. start the game server and the web app
 //   2. npm install --no-save playwright-core
-//   3. node scripts/render-previews.mjs http://localhost:3000 [maps|minimaps|modes|items] [map, mode or item id ...]
+//   3. node scripts/render-previews.mjs http://localhost:3000 [maps|minimaps|modes|items|zombies] [map, mode, item or zombie id ...]
 import { mkdir } from "node:fs/promises";
 import { createRequire } from "node:module";
 import sharp from "sharp";
@@ -142,7 +142,7 @@ if (!what || what === "modes") {
 
 if (!what || what === "items") {
   await mkdir(file("items"), { recursive: true });
-  for (const kind of await page.evaluate(() => [...window.__dz.guns, "ammo556", "ammo762", "ammo9", "ammo50", "shells", "frag", "smoke", "fuelcan", "medkit", "vest1", "vest2", "vest3", "helmet1", "helmet2", "helmet3", "ghillie", "flare"])) {
+  for (const kind of await page.evaluate(() => [...window.__dz.guns, "ammo556", "ammo762", "ammo9", "ammo50", "shells", "frag", "smoke", "fuelcan", "medkit", "vest1", "vest2", "vest3", "helmet1", "helmet2", "helmet3", "ghillie", "flare", "stone"])) {
     if (only.length && !only.includes(kind)) continue;
     const data = await page.evaluate((kind) => {
       const d = window.__dz, T = d.three, gun = d.guns.includes(kind), geo = d.item(kind);
@@ -165,6 +165,30 @@ if (!what || what === "items") {
       return gl.domElement.toDataURL("image/png");
     }, kind);
     await save(data, `items/${kind}.webp`, { width: 256, height: 144 }, { quality: 82 });
+  }
+}
+
+// The five kinds of zombies for the survival guide, in moonlight but clear to see.
+if (!what || what === "zombies") {
+  await mkdir(file("zombies"), { recursive: true });
+  for (const [k, id] of ["hollow", "screamer", "sleeper", "climber", "spitter"].entries()) {
+    if (only.length && !only.includes(id)) continue;
+    const data = await page.evaluate((k) => {
+      const d = window.__dz, T = d.three, view = new d.ZombieView(), crowd = view.crowd[k], down = k === 2;
+      d.engine.update = () => {};
+      const [turn, lift] = down ? [-Math.PI / 2, 0.24] : [0, 0], yaw = [2.7, 2.75, 1.95, 2.35, 2.6][k];
+      crowd.mesh.setMatrixAt(0, new T.Matrix4().compose(new T.Vector3(down ? Math.sin(yaw) * 0.9 : 0, lift, down ? Math.cos(yaw) * 0.9 : 0), new T.Quaternion().setFromEuler(new T.Euler(turn, yaw, 0, "YXZ")), new T.Vector3(1, 1, 1)));
+      crowd.anim.setXYZW(0, 1.1, [0.45, 0.15, 0, 0.6, 0.2][k], [0.75, -1, 0, 0, 0.1][k], 0); crowd.n = 1; view.show(crowd); view.group.visible = true;
+      const scene = new T.Scene(); scene.add(view.group);
+      const [w, y] = [[0.98, 0.88], [1.02, 0.94], [0.95, 0.25], [0.8, 0.5], [0.98, 0.88]][k], cam = new T.OrthographicCamera(-w * 16 / 9, w * 16 / 9, w, -w, 0.1, 30);
+      cam.position.set(0, y + (down ? 3 : 1.1), 6); cam.lookAt(0, y, 0);
+      const key = new T.DirectionalLight("#dbe6f2", 7); key.position.set(-3, 4, 5); const rim = new T.DirectionalLight("#9fc0e6", 9); rim.position.set(3, 3, -4);
+      scene.add(key, rim, new T.HemisphereLight("#c4d2e0", "#5a5850", 4));
+      const gl = d.gl; gl.shadowMap.enabled = false; gl.setClearColor(0, 0); gl.toneMappingExposure = 1.4; gl.setRenderTarget(null); gl.clear(); gl.render(scene, cam);
+      const c = document.createElement("canvas"), from = gl.domElement, h = from.height; c.width = c.height = 640; c.getContext("2d").drawImage(from, (from.width - h) / 2, 0, h, h, 0, 0, 640, 640);
+      return c.toDataURL("image/png");
+    }, k);
+    await save(data, `zombies/${id}.webp`, { width: 320, height: 320 }, { quality: 82 });
   }
 }
 await browser.close();

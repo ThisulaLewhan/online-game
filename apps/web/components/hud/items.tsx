@@ -1,4 +1,4 @@
-import { AMMO, ARMOR_VALUE, BOOMS, CAN_FUEL, FLARE_BURN_MS, HEAL_AMOUNT, HEAL_MS, MAX_CANS, MAX_FLARES, MAX_FRAGS, MAX_MEDKITS, MAX_SMOKES, SMOKE_MS, WEAPONS, isAmmo, isHelmet, isRare, isWeapon, lootLabel, shown, type InvMsg } from "@dropzone/shared";
+import { AMMO, ARMOR_VALUE, BOOMS, CAN_FUEL, FLARE_BURN_MS, HEAL_AMOUNT, HEAL_MS, MAX_CANS, MAX_FLARES, MAX_FRAGS, MAX_MEDKITS, MAX_SMOKES, MAX_STONES, SMOKE_MS, WEAPONS, isAmmo, isHelmet, isRare, isWeapon, lootLabel, shown, type InvMsg } from "@dropzone/shared";
 import { useGame } from "@/stores/game";
 
 /** Pictures of the real in-game models, made by scripts/render-previews.mjs. */
@@ -25,6 +25,7 @@ export function itemInfo(kind: string, n: number, inv: InvMsg | null, worn: { ar
   if (kind === "frag") return { facts: `Up to ${shown(BOOMS.frag.dmg)} damage within ${BOOMS.frag.r} m`, note: `You carry ${inv?.frags ?? 0} of ${MAX_FRAGS}` };
   if (kind === "smoke") return { facts: `Blocks sight for ${SMOKE_MS / 1000} seconds`, note: `You carry ${inv?.smokes ?? 0} of ${MAX_SMOKES}` };
   if (kind === "fuelcan") return { facts: `Refills ${CAN_FUEL}% of a tank. Explodes when shot`, note: `You carry ${inv?.cans ?? 0} of ${MAX_CANS}` };
+  if (kind === "stone") return { facts: "Lures zombies to where it lands", note: `You carry ${inv?.stones ?? 0} of ${MAX_STONES}` };
   if (kind === "flare") return { facts: `One shot. Lights up the area for ${FLARE_BURN_MS / 1000} seconds, and everybody sees it`, note: `You carry ${inv?.flares ?? 0} of ${MAX_FLARES}` };
   if (kind === "ghillie") return { facts: "Looks like the ground of this map. Low and still, you are hard to spot", note: worn.suit ? "You already wear one" : "Opponents over 8 m away get no aiming help on you when you crouch or lie" };
   const v = ARMOR_VALUE[kind as "vest1"], have = isHelmet(kind) ? worn.helmet : worn.armor;

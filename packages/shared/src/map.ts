@@ -41,7 +41,7 @@ export interface Cyl { x: number; z: number; r: number; y0: number; y1: number; 
 export interface Gable { x: number; y: number; z: number; w: number; h: number; d: number; yaw: number; mat: MatId; tint: number; wall: MatId; wallTint: number }
 /** Where the walls under a pitched roof stand, from its middle: the roof reaches a little further on every side. */
 export const gableWalls = (g: { w: number; d: number }) => ({ ix: g.w / 2 - 0.42, iz: g.d / 2 - 0.5 });
-export type PropKind = "sandbags" | "barrel" | "hedgehog" | "truck" | "radar" | "mast" | "silo" | "hay" | "bed" | "table" | "shelf" | "lamp" | "car" | "tank" | "logs" | "sofa";
+export type PropKind = "sandbags" | "barrel" | "hedgehog" | "truck" | "radar" | "mast" | "silo" | "hay" | "bed" | "table" | "shelf" | "lamp" | "car" | "tank" | "logs" | "sofa" | "cooling" | "dome" | "chimney" | "airliner" | "missile";
 export interface Prop { kind: PropKind; x: number; y: number; z: number; yaw: number; size: number }
 /** 0 conifer, 1 broadleaf, 2 palm */
 export type TreeKind = 0 | 1 | 2;
@@ -51,8 +51,8 @@ export interface Rock { x: number; y: number; z: number; yaw: number; sx: number
 export interface Bush { x: number; y: number; z: number; yaw: number; scale: number; v: number }
 /** One clump of grass tall enough to lie down in. */
 export interface Tall { x: number; y: number; z: number; yaw: number; scale: number }
-export interface Poi { name: string; x: number; z: number; r: number }
-export interface Spot { x: number; y: number; z: number }
+export interface Poi { name: string; x: number; z: number; r: number; /** one of the places that stand only once on a map */ big?: boolean }
+export interface Spot { x: number; y: number; z: number; /** in one of the big places, where there is more and better loot */ rich?: boolean }
 
 /** A bridge over a river, from bank to bank. */
 export interface Bridge { ax: number; az: number; bx: number; bz: number; y: number; w: number }

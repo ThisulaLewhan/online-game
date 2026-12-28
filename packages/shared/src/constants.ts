@@ -21,7 +21,7 @@ export const REJOIN_MS = 5 * 60000;
 export const ALONE_MS = 2 * 60000;
 
 /** Bumped whenever client and server must be deployed together. */
-export const PROTOCOL = 14;
+export const PROTOCOL = 16;
 
 export const MAX_HP = 250;
 /**
@@ -87,6 +87,7 @@ export const DOOR_HP = 110;
 export const DOOR_RANGE = 2.6;
 
 export const MAX_FRAGS = 3;
+export const MAX_STONES = 5;
 export const MAX_SMOKES = 3;
 export const MAX_CANS = 1;
 export const CAN_HP = 45;

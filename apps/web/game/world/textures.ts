@@ -107,6 +107,9 @@ export function groundMask(map: import("@dropzone/shared").GameMap, size: number
   c.globalCompositeOperation = "source-over"; c.strokeStyle = "#000"; c.lineWidth = 13 * k;
   for (const b of map.bridges) { const l = Math.hypot(b.bx - b.ax, b.bz - b.az), t = Math.min(0.4, 7 / l); c.beginPath(); c.moveTo((lerp(b.ax, b.bx, t) + h) * k, (lerp(b.az, b.bz, t) + h) * k); c.lineTo((lerp(b.bx, b.ax, t) + h) * k, (lerp(b.bz, b.az, t) + h) * k); c.stroke(); }
   c.globalCompositeOperation = "lighter";
+  // Nor on tarmac and other paving laid flat on the ground.
+  c.fillStyle = "rgb(0,0,255)";
+  for (const b of map.boxes) if (!b.solid && b.vis && b.hy < 0.2 && b.hx * b.hz > 12) { const x = [-1, 1, 1, -1], z = [-1, -1, 1, 1]; c.beginPath(); for (let i = 0; i < 4; i++) { const u = x[i] * b.hx, v = z[i] * b.hz; c[i ? "lineTo" : "moveTo"]((b.x + u * b.c + v * b.s + h) * k, (b.z - u * b.s + v * b.c + h) * k); } c.fill(); }
   // Nothing grows on the floor of a cave.
   c.strokeStyle = "rgb(0,0,255)"; c.lineWidth = 5.4 * k;
   for (const s of map.sites) if (s.kind === "cave") {

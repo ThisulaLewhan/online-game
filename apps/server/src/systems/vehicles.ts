@@ -86,13 +86,15 @@ export class Garage {
     return v;
   }
   /** Leaves vehicles at a random choice of the map's parking places. */
+  /** Puts `n` vehicles at the roadside, somewhere else every match and well apart. */
   scatter(rng: Rng, n: number, inside?: ZoneCircle) {
     const free = this.world.map.parks.filter((p) => (!inside || Math.hypot(p.x - inside.x, p.z - inside.z) < inside.r - 5) && this.world.clear(p.x, p.z, 2.1, p.y + 0.5, p.y + 1.8));
     for (let i = free.length - 1; i > 0; i--) { const j = rng.int(i + 1); [free[i], free[j]] = [free[j], free[i]]; }
     const taken: typeof free = [];
-    for (const p of free) {
+    // Where there is not enough road to keep that distance, they may stand closer.
+    for (const gap of this.world.map.size === "S" ? [60, 30, 12] : [130, 70, 12]) for (const p of free) {
       if (taken.length >= n) break;
-      if (taken.some((q) => Math.hypot(p.x - q.x, p.z - q.z) < 12)) continue;
+      if (taken.some((q) => Math.hypot(p.x - q.x, p.z - q.z) < gap)) continue;
       // The first three are one of each, then it is up to chance.
       this.add(taken.length < 3 ? VEHICLE_IDS[taken.length] : rng.pick(VEHICLE_IDS), p.x, p.y, p.z, p.yaw + (rng.chance(0.5) ? Math.PI : 0), rng.range(30, 80));
       taken.push(p);

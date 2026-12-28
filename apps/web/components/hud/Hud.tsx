@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Vector3 } from "three";
-import { AMMO, ARMOR_VALUE, BREATH_S, DOWN_HP, MAX_CANS, MAX_FLARES, MAX_FRAGS, MAX_HP, MAX_MEDKITS, MAX_SMOKES, REJOIN_MS, TEAM_NAMES, hasZombies, mayDrop, rulesOf, isAmmo, lootLabel, shown, WEAPONS, type DropWhat, type InvMsg, type KillMsg } from "@dropzone/shared";
+import { AMMO, ARMOR_VALUE, BREATH_S, DOWN_HP, MAX_CANS, MAX_FLARES, MAX_FRAGS, MAX_HP, MAX_MEDKITS, MAX_SMOKES, MAX_STONES, REJOIN_MS, TEAM_NAMES, hasZombies, mayDrop, rulesOf, isAmmo, lootLabel, shown, WEAPONS, type DropWhat, type InvMsg, type KillMsg } from "@dropzone/shared";
 import { eye } from "@/game/systems/glass";
 import { BAG, BAG_KEYS, input } from "@/game/systems/input";
 import { numberOf } from "@/game/systems/pins";
@@ -10,6 +10,7 @@ import { mateColor } from "@/lib/mates";
 import { session } from "@/game/systems/session";
 import { usePortrait, useTouch } from "@/lib/device";
 import { HINTS } from "@/lib/controlsHelp";
+import { HELD_NAME, throwables, type Held } from "@/lib/throwables";
 import { net } from "@/lib/net";
 import { useGame, type Feed, type Hud as HudState } from "@/stores/game";
 import { useSettings } from "@/stores/settings";
@@ -130,7 +131,7 @@ export default function Hud() {
       {alive && phase !== "countdown" && hud.altitude === null && !driving && !hud.down && !hud.scoped && !hud.sighted && <Crosshair spread={hud.spread} aiming={hud.aiming} blocked={hud.blocked} />}
       <HitMark />
       <Hurt />
-      {alive && <Nades list={hud.nades} touch={touch} />}
+      {alive && hud.nade && <div role="img" aria-label="Grenade close by" data-testid="nade" className="absolute left-1/2 top-[30%] size-8 -translate-x-1/2 text-ember touch:size-7"><Icon id="frag" size="100%" /></div>}
 
       {phase === "countdown" && !kitOpen && (
         <div className={`absolute inset-x-0 text-center ${mode.loadout ? "top-[22%]" : "top-[30%]"}`}>
@@ -174,7 +175,7 @@ export default function Hud() {
         <div className="absolute bottom-5 left-1/2 w-[30rem] -translate-x-1/2 touch:bottom-[calc(var(--sb)+8px)] touch:w-[13rem]">
           {alive && hud.nextGun && <p className="mb-1 text-center text-lg font-medium touch:text-sm">Next: {hud.nextGun}</p>}
           {alive && hud.ride && <Dash hud={hud} touch={touch} />}
-          {alive && inv && !driving && !hud.down && !hud.plane && !hud.falling && <Weapons inv={inv} touch={touch} />}
+          {alive && inv && !driving && !hud.down && !hud.plane && !hud.falling && <Weapons inv={inv} touch={touch} held={hud.held} riding={!!hud.ride} />}
           {!(touch && hud.ride) && (hud.armor > 0 || hud.helmet > 0) && (
             <div className="mb-1 flex gap-2">
               <Wear label="Helmet" value={hud.helmet} max={hud.lidLevel > 2 ? ARMOR_VALUE.helmet3 : ARMOR_VALUE.helmet2} />
@@ -183,6 +184,7 @@ export default function Hud() {
           )}
           <div className="flex items-stretch gap-2">
             {alive && <Stance stance={hud.stance} />}
+            {alive && hud.noise !== null && <Noise far={hud.noise} />}
             <div className="relative h-8 flex-1 touch:h-6 border border-bone/40 bg-ink/65" role="meter" aria-label="Health" aria-valuenow={hud.down ? hud.hp : shown(hud.hp)} aria-valuemin={0} aria-valuemax={hud.down ? DOWN_HP : 100}>
               <div className={`h-full transition-[width] duration-150 ${hud.down ? "bg-blood" : hud.hp > MAX_HP * 0.6 ? "bg-bone" : hud.hp > MAX_HP * 0.25 ? "bg-ember" : "bg-blood"}`} style={{ width: `${(hud.hp / (hud.down ? DOWN_HP : MAX_HP)) * 100}%` }} />
               <span className="absolute inset-0 flex items-center justify-center text-lg touch:text-sm font-bold tabular-nums text-ink mix-blend-normal [text-shadow:0_0_4px_#e9e6da,0_0_2px_#e9e6da]" data-testid="hp">{hud.down ? hud.hp : shown(hud.hp)}</span>
@@ -265,12 +267,12 @@ function Dash({ hud, touch }: { hud: HudState; touch: boolean }) {
   );
 }
 
-const BAG_NAME: Partial<Record<DropWhat, string>> = { medkit: "Med kits", frag: "Frag grenades", smoke: "Smoke grenades", fuelcan: "Fuel cans", flare: "Flare gun" };
-const BAG_MAX: Partial<Record<DropWhat, number>> = { medkit: MAX_MEDKITS, frag: MAX_FRAGS, smoke: MAX_SMOKES, fuelcan: MAX_CANS, flare: MAX_FLARES };
+const BAG_NAME: Partial<Record<DropWhat, string>> = { medkit: "Med kits", frag: "Frag grenades", smoke: "Smoke grenades", fuelcan: "Fuel cans", flare: "Flare gun", stone: "Stones" };
+const BAG_MAX: Partial<Record<DropWhat, number>> = { medkit: MAX_MEDKITS, frag: MAX_FRAGS, smoke: MAX_SMOKES, fuelcan: MAX_CANS, flare: MAX_FLARES, stone: MAX_STONES };
 /** Everything carried. Bullets go down a box at a time, for a teammate to walk over. On a keyboard the number row drops things, so the mouse stays on the fight. */
 function Bag({ inv, hud, touch }: { inv: InvMsg; hud: HudState; touch: boolean }) {
   const can = !hud.ride;
-  const count: Partial<Record<DropWhat, number>> = { medkit: inv.medkits, frag: inv.frags, smoke: inv.smokes, fuelcan: inv.cans, flare: inv.flares };
+  const count: Partial<Record<DropWhat, number>> = { medkit: inv.medkits, frag: inv.frags, smoke: inv.smokes, fuelcan: inv.cans, flare: inv.flares, stone: inv.stones };
   const rows = BAG.map((what, i) => {
     if (what === "slot0" || what === "slot1") { const s = inv.slots[what === "slot0" ? 0 : 1]; return s && s.w !== "fists" ? { what, i, pic: s.w as string, name: WEAPONS[s.w].name, n: `${s.mag} loaded` } : null; }
     if (what === "vest" || what === "helmet") { const v = what === "vest" ? hud.armor : hud.helmet, lv = what === "vest" ? hud.vestLevel : hud.lidLevel; return v > 0 && lv ? { what, i, pic: `${what}${lv}`, name: lootLabel(`${what}${lv}`), n: `${v} left` } : null; }
@@ -316,9 +318,18 @@ function Stance({ stance }: { stance: 0 | 1 | 2 }) {
     </span>
   );
 }
+/** How far away zombies hear this player, while they are about. */
+function Noise({ far }: { far: number }) {
+  return (
+    <span className={`flex w-16 items-center justify-center gap-0.5 whitespace-nowrap bg-ink/65 text-base font-semibold tabular-nums touch:w-14 touch:text-sm ${far >= 40 ? "text-ember" : far ? "" : "text-ash"}`} role="img" aria-label={far ? `Zombies hear you from ${far} metres` : "Zombies do not hear you"} data-testid="noise">
+      <Icon id="ear" className="size-5 shrink-0 touch:size-4" />{far} m
+    </span>
+  );
+}
 const ordinal = (n: number) => `${n}${n === 1 ? "st" : n === 2 ? "nd" : n === 3 ? "rd" : "th"}`;
 
-function Weapons({ inv, touch }: { inv: InvMsg; touch: boolean }) {
+function Weapons({ inv, touch, held, riding }: { inv: InvMsg; touch: boolean; held: Held | null; riding: boolean }) {
+  const items = throwables(inv, riding);
   const act = (a: "slot0" | "slot1" | "heal") => touch ? { onPointerDown: () => input.onAction?.(a), role: "button" } : {};
   const [, tick] = useState(0);
   // The magazine is predicted locally, ahead of the server's count.
@@ -326,7 +337,7 @@ function Weapons({ inv, touch }: { inv: InvMsg; touch: boolean }) {
   return (
     <div className="mb-2 flex items-end gap-2 touch:pointer-events-auto touch:mb-1 touch:touch-none touch:gap-1">
       {inv.slots.map((s, i) => {
-        const on = inv.active === i, w = s && WEAPONS[s.w];
+        const on = inv.active === i && !held, w = s && WEAPONS[s.w];
         return (
           <div key={i} {...act(i ? "slot1" : "slot0")} aria-label={touch ? `Weapon ${i + 1}: ${w?.name ?? "empty"}` : undefined} className={`flex-1 px-3 py-1 touch:min-w-0 touch:px-2 touch:py-0.5 ${on ? "border-b-2 border-ember bg-ink/75" : "border-b-2 border-transparent bg-ink/45 text-ash"}`}>
             <p className="flex justify-between text-base font-medium touch:text-sm"><span className="truncate">{w?.name ?? "Empty"}</span><span className="text-ash touch:hidden">{i + 1}</span></p>
@@ -338,7 +349,16 @@ function Weapons({ inv, touch }: { inv: InvMsg; touch: boolean }) {
           </div>
         );
       })}
-      {!touch && ([["frag", inv.frags, "G"], ["smoke", inv.smokes, "T"], ["flare", inv.flares, "N"]] as const).map(([k, n, key]) => n > 0 && <div key={k} className="w-14 bg-ink/60 px-2 py-1" aria-label={`${BAG_NAME[k]}: ${n}`}><p className="flex justify-between text-base font-medium"><Icon id={k} className="size-5" /><span className="text-ash">{key}</span></p><p className="h-8 text-3xl font-bold leading-8 tabular-nums">{n}</p></div>)}
+      {!touch && items.length > 0 && (
+        <div className={`flex ${held ? "bg-ink/75" : "bg-ink/60"}`} data-testid="throwables" aria-label="Throwables, G">
+          <span className="px-1.5 py-1 text-base font-medium text-ash">G</span>
+          {items.map(({ k, n }) => (
+            <div key={k} aria-label={`${HELD_NAME[k]}: ${n}`} aria-current={held === k} className={`w-10 border-b-2 py-1 text-center ${held === k ? "border-ember" : `border-transparent ${held ? "text-ash" : ""}`}`}>
+              <Icon id={k} className="mx-auto size-6" /><p className="h-8 text-3xl font-bold leading-8 tabular-nums">{n}</p>
+            </div>
+          ))}
+        </div>
+      )}
       <div {...act("heal")} aria-label={touch ? "Use med kit" : undefined} className={`w-16 bg-ink/60 px-2 py-1 touch:w-11 touch:px-2 touch:py-0.5 ${inv.medkits ? "" : "text-ash"}`}><p className="flex justify-between text-base font-medium touch:text-sm"><span>Med</span><span className="text-ash touch:hidden">H</span></p><p className="h-8 text-3xl font-bold leading-8 tabular-nums touch:h-6 touch:text-xl touch:leading-6">{inv.medkits}</p></div>
     </div>
   );
@@ -408,20 +428,6 @@ function HitMark() {
       <path d="M0 -20V-8M0 8V20M-20 0H-8M8 0H20" stroke={col} strokeWidth={hit.killed ? 4 : 2.6} />
     </svg>
   );
-}
-
-/** Grenades about to go off close by: a picture on a ring around the middle, on the side it lies. It grows and turns red the closer it is. */
-function Nades({ list, touch }: { list: HudState["nades"]; touch: boolean }) {
-  const r = touch ? 92 : 150;
-  return list.map((n) => {
-    const s = (touch ? 44 : 58) * (1 + n.near * 0.4), x = -Math.sin(n.turn) * r, y = -Math.cos(n.turn) * r;
-    return (
-      <div key={n.id} role="img" aria-label="Grenade close by" data-testid="nade" className="absolute left-1/2 top-1/2" style={{ width: s, height: s, transform: `translate(${x - s / 2}px, ${y - s / 2}px)`, transition: "transform 90ms linear" }}>
-        <svg viewBox="-40 -40 80 80" className="absolute -inset-[30%] size-[160%]" style={{ rotate: `${(-n.turn * 180) / Math.PI}deg` }} aria-hidden><path d="M-10 -28L0 -39L10 -28Z" fill={n.near > 0.45 ? "#e2492f" : "#f3efdf"} stroke="#14170f" strokeWidth="1.500" /></svg>
-        <div className={`flex size-full items-center justify-center rounded-full border-2 ${n.near > 0.45 ? "border-[#e2492f] bg-[#a82a17] text-white" : "border-bone bg-ink/80 text-bone"}`}><Icon id="frag" size="66%" /></div>
-      </div>
-    );
-  });
 }
 
 function Hurt() {

@@ -1,14 +1,27 @@
-import { Z_LOSE } from "@dropzone/shared";
+import { SPIT_FAR, Z_LOSE } from "@dropzone/shared";
 
 /** What to know before a night with zombies: what to do, and why. The first ones matter most: the lobby shows six of them, phones fewer, and How to play all. */
 export const ZOMBIE_HOURS = "Zombies rise from 8 PM to 4 AM";
 export const ZOMBIE_GUIDE: [string, string][] = [
-  ["Crouch or lie down", "They hear steps, but not somebody who sneaks."],
-  ["Go inside, shut the door", "It takes six of them to break one."],
+  ["Crouch in the open", "They are everywhere, but do not hear somebody who sneaks. The ear by your health shows how far you are heard."],
+  ["Kill from behind", "Sneak up to one that has not noticed you and use Silent kill."],
+  ["Throw a stone", "They go to look where it lands. Pick stones up outside, most lie near rocks. You can carry five."],
   [`Get ${Z_LOSE} m away`, "Then they lose you and give up."],
-  ["Shoot only if you must", "Shots, engines and explosions call them from far away."],
-  ["Watch for the midnight crate", "It shines, holds rare things, and its siren gathers them."],
+  ["Do not camp on roofs", "They climb walls, and smell you after 45 seconds. Shoot a climber and it falls."],
+  ["Rob the midnight crate", "Go in while its siren is silent. At 4 AM it burns."],
+  ["Go inside, shut the door", "It takes six of them to break one."],
+  ["Shoot only if you must", "Shots, engines and explosions call the nearest from far away."],
+  ["Fire a flare at night", "It calls a small supply drop to you, and everybody sees where. At sunrise it is worthless."],
   ["Shoot a parked car", "Its alarm draws them there, away from you."],
   ["Mind your lamp", "Zombies ignore light, but other players see it across the map."],
   ["Collect bullets by day", "More lie about in these matches. The sunrise kills the zombies."],
+];
+
+/** The kinds, most common first. Their pictures are made from the models in the game: `node scripts/render-previews.mjs <url> zombies`. */
+export const ZOMBIE_KINDS: { id: string; name: string; look: string; does: string; tip: string; brief: string }[] = [
+  { id: "hollow", name: "Hollow", look: "Gaunt, in torn clothes", does: "The most common kind, more than half of them. Wanders alone and runs once it has found you.", tip: "Go around it, or kill it silently from behind.", brief: "The most common. Go around it or stab it from behind." },
+  { id: "screamer", name: "Screamer", look: "Thin and pale, with a jaw that hangs open", does: "Screams when it finds you. Up to 11 others within 75 m come running. It has the least health.", tip: "Shoot it first, before the scream is out.", brief: "Its scream calls up to 11 others. Shoot it first." },
+  { id: "sleeper", name: "Sleeper", look: "Broad, lying face down", does: "Lies still on the ground, often in dark rooms, until steps come close. It has the most health.", tip: "Crouch past it, or kill it while it sleeps.", brief: "Lies in dark rooms. Crouch and it stays asleep." },
+  { id: "climber", name: "Climber", look: "Low, on all fours, with long arms", does: "Goes up a wall more than twice as fast as the others and smells you on a roof first.", tip: "One hit on the wall knocks it down.", brief: "Fast up any wall. One hit knocks it down." },
+  { id: "spitter", name: "Spitter", look: "Swollen, with a sick green belly", does: `Stops up to ${SPIT_FAR} m away and spits at the spot you are running to.`, tip: "Change direction when it leans back, or take cover.", brief: `Spits from ${SPIT_FAR} m at where you run. Change direction.` },
 ];

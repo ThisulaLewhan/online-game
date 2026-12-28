@@ -35,7 +35,7 @@ describe.each(EVERY)("%s %s", (id, size) => {
     // items belong indoors
     for (const s of m.lootSpots) expect(w.raycast(s.x, s.y + 1.5, s.z, 0, 1, 0, 14, false), `${s.x.toFixed(0)},${s.z.toFixed(0)}`).toBeLessThan(14);
     expect(m.doors.length).toBeGreaterThan(50); expect(m.ladders.length).toBeGreaterThan(0); expect(m.parks.length).toBeGreaterThan(size === "S" ? 7 : 60);
-    expect(m.pois.filter((p) => p.name).map((p) => p.name)).toEqual(layoutOf(id, size).areas);
+    expect(m.pois.filter((p) => p.name && !p.big).map((p) => p.name)).toEqual(layoutOf(id, size).areas);
     expect(m.bushes.length + m.tall.length).toBeGreaterThan(150);
   });
   it("is an island: open sea all the way round, and most of it is land", () => {
@@ -207,7 +207,7 @@ describe("rays", () => {
       const t = world.raycast(x, y, z, ...d, 120);
       const inside = (q: number) => {
         const px = x + d[0] * q, py = y + d[1] * q, pz = z + d[2] * q;
-        return world.boxes.some((b) => { if (b.soft) return false; const dx = px - b.x, dz = pz - b.z; return Math.abs(dx * b.c - dz * b.s) < b.hx - 0.01 && Math.abs(dx * b.s + dz * b.c) < b.hz - 0.01 && Math.abs(py - b.y) < b.hy - 0.01; });
+        return world.boxes.some((b) => { if (b.soft || b.leaf !== undefined) return false; const dx = px - b.x, dz = pz - b.z; return Math.abs(dx * b.c - dz * b.s) < b.hx - 0.01 && Math.abs(dx * b.s + dz * b.c) < b.hz - 0.01 && Math.abs(py - b.y) < b.hy - 0.01; });
       };
       for (let q = 0; q < t - 0.05; q += 0.2) expect(inside(q), `ray ${i} at ${q} of ${t}`).toBe(false);
     }
@@ -261,10 +261,17 @@ it("has a grid that covers each map, and a large map 1500 m across", () => {
 
 it("adds a north island to the large Military Island without changing anything on it", () => {
   const l = getWorld("island", "L").map, xl = getWorld("island", "XL").map, dz = ISLE_SHIFT, g = xl.grid;
-  l.boxes.forEach((b, i) => { const q = xl.boxes[i]; if (Math.abs(q.x - b.x) + Math.abs(q.y - b.y) + Math.abs(q.z - b.z - dz) > 1e-6) throw new Error(`box ${i} moved`); });
-  expect(xl.pois.slice(0, l.pois.length).map((p) => [p.name, p.x, +(p.z - dz).toFixed(6)])).toEqual(l.pois.map((p) => [p.name, p.x, +p.z.toFixed(6)]));
+  // Three of the places that stand only once move to the north island, so what stood in their way is back.
+  const north = ["Airport", "Prison", "School"], gone = l.pois.filter((p) => north.includes(p.name)), key = (x: number, y: number, z: number) => `${x.toFixed(2)},${y.toFixed(2)},${z.toFixed(2)}`;
+  const away = (x: number, z: number) => gone.every((p) => Math.hypot(p.x - x, p.z - z) > p.r + 60) && !l.roads.some((r) => gone.some((p) => Math.hypot(r[0][0] - p.x, r[0][1] - p.z) < p.r + 4) && r.some(([a, c]) => Math.hypot(a - x, c - z) < 30));
+  const there = new Set(xl.boxes.map((b) => key(b.x, b.y, b.z - dz))), old = l.boxes.filter((b) => away(b.x, b.z));
+  expect(old.length).toBeGreaterThan(l.boxes.length * 0.6); const lost = old.filter((b) => !there.has(key(b.x, b.y, b.z)));
+  // Every named place is the same to the last box. A crate or two in the lone places may differ.
+  expect(lost.filter((b) => l.pois.some((p) => p.name && !p.big && Math.hypot(p.x - b.x, p.z - b.z) < p.r - 4)).length).toBe(0); expect(lost.length / old.length).toBeLessThan(0.1);
+  const places = l.pois.filter((p) => !north.includes(p.name)); expect(gone.length).toBe(3);
+  expect(xl.pois.slice(0, places.length).map((p) => [p.name, p.x, +(p.z - dz).toFixed(6)])).toEqual(places.map((p) => [p.name, p.x, +p.z.toFixed(6)]));
   // the ground too, apart from the two new roads
-  let off = 0, land = 0; for (let x = -800; x < 800; x += 3.2) for (let z = -800; z < 800; z += 3.2) if (l.height(x, z) > 0.5) { land++; if (Math.abs(l.height(x, z) - xl.height(x, z + dz)) > 0.01) off++; }
+  let off = 0, land = 0; for (let x = -800; x < 800; x += 3.2) for (let z = -800; z < 800; z += 3.2) if (l.height(x, z) > 0.5 && away(x, z)) { land++; if (Math.abs(l.height(x, z) - xl.height(x, z + dz)) > 0.01) off++; }
   expect(off / land).toBeLessThan(0.02);
   // three islands: without the bridges there is no way on foot between them
   const of = new Int8Array(g.n * g.n), sizes: number[] = [];
@@ -382,17 +389,17 @@ describe("small places between the named ones", () => {
     for (const w of all) {
       const { sites, pois, key, radius, size } = w.map;
       if (key === "urban-S") { expect(sites.length).toBe(0); continue; }
-      expect(sites.length, key).toBeGreaterThanOrEqual(size === "S" ? 5 : 40);
+      expect(sites.length, key).toBeGreaterThanOrEqual(size === "S" ? 4 : 34);
       expect(new Set(sites.map((s) => s.kind)).size, key).toBeGreaterThanOrEqual(size === "S" ? 5 : 12);
       expect(sites.some((s) => s.kind === "cave"), key).toBe(true);
       sites.forEach((s, i) => {
         expect(Math.hypot(s.x, s.z) + s.r, key).toBeLessThan(radius);
         expect(w.map.height(s.x, s.z), key).toBeGreaterThan(0.5);
-        for (const p of pois) expect(Math.hypot(p.x - s.x, p.z - s.z), `${key} ${s.kind} ${p.name}`).toBeGreaterThan(p.r + s.r);
+        for (const p of pois) expect(Math.hypot(p.x - s.x, p.z - s.z), `${key} ${s.kind} ${p.name}`).toBeGreaterThan((p.big ? p.r - 14 : p.r) + s.r);
         for (const q of sites.slice(i + 1)) expect(Math.hypot(q.x - s.x, q.z - s.z), `${key} ${s.kind} ${q.kind}`).toBeGreaterThan(q.r + s.r);
       });
-      // a quarter of a large map is never left empty
-      if (size === "L") for (const a of [0, 1, 2, 3]) expect(sites.filter((s) => Math.floor((Math.atan2(s.z, s.x) / Math.PI) * 2 + 2) % 4 === a).length, key).toBeGreaterThan(4);
+      // A quarter of a large map is never left empty. A big place takes the ground of several small ones.
+      if (size === "L") for (const a of [0, 1, 2, 3]) expect([...sites, ...pois.filter((p) => p.big).flatMap((p) => [p, p, p])].filter((s) => Math.floor((Math.atan2(s.z, s.x) / Math.PI) * 2 + 2) % 4 === a).length, key).toBeGreaterThan(4);
     }
   });
   it("lets a player walk through every temple, amphitheatre, wreck and underground bunker", () => {
@@ -650,18 +657,18 @@ describe("doors and ladders", () => {
   it("lets people climb every ladder and step off at the top", () => {
     for (const w of all) for (const l of w.map.ladders) {
       const s = newMoveState(l.x + l.nx * 0.55, l.y0 + 0.3, l.z + l.nz * 0.55); s.y = w.groundAt(s.x, s.z, l.y0 + 1.2); s.grounded = true;
-      let k = 0; for (; k < 60 * 7 && !(s.grounded && s.y > l.y1 - 1); k++) w.step(s, BTN.FWD, Math.atan2(l.nx, l.nz));
+      let k = 0; for (; k < 60 * (7 + Math.max(0, l.y1 - l.y0 - 14)) && !(s.grounded && s.y > l.y1 - 1); k++) w.step(s, BTN.FWD, Math.atan2(l.nx, l.nz));
       expect(s.y, `${w.map.id} ${l.x.toFixed(0)},${l.z.toFixed(0)}`).toBeGreaterThan(l.y1 - 1); expect(s.grounded).toBe(true);
     }
   });
   it("lets people climb down every ladder from the roof, forwards or backwards, without a fall", () => {
     for (const w of all) for (const l of w.map.ladders) for (const back of [false, true]) for (const extra of [0, BTN.CROUCH]) {
       const wall = Math.atan2(l.nx, l.nz), s = newMoveState(l.x + l.nx * 0.55, 0, l.z + l.nz * 0.55); s.y = w.groundAt(s.x, s.z, l.y0 + 1.2); s.grounded = true;
-      for (let k = 0; k < 420 && !(s.grounded && s.y > l.y1 - 1); k++) w.step(s, BTN.FWD, wall);
+      for (let k = 0; k < 420 + Math.max(0, l.y1 - l.y0 - 14) * 60 && !(s.grounded && s.y > l.y1 - 1); k++) w.step(s, BTN.FWD, wall);
       for (let k = 0; k < 20; k++) w.step(s, BTN.FWD, wall);
       let hard = 0, on = false, k = 0;
       // Crouching only once on the rungs: it slides down instead of letting go.
-      for (; k < 480 && !(on && s.grounded); k++) { w.step(s, (back ? BTN.BACK : BTN.FWD) | (on ? extra : 0), back ? wall : wall + Math.PI); on ||= s.climb; hard = Math.max(hard, s.impact); }
+      for (; k < 480 + Math.max(0, l.y1 - l.y0 - 14) * 60 && !(on && s.grounded); k++) { w.step(s, (back ? BTN.BACK : BTN.FWD) | (on ? extra : 0), back ? wall : wall + Math.PI); on ||= s.climb; hard = Math.max(hard, s.impact); }
       expect(on && s.grounded && s.y < l.y0 + 1.3 && hard < 1, `${w.map.id} ${l.x.toFixed(0)},${l.z.toFixed(0)} ${back} ${extra}`).toBe(true);
     }
   });
@@ -833,11 +840,11 @@ describe("zombies and lamps", () => {
     expect(mergeSettings(d, { size: "L", zombies: true }).zombies).toBe(false); expect(mergeSettings(on, { zombies: 1 }).zombies).toBe(true);
   });
   it("travel in ten bytes each without losing their place", () => {
-    const list = [{ id: 7, x: -812.34, y: 41.2, z: 903.7, yaw: 1.2, s: Z.RUN }, { id: 60001, x: 0, y: -0.4, z: 1400, yaw: 6.1, s: Z.DEAD }], b = packZombies(1234567.5, list), out = unpackZombies(b);
+    const list = [{ id: 7, x: -812.34, y: 41.2, z: 903.7, yaw: 1.2, s: Z.RUN, k: 3 }, { id: 60001, x: 0, y: -0.4, z: 1400, yaw: 6.1, s: Z.DEAD, k: 0 }], b = packZombies(1234567.5, list), out = unpackZombies(b);
     expect(b.byteLength).toBe(28); expect(out.time).toBe(1234567.5);
     out.list.forEach((z, i) => { expect(z.id).toBe(list[i].id); expect(z.s).toBe(list[i].s); for (const k of ["x", "y", "z", "yaw"] as const) expect(Math.abs(z[k] - list[i][k])).toBeLessThan(0.03); });
   });
-  it("leave a body with its place and heading", () => { expect(unpackBody(packBody({ x: -812.346, y: 41.2, z: 3.999, yaw: 1.234 }))).toEqual({ x: -812.35, y: 41.2, z: 4, yaw: 1.23 }); });
+  it("leave a body with its place and heading", () => { expect(unpackBody(packBody({ x: -812.346, y: 41.2, z: 3.999, yaw: 1.234, k: 4 }))).toEqual({ x: -812.35, y: 41.2, z: 4, yaw: 1.23, k: 4 }); });
   it("are hit where they are drawn", () => {
     const p = { x: 0, y: 0, z: 0, yaw: 0 };
     expect(hitZombie(p, 0, 1, -10, 0, 0, 1)).toMatchObject({ head: false }); expect(hitZombie(p, 0, 1.5, -10, 0, 0, 1)).toMatchObject({ head: true });

@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { FLAG, GRAVITY, clamp, lerp, smoothstep, wrapAngle, type GunId, type SightId, type WeaponId, EMOTE_S, type EmoteId } from "@dropzone/shared";
-import { gunMaterial, gunWith, guns } from "../weapons/models";
+import type { Held } from "@/lib/throwables";
+import { gunMaterial, gunWith, guns, itemGeo } from "../weapons/models";
 import { BANDS, bodyGeo, material } from "./parts";
 import { B, REST } from "./skin";
 import { COVER } from "../world/vegetation";
@@ -73,6 +74,8 @@ export interface Pose {
   ride?: Seat | null;
   /** a grenade is held ready */
   cook?: boolean;
+  /** what is in the hand instead of a gun */
+  held?: Held | null;
   /** on the winners' stage: what they do, and for how many seconds already */
   emote?: { k: EmoteId; t: number } | null;
 }
@@ -85,6 +88,9 @@ const E = (x: number, y: number, z: number, o: THREE.EulerOrder = "YXZ") => q1.s
 /** How a hand turns, relative to the gun: around an upright grip, under the barrel, over the other hand. */
 const turn = (x: number, y: number, z: number) => new Q().setFromEuler(new THREE.Euler(x, y, z, "YXZ"));
 const GRIP_R = turn(1.25, 0, 0), GRIP_U = turn(0, 0.65, 1.75), GRIP_C = turn(1.05, -0.1, 0.1);
+
+/** The muzzle of the model points along -x and its grip along +z. */
+const FLARE_HOLD = new Q().setFromRotationMatrix(new THREE.Matrix4().makeBasis(new V(0, 0, 1), new V(-1, 0, 0), new V(0, -1, 0)));
 
 /** weapons whose recoil takes a moment to settle */
 const SLOW = new Set<WeaponId>(["fists", "shotgun", "scout", "sniper", "magnum"]);
@@ -154,6 +160,8 @@ export class Soldier {
   private mesh: THREE.SkinnedMesh;
   private bones: THREE.Bone[];
   private gun = new THREE.Mesh(new THREE.BufferGeometry(), gunMaterial);
+  /** a grenade, a stone or the flare gun in the right hand */
+  private item: THREE.Mesh | null = null; private itemKind: Held | null = null; private grab = 0;
   private chute: THREE.Group | null = null;
   private weapon: WeaponId = "fists"; private sight: SightId | null = null;
   private phase = 0; private aim = 0; private run = 0; private ground = 1; private legYaw = 0; private dead = 0; private kick = 0; private clock = Math.random() * 10;
@@ -201,7 +209,11 @@ export class Soldier {
   shoot() { this.kick = 1; this.busyAim = 0.6; if (ACTION[this.weapon]) this.action = 0; }
 
   /** Call when this character lets go of a grenade. */
-  toss() { this.tossed = 0; }
+  /** The arm whips forward from wherever it was. */
+  toss() { this.tossed = 0; this.tossFrom.copy(this.handWas); }
+  private tossFrom = new THREE.Vector3(0.3, 1.4, -0.2); private handWas = new THREE.Vector3(0.3, 1.4, -0.2);
+  /** Where the thing in the hand is in the world, or null while none is drawn. */
+  itemAt() { return this.item?.visible ? this.item.getWorldPosition(new THREE.Vector3()) : null; }
   /** Puts on what the server says this player wears: 0 nothing, 1 light, 2 heavy, 3 elite. As a vest, OWN is the one that belongs to the outfit. */
   wear(armor: number, lid: number, suit: Shag | null = null) {
     if (armor === this.armor && lid === this.lid && suit === this.suit) return;
@@ -281,7 +293,7 @@ export class Soldier {
     }
     const over = !!(f & FLAG.VAULT) && s.alive;
     const climbing = !!(f & FLAG.CLIMB) && s.alive, swims = !!(f & FLAG.SWIM) && s.alive, down = !!(f & FLAG.DOWN) && s.alive && !swims, busy = !!(f & FLAG.BUSY) && s.alive, ride = s.alive ? s.ride ?? null : null;
-    this.climb = ease(this.climb, climbing ? 1 : 0, 12); this.kneel = ease(this.kneel, busy ? 1 : 0, 9); this.hurt = ease(this.hurt, down ? 1 : 0, 7); this.wind = ease(this.wind, s.cook ? 1 : 0, 12); this.seated = ride ? 1 : 0;
+    this.climb = ease(this.climb, climbing ? 1 : 0, 12); this.kneel = ease(this.kneel, busy ? 1 : 0, 9); this.hurt = ease(this.hurt, down ? 1 : 0, 7); this.wind = ease(this.wind, s.cook ? 1 : 0, s.cook ? 9 : 7); this.seated = ride ? 1 : 0;
     this.wet = ease(this.wet, swims ? 1 : 0, 7);
     this.tossed += dt;
     // Some things need both hands; the weapon is away while they last.
@@ -597,17 +609,35 @@ export class Soldier {
     }
     // Hurt people hold their side with one hand and pull with the other.
     if (this.hurt > 0.01) handL.lerp(at(0.05, 1.1, -0.15), this.hurt);
-    const thrown = clamp(this.tossed / 0.5, 0, 1), swing = Math.max(this.wind, 1 - thrown);
+    this.grab = ease(this.grab, s.held && s.alive && !climbing && !ride?.grips ? 1 : 0, 12);
+    if (this.grab > 0.01) handR.lerp(s.held === "flare" ? at(0.2, 1.36, -0.46) : at(0.25, 1.2, -0.3), this.grab);
+    const thrown = clamp(this.tossed / 0.62, 0, 1), swing = Math.max(this.wind, 1 - thrown);
     if (swing > 0.01 && s.alive && !climbing) {
-      const back = at(0.36, 1.7, 0.16), go = at(0.16, lerp(1.86, 1.2, smoothstep(0.3, 1, thrown)), lerp(-0.1, -0.5, smoothstep(0, 0.45, thrown)));
-      handR.lerp(thrown < 1 ? back.lerp(go, smoothstep(0, 0.3, thrown)) : back, thrown < 1 ? 1 - smoothstep(0.75, 1, thrown) : this.wind);
+      if (thrown < 1) {
+        // One curve: from behind the head, over the shoulder and through to the front, then back to rest.
+        const u = smoothstep(0, 0.42, thrown), top = at(0.24, 1.98, -0.08), end = at(0.06, 1.12, -0.56);
+        const whip = this.tossFrom.clone().multiplyScalar((1 - u) * (1 - u)).addScaledVector(top, 2 * u * (1 - u)).addScaledVector(end, u * u);
+        handR.lerp(whip, 1 - smoothstep(0.55, 1, thrown));
+      } else { const k = this.wind * this.wind * (3 - 2 * this.wind); handR.lerp(at(0.36, 1.7, 0.16).addScaledVector(at(0.42, 1.45, -0.1).sub(at(0.36, 1.7, 0.16)), 4 * k * (1 - k) * 0.5), k); }
       if (held) wristR.slerp(chestQ, swing);
     }
+    this.handWas.copy(handR);
     if (chute) { handR.set(0.2, 2.02, -0.08); handL.set(-0.2, 2.02, -0.08); }
     if (falling) { const w = Math.sin(this.clock * 9) * 0.03; handR.set(0.62, 1.62 + w, -0.12); handL.set(-0.62, 1.62 - w, -0.12); }
     if (this.dead > 0) { const k = smoothstep(0.08, 0.7, this.dead), z = this.forward ? -0.12 : 0.1; handR.lerp(at(0.5, 1.3 + (this.side > 0 ? 0.3 : 0), z), k); handL.lerp(at(-0.42, 1.55 - (this.side > 0 ? 0.35 : 0), z), k); }
     const loose = falling || chute || this.dead > 0;
     this.gun.visible = armed && !falling && !chute && this.dead < 0.3;
+    if (s.held !== this.itemKind && (s.held || this.item)) {
+      this.itemKind = s.held ?? null;
+      if (!this.item) { this.item = new THREE.Mesh(new THREE.BufferGeometry(), gunMaterial); this.item.frustumCulled = false; this.item.castShadow = this.gun.castShadow; this.body.add(this.item); }
+      if (s.held) this.item.geometry = itemGeo(s.held === "flare" ? "flare-held" : s.held);
+    }
+    if (this.item) {
+      this.item.visible = !!s.held && this.grab > 0.4 && !loose && !climbing && this.tossed > 0.62;
+      // Models lie on their base. The flare gun is one on its side: it is turned upright, muzzle ahead.
+      if (s.held === "flare") { this.item.quaternion.copy(FLARE_HOLD); this.item.position.copy(handR).add(t4.set(0.03, 0.08, -0.17)); }
+      else { this.item.quaternion.identity(); this.item.position.set(handR.x - 0.01, handR.y + lerp(0.015, 0.06, swing), handR.z - lerp(0.1, 0.03, swing)); }
+    }
     const near = view ? view.t : 0;
     // An arm that only swings bends exactly where its own angles put the elbow.
     const easy = (h: V3, rest: V3) => Math.exp(-h.distanceToSquared(rest) / 0.006);

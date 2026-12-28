@@ -1,5 +1,5 @@
 import {
-  AMMO, ARMOR_VALUE, AUTO_RANGE, MAX_CANS, MAX_FLARES, MAX_FRAGS, MAX_MEDKITS, MAX_SMOKES, WATER_LEVEL, WEAPONS, isAmmo, isHelmet, isWeapon, RARE, canReach, sees,
+  AMMO, ARMOR_VALUE, AUTO_RANGE, MAX_CANS, MAX_FLARES, MAX_FRAGS, MAX_MEDKITS, MAX_SMOKES, MAX_STONES, WATER_LEVEL, WEAPONS, isAmmo, isHelmet, isWeapon, RARE, canReach, sampleGrid, sees,
   type ArmorId, type DropWhat, type GunId, type LootKind, type MapSize, type PickedMsg, type Rng, type Spot, type World, type ZoneCircle,
 } from "@dropzone/shared";
 import { LootState, type RoomState } from "../schemas/state";
@@ -62,7 +62,7 @@ export function hideaways(w: World, rng: Rng, n: number): Spot[] {
     }
     return null;
   };
-  const nook = () => { const s = pick(m.lootSpots); let best: Spot | null = null, low = 2.1; for (let i = 0; i < 6; i++) { const q = strew(w, rng, s), o = open(q); if (o < low) { low = o; best = q; } } return best; };
+  const nook = () => { const s = pick(m.lootSpots); let best: Spot | null = null, low = 2.1; for (let i = 0; i < 6; i++) { const q = strew(w, rng, s), o = open(q); if (o < low && lies(w, q.x, q.z, q.y)) { low = o; best = q; } } return best; };
   const kinds = [nook, grass, roof];
   for (let i = 0; out.length < n && i < n * 40; i++) {
     const s = kinds[(out.length + (i % 13 === 12 ? 1 : 0)) % 3]();
@@ -80,8 +80,9 @@ export function scatterLoot(state: RoomState, world: World, rng: Rng, fill: numb
   const table = TABLE.filter(([k]) => !RARE.includes(k)).filter(([k]) => (isWeapon(k) ? guns.includes(k) : !isAmmo(k) || calibres.has(k)));
   state.loot.clear();
   // Every item is in a building. Maps with fewer rooms put more in each, so all of them hold about the same.
-  const spots = world.map.lootSpots, each = Math.min(2.2, Math.max(0.75, (ROLLS[world.map.size] * fill) / spots.length));
-  const places = spots.flatMap((s) => Array.from({ length: Math.floor(each) + (rng.chance(each % 1) ? 1 : 0) }, () => strew(world, rng, s)));
+  const spots = world.map.lootSpots, plain = spots.filter((s) => !s.rich).length, each = Math.min(2.2, Math.max(0.75, (ROLLS[world.map.size] * fill) / Math.max(1, plain)));
+  // The places that stand only once hold more than any other.
+  const places = spots.flatMap((s) => { const m = s.rich ? Math.max(1.3, each) : each; return Array.from({ length: Math.floor(m) + (rng.chance(m % 1) ? 1 : 0) }, () => strew(world, rng, s)); });
   for (const s of places) {
     const kind = draw(rng, table);
     if (isWeapon(kind)) {
@@ -98,12 +99,32 @@ export function scatterLoot(state: RoomState, world: World, rng: Rng, fill: numb
   }
   // One prize in every hidden spot, in turns, so each kind is out there.
   const prizes = RARE.filter((k) => k !== "ghillie" && (!isWeapon(k) || guns.includes(k))), first = rng.int(prizes.length);
-  hideaways(world, rng, HIDDEN[world.map.size]).forEach((s, i) => {
+  // And two or three more in each of the big places, in rooms far from each other.
+  const finds = world.map.pois.filter((p) => p.big).flatMap((p) => {
+    const here = spots.filter((s) => s.rich && Math.hypot(s.x - p.x, s.z - p.z) < p.r + 4), got: Spot[] = [], want = 2 + rng.int(2);
+    for (let i = 0; i < 40 && got.length < want && here.length; i++) { const s = rng.pick(here); if (got.every((q) => Math.hypot(q.x - s.x, q.z - s.z) > 14)) got.push(strew(world, rng, s)); }
+    return got;
+  });
+  [...hideaways(world, rng, HIDDEN[world.map.size]), ...finds].forEach((s, i) => {
     const kind = prizes[(first + i) % prizes.length];
     dropLoot(state, world, kind, isWeapon(kind) ? WEAPONS[kind].mag : ARMOR_VALUE[kind as ArmorId], s.x, s.y, s.z);
     if (isWeapon(kind)) dropLoot(state, world, WEAPONS[kind].ammo!, AMMO[WEAPONS[kind].ammo!].pickup * 2, s.x, s.y, s.z);
     if (night && i % 5 === 2) dropLoot(state, world, "flare", 1, s.x + 0.3, s.y, s.z);
   });
+}
+
+/** Stones to throw: one here and there in woods and fields, and a few together at the foot of larger rocks. Never in a house or on a road. */
+const STONES: Record<MapSize, [alone: number, piles: number]> = { S: [50, 14], L: [130, 40], XL: [200, 60], A: [0, 0] };
+export function strewStones(state: RoomState, w: World, rng: Rng) {
+  const m = w.map, [alone, piles] = STONES[m.size], got: { x: number; z: number }[] = [];
+  const put = (x: number, z: number, n: number, gap: number) => {
+    const y = m.height(x, z);
+    if (y < WATER_LEVEL + 0.6 || Math.hypot(x, z) > m.radius * 0.96 || sampleGrid(m.grid, m.road, x, z) > 0.05 || sampleGrid(m.grid, m.pad, x, z) > 0.1 || !lies(w, x, z, y) || w.raycast(x, y + 1.3, z, 0, 1, 0, 14, false) < 14 || got.some((g) => Math.hypot(g.x - x, g.z - z) < gap)) return false;
+    got.push({ x, z }); dropLoot(state, w, "stone", n, x, y, z); return true;
+  };
+  const rocks = m.rocks.filter((r) => r.sx > 1.2 && Math.abs(r.y - m.height(r.x, r.z)) < 2);
+  for (let i = 0, n = 0; rocks.length && i < piles * 12 && n < piles; i++) { const r = rng.pick(rocks), a = rng.next() * Math.PI * 2, d = Math.max(r.sx, r.sz) + 0.5 + rng.next() * 0.9; if (put(r.x + Math.cos(a) * d, r.z + Math.sin(a) * d, 3 + rng.int(2), 20)) n++; }
+  for (let i = 0, n = 0; i < alone * 20 && n < alone; i++) { const a = rng.next() * Math.PI * 2, d = Math.sqrt(rng.next()) * m.radius; if (put(Math.cos(a) * d, Math.sin(a) * d, 1, 18)) n++; }
 }
 
 /** Open ground inside a circle where a crate can come down: dry, fairly level, free all around and nothing overhead. */
@@ -119,12 +140,12 @@ export function dropSpot(w: World, rng: Rng, c: ZoneCircle): Spot | null {
   return null;
 }
 /** What lies around a crate, drawn anew every time: three of the rare finds, a gun with its ammunition, and nothing ordinary. */
-export function fillDrop(rng: Rng, guns: GunId[], suit: boolean): [LootKind, number][] {
+export function fillDrop(rng: Rng, guns: GunId[], suit: boolean, most = 3): [LootKind, number][] {
   const rare = RARE.filter((k) => !isWeapon(k) || guns.includes(k)), out: [LootKind, number][] = [];
   for (let i = rare.length - 1; i > 0; i--) { const j = rng.int(i + 1); [rare[i], rare[j]] = [rare[j], rare[i]]; }
   // The match has one suit for certain: the last crate brings it if none has yet.
   if (suit) rare.sort((a, b) => Number(b === "ghillie") - Number(a === "ghillie"));
-  for (const k of rare.slice(0, 3)) {
+  for (const k of rare.slice(0, most)) {
     if (!isWeapon(k)) { out.push([k, k in ARMOR_VALUE ? ARMOR_VALUE[k as ArmorId] : 1]); continue; }
     const w = WEAPONS[k]; out.push([k, w.mag], [w.ammo!, AMMO[w.ammo!].pickup * 2]);
   }
@@ -133,6 +154,9 @@ export function fillDrop(rng: Rng, guns: GunId[], suit: boolean): [LootKind, num
 
 /** The crate of the night has a flare gun and bandages on top, since the dead stand around it. */
 export const fillNightDrop = (rng: Rng, guns: GunId[]): [LootKind, number][] => [...fillDrop(rng, guns, false), ["flare", 1], ["medkit", 1], ["frag", 1]];
+
+/** What a flare brings: one rare find and something to patch up with. */
+export const fillFlareDrop = (rng: Rng, guns: GunId[]): [LootKind, number][] => [...fillDrop(rng, guns, false, 1), ["medkit", 1], ["smoke", 1]];
 
 /** Fills the empty loot spots of an arena. Reserve ammunition comes with every spawn there, so none is laid out. */
 export function stockArena(state: RoomState, world: World, rng: Rng, fill: number, guns: GunId[], c: ZoneCircle, vests: boolean) {
@@ -144,7 +168,7 @@ export function stockArena(state: RoomState, world: World, rng: Rng, fill: numbe
   }
 }
 
-const LIMITS = { medkit: ["medkits", MAX_MEDKITS, "Med kits"], frag: ["frags", MAX_FRAGS, "Frag grenades"], smoke: ["smokes", MAX_SMOKES, "Smoke grenades"], fuelcan: ["cans", MAX_CANS, "Fuel cans"], flare: ["flares", MAX_FLARES, "Flare guns"] } as const;
+const LIMITS = { medkit: ["medkits", MAX_MEDKITS, "Med kits"], frag: ["frags", MAX_FRAGS, "Frag grenades"], smoke: ["smokes", MAX_SMOKES, "Smoke grenades"], fuelcan: ["cans", MAX_CANS, "Fuel cans"], flare: ["flares", MAX_FLARES, "Flare guns"], stone: ["stones", MAX_STONES, "Stones"] } as const;
 
 /**
  * Whether this is something nobody would leave behind: rounds for a gun they carry, better armour, medicine and
@@ -222,7 +246,9 @@ export function takeLoot(state: RoomState, world: World, p: Combatant, id: strin
   } else if (kind in LIMITS) {
     const [slot, max, name] = LIMITS[kind as keyof typeof LIMITS];
     if (inv[slot] >= max) return { why: `${name} are full` };
-    inv[slot]++; n = 1;
+    n = Math.min(l.n || 1, max - inv[slot]); inv[slot] += n;
+    // A few stones lie together. What the pockets do not hold stays there.
+    if (n < l.n) { l.n -= n; p.invDirty = true; return { kind, n }; }
   } else {
     const [worn, level, name] = isHelmet(kind) ? (["helmet", "lid", "helmet"] as const) : (["armor", "vest", "vest"] as const);
     // `n` is what is left of the piece, so a worn-out one never replaces a better one.
@@ -241,7 +267,7 @@ export function spillInventory(state: RoomState, world: World, p: Combatant) {
   for (const k of Object.keys(AMMO) as (keyof typeof AMMO)[]) if (p.inv.ammo[k] > 0) out.push([k, p.inv.ammo[k]]);
   if (p.state.suit) { p.state.suit = false; out.push(["ghillie", 1]); }
   for (let i = 0; i < p.inv.medkits; i++) out.push(["medkit", 1]);
-  for (const [n, kind] of [[p.inv.frags, "frag"], [p.inv.smokes, "smoke"], [p.inv.cans, "fuelcan"], [p.inv.flares, "flare"]] as const) for (let i = 0; i < n; i++) out.push([kind, 1]);
+  for (const [n, kind] of [[p.inv.frags, "frag"], [p.inv.smokes, "smoke"], [p.inv.cans, "fuelcan"], [p.inv.flares, "flare"], [p.inv.stones, "stone"]] as const) for (let i = 0; i < n; i++) out.push([kind, 1]);
   dropWorn(state, world, p, "armor", p.move.x + 0.4); dropWorn(state, world, p, "helmet", p.move.x - 0.4);
   out.forEach(([k, n], i) => {
     const a = (i / out.length) * 6.28;

@@ -43,7 +43,7 @@ class One {
   readonly beam: THREE.Mesh | null = null;
   private canopy = parachute(3);
   private gone = 1;
-  constructor(readonly d: AirDrop, crate: THREE.Mesh, smoke: THREE.ShaderMaterial) {
+  constructor(readonly d: AirDrop, private crate: THREE.Mesh, private burnt: THREE.Material, smoke: THREE.ShaderMaterial) {
     ((this.canopy.children[0] as THREE.Mesh).material as THREE.MeshStandardMaterial).color.set("#b3261c");
     this.canopy.scale.setScalar(1.35); this.canopy.position.y = CRATE.h + 0.9;
     const g = new THREE.BufferGeometry(), p = new Float32Array(PUFFS * 3);
@@ -54,10 +54,11 @@ class One {
     this.group.add(crate, this.canopy); this.group.visible = false; this.group.rotation.y = d.yaw;
   }
   update(dt: number, now: number, ear: THREE.Vector3, id: string) {
-    const { d } = this, y = crateY(d, now), down = now >= d.land;
+    const { d } = this, y = crateY(d, now), down = now >= d.land, burning = !!d.lit && down && now >= d.lit;
     this.plane.update(dt, cargoFlight(d), now, ear, false, `cargo${id}`);
-    (this.smoke.material as THREE.ShaderMaterial).uniforms.uAge.value = (now - d.land) / 1000;
-    this.group.visible = y !== null; this.smoke.visible = down && now < d.land + BURN_MS;
+    (this.smoke.material as THREE.ShaderMaterial).uniforms.uAge.value = (now - (burning ? d.lit : d.land)) / 1000;
+    this.group.visible = y !== null; this.smoke.visible = down && now < (burning ? d.lit : d.land) + BURN_MS;
+    if (burning && this.crate.material !== this.burnt) this.crate.material = this.burnt;
     if (this.beam) {
       const on = down ? Math.min(1, (now - d.land) / 1500, Math.max(0, d.lit - now) / 4000) : 0;
       this.beam.visible = on > 0; this.beam.position.set(d.x, d.y + CRATE.h, d.z);
@@ -82,6 +83,7 @@ export class DropView {
   private list = new Map<string, One>();
   private geo = crateGeo();
   private mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 });
+  private burnt = new THREE.MeshStandardMaterial({ vertexColors: true, color: "#1d1917", roughness: 1 });
   private smoke = new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, uniforms: { uT: { value: 0 }, uH: { value: 800 }, uAge: { value: 0 }, uTint: daylight.tint },
     // A thin foot that opens into a broad head and leans with the wind. Never smaller than a few pixels, never fogged, and kept in front of the
@@ -110,9 +112,11 @@ export class DropView {
       if (!o) {
         const m = new THREE.Mesh(this.geo, this.mat); m.castShadow = this.shadows; m.receiveShadow = true;
         const own = this.smoke.clone(); own.uniforms.uT = this.smoke.uniforms.uT; own.uniforms.uH = this.smoke.uniforms.uH;
-        o = new One({ x: d.x, y: d.y, z: d.z, top: d.top, yaw: d.yaw, at: d.at, land: d.land, lit: d.lit }, m, own);
+        o = new One({ x: d.x, y: d.y, z: d.z, top: d.top, yaw: d.yaw, at: d.at, land: d.land, lit: d.lit }, m, this.burnt, own);
         this.list.set(id, o); this.group.add(o.group, o.plane.group, o.smoke); if (o.beam) this.group.add(o.beam);
       }
+      // The server can end the light early.
+      o.d.lit = d.lit;
       o.update(dt, now, ear, id);
     });
   }

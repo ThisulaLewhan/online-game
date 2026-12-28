@@ -193,6 +193,8 @@ class Sfx {
   scream(at: [number, number, number], dist: number, p: number) { if (this.ctx) this.throat(at, Math.min(dist, 340) / 340, 1.5 + Math.random() * 0.7, [260 * p, 690 * p, 610 * p, 720 * p, 300 * p], 1.5, 0.55, 26); }
   groan(at: [number, number, number], last: boolean) { if (this.ctx) this.throat(at, 0, last ? 1 : 1.3 + Math.random() * 0.8, last ? [210, 150, 62] : [78, 98 + Math.random() * 25, 70], 0.75, 0.5, 5); }
   snarl(at: [number, number, number]) { if (this.ctx) this.throat(at, 0, 0.5, [170, 330, 140], 0.9, 1, 6); }
+  /** Something wet hits the ground and hisses. */
+  splat(at: [number, number, number]) { const c = this.ctx; if (!c) return; const d = this.dest(at, 0.8, 7, 1.1), t = c.currentTime; this.burst(d, t, 0.12, "lowpass", 900, 200, 1.1); this.burst(d, t + 0.06, 0.9, "highpass", 4200, 6500, 0.22); }
   /** Fists against a door. */
   knock(at: [number, number, number]) { const c = this.ctx; if (!c) return; const d = this.dest(at, 1, 9, 1.1), t = c.currentTime; this.tone(d, t, 0.13, 125 + Math.random() * 40, 52, 1); this.burst(d, t, 0.07, "lowpass", 900, 220, 0.7); }
   smash(at: [number, number, number]) { const c = this.ctx; if (!c) return; const d = this.dest(at, 0.9, 7, 1.2), t = c.currentTime; this.burst(d, t, 0.12, "lowpass", 2600, 300, 1.2); for (let i = 0; i < 5; i++) this.burst(d, t + 0.03 + i * 0.05 + Math.random() * 0.03, 0.06, "bandpass", 900 + Math.random() * 1500, 500, 0.6, 2.2); this.tone(d, t, 0.14, 120, 45, 0.8); }

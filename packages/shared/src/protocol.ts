@@ -50,28 +50,33 @@ export interface InvMsg {
   medkits: number;
   frags: number;
   smokes: number;
+  stones: number;
   cans: number;
   /** flare guns, each good for one shot */
   flares: number;
   /** ms remaining, 0 when idle */
   reload: number;
   heal: number;
-  /** reviving someone or pouring fuel: what, how long it takes and how much is left */
-  busy: "" | "revive" | "refuel";
+  /** reviving someone, pouring fuel or killing a zombie from behind: what, how long it takes and how much is left */
+  busy: "" | "revive" | "refuel" | "stab";
   busyMs: number;
   busyLeft: number;
 }
-export type ThrowKind = "frag" | "smoke";
+export type ThrowKind = "frag" | "smoke" | "stone";
+/** What somebody has in hand instead of a gun, and whether they are winding up to throw it: everybody sees both. */
+export type HandMsg = ["" | ThrowKind | "flare", boolean];
 /** `p` is how hard it is thrown, 0..1 */
 export interface ThrowMsg { k: ThrowKind; yaw: number; pitch: number; p: number }
 /** Everyone flies the same grenade with the same physics, so only its start is sent. */
 export interface NadeMsg { id: number; by: string; k: ThrowKind; s: [number, number, number, number, number, number]; fuse: number }
+/** What a spitter spat: from where, to where, and how many milliseconds it flies. */
+export type SpitMsg = [number, number, number, number, number, number, number];
 export type BoomKind = "frag" | "fuelcan" | "vehicle";
 export interface BoomMsg { k: BoomKind; x: number; y: number; z: number; r: number; /** grenade that caused it */ id: number }
 /** What a player can use besides loot. */
-export type UseKind = "door" | "ride" | "seat" | "revive" | "refuel" | "help";
+export type UseKind = "door" | "ride" | "seat" | "revive" | "refuel" | "stab" | "help";
 export interface UseMsg { k: UseKind; id: string }
-export type DropWhat = "slot0" | "slot1" | "vest" | "helmet" | "ghillie" | "medkit" | "frag" | "smoke" | "fuelcan" | "flare" | AmmoId;
+export type DropWhat = "slot0" | "slot1" | "vest" | "helmet" | "ghillie" | "medkit" | "frag" | "smoke" | "fuelcan" | "flare" | "stone" | AmmoId;
 export type KillCause = WeaponId | "zone" | "fall" | "left" | "bleed" | "crash" | "water" | "zombie" | BoomKind;
 
 export interface ShotMsg {

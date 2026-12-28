@@ -142,7 +142,7 @@ export const AMMO: Record<AmmoId, { name: string; pickup: number; max: number }>
 
 export const GUNS = (Object.keys(WEAPONS) as WeaponId[]).filter((k): k is GunId => k !== "fists");
 export type ArmorId = "vest1" | "vest2" | "vest3" | "helmet1" | "helmet2" | "helmet3";
-export type GearId = "medkit" | "frag" | "smoke" | "fuelcan" | "flare";
+export type GearId = "medkit" | "frag" | "smoke" | "fuelcan" | "flare" | "stone";
 export type LootKind = GunId | AmmoId | GearId | ArmorId | "ghillie";
 /** How much damage each piece soaks up before it is gone. */
 export const ARMOR_VALUE: Record<ArmorId, number> = { vest1: 60, vest2: 120, vest3: 180, helmet1: 40, helmet2: 80, helmet3: 125 };
@@ -163,6 +163,7 @@ export function lootLabel(kind: string): string {
   if (kind === "smoke") return "Smoke grenade";
   if (kind === "fuelcan") return "Fuel can";
   if (kind === "flare") return "Flare gun";
+  if (kind === "stone") return "Stone";
   if (kind === "ghillie") return "Ghillie suit";
   if (kind === "vest1") return "Light vest";
   if (kind === "vest2") return "Heavy vest";

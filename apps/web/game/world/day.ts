@@ -22,6 +22,8 @@ const WHITE = c3(1, 1, 1), tmp = new THREE.Color();
 export interface Lit {
   /** 1, or more where the picture is not graded afterwards, so night is as dark on a phone as on a computer */
   lift: number;
+  /** 1, down to 0 in a room where no lamp burns: next to none of the light of the night gets in there */
+  open?: number;
   sun: THREE.DirectionalLight; hemi: THREE.HemisphereLight; scene: THREE.Scene; sky: THREE.ShaderMaterial;
 }
 /** The colour of what lights the scene and how strong it is, for the shafts of light. */
@@ -50,6 +52,7 @@ export function paintDay(d: Daytime | null, theme: Theme, on: Lit, under: boolea
   if (under) sun.intensity *= 0.45;
   hemi.color.set(theme.skyLight).lerp(dark.sky, deep); hemi.groundColor.set(theme.groundLight).lerp(dark.ground, deep);
   hemi.intensity = theme.fill * mix(1, (clear ? 0.8 : 0.085) * on.lift, deep); scene.environmentIntensity = 0.8 * mix(1, clear ? 0.22 : 0.018, deep);
+  if (deep && on.open !== undefined) { const k = mix(1, 0.22 + 0.78 * on.open, deep); hemi.intensity *= k; scene.environmentIntensity *= k; }
   if (!under) (scene.fog as THREE.FogExp2).density = mix(theme.fog, clear ? 0.011 : 1.7 / NIGHT_SIGHT, deep);
 }
 

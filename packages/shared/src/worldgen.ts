@@ -3,6 +3,7 @@ import * as B from "./buildings";
 import { GRID } from "./constants";
 import { Builder, sampleGrid, type GameMap, type Grid, type TreeKind } from "./map";
 import { joinIsle } from "./isle";
+import { LANDMARKS, type LandmarkId } from "./landmarks";
 import { ISLE_SHIFT, MAPS, isleLayout, layoutOf, mapKey, type Isle, type Layout, type ArenaId, type MapId, type MapSize, type RoyaleId } from "./maps";
 import { World, rayBox } from "./physics";
 import { buildSite, siteAt, sitePit, siteRadius, type SiteKind } from "./sites";
@@ -15,7 +16,8 @@ interface Recipe {
   /** one per place, in the order of MapInfo.places */
   builds: Build[];
   /** everything outside the named places */
-  extra?(b: Builder, r: Rng, lay: Layout): void;
+  /** `gone` gives the builder to use instead where something else stands */
+  extra?(b: Builder, r: Rng, lay: Layout, gone: (x: number, z: number) => Builder | null): void;
   /** lowest level for pads and for roads */
   padMin: number;
   roadMin: number;
@@ -264,14 +266,14 @@ const urban: Recipe = {
     (b, r) => { flats(b, 3, r); B.barrier(b, 16, 3, 1.4); },
     (b, r) => { B.block(b.at(-10, -10), "plaster", 0xe6ddcb); B.tenement(b.at(9, 6, Math.PI / 2), 3, "brick", 0xcdbdb4); B.shop(b.at(8, -14), 0x3f6478); B.house(b.at(-11, 10, Math.PI), 9, 7); B.car(b, -2, 0, 0.6, r.pick(CARS)); b.tree(-2, 5, 1, 1); },
   ],
-  extra(b, r, lay) {
+  extra(root, r, lay, gone) {
     const big = lay.size === "L", N = big ? 9 : 6, end = big ? CITY - 20 : 212, taken = new Set(lay.places.map(([, x, z]) => `${Math.round(x / BLOCK)},${Math.round(z / BLOCK)}`));
     // two blocks at the edge of the small map are fortified, with more to find than elsewhere
     const posts = big ? [] : ["4,-2", "-2,4"];
     for (let i = -N; i <= N; i++) for (let j = -N; j <= N; j++) {
       const x = i * BLOCK, z = j * BLOCK, R = Math.hypot(x, z);
       if (R > end || taken.has(`${i},${j}`) || (big && (j === 4 || j === 5))) continue;
-      const c = b.at(x, z, r.int(4) * (Math.PI / 2)), mix = (((i * 2 + j * 5) % 9) + 9) % 9;
+      const b = gone(x, z) ?? root, c = b.at(x, z, r.int(4) * (Math.PI / 2)), mix = (((i * 2 + j * 5) % 9) + 9) % 9;
       if (posts.includes(`${i},${j}`)) { B.outpost(c.at(-5, 8), 3, false); B.bunker(c.at(-9, -11)); B.tower(c.at(13, -12)); b.park(x, z + 3, 0); continue; }
       if (!big && i === -3 && j === 1) { buildSite(c, "urban", "wreck"); continue; }
       if (R > 222) { outerBlock(c, r, [1, 0, 4, 2, 3, 1, 0, 2, 3][mix]); continue; }
@@ -283,7 +285,7 @@ const urban: Recipe = {
       // along each street between two crossings
       const s = (i + 0.5) * BLOCK, t = j * BLOCK, x = flip ? t : s, z = flip ? s : t, R = Math.hypot(x, z);
       if (R > (big ? CITY - 24 : 222) || (big && z > 160 && z < 254)) continue;
-      const c = b.at(x, z, flip ? 0 : Math.PI / 2);
+      const c = (gone(x, z) ?? root).at(x, z, flip ? 0 : Math.PI / 2);
       if (!big && R > 200) { B.roadblock(c); continue; }
       if ((i + j * 3 + (flip ? 1 : 0)) % 4 === 0) { c.park(2.4, 0, 0); continue; }
       if (R < 230) { B.lamp(c, -12, 5.6); B.lamp(c, 12, -5.6, Math.PI); }
@@ -372,13 +374,13 @@ export function* buildSteps(id: MapId, size: MapSize = "L"): Generator<number, G
 /** The large map and its new island, each built as if it were alone, then laid side by side and joined by two bridges. */
 function* grandSteps(id: RoyaleId, isle: Isle): Generator<number, GameMap> {
   const slow = function* (steps: Generator<number, GameMap>, from: number, to: number): Generator<number, GameMap> { for (;;) { const s = steps.next(); if (s.done) return s.value; yield lerp(from, to, s.value); } };
-  const south = yield* slow(royaleSteps(id, "L"), 0, 0.62);
-  const north = yield* slow(royaleSteps(id, "L", { lay: isleLayout(id, isle), recipe: NORTH, seed: isle.seed, grid: { span: 1920, n: 601 }, more: 2.4, posts: 2, stops: 22, sites: 32, spots: 330 }), 0.62, 0.94);
+  const south = yield* slow(royaleSteps(id, "L", undefined, ["base", "nuclear", "shipyard", "containers", "city"]), 0, 0.62);
+  const north = yield* slow(royaleSteps(id, "L", { lands: ["airport", "prison", "school"], lay: isleLayout(id, isle), recipe: NORTH, seed: isle.seed, grid: { span: 1920, n: 601 }, more: 2.4, posts: 2, stops: 22, sites: 32, spots: 330 }), 0.62, 0.94);
   return joinIsle(south, north, [0, ISLE_SHIFT], [isle.at[0], isle.at[1] + ISLE_SHIFT], layoutOf(id, "XL"));
 }
 /** A piece of land that is not one of the maps of the list: where and what it is, and how much stands on it. */
-interface Part { lay: Layout; recipe: Recipe; seed: number; grid: { span: number; n: number }; more: number; posts: number; stops: number; sites: number; spots: number }
-function* royaleSteps(id: RoyaleId, size: "S" | "L", part?: Part): Generator<number, GameMap> {
+interface Part { lands: LandmarkId[]; lay: Layout; recipe: Recipe; seed: number; grid: { span: number; n: number }; more: number; posts: number; stops: number; sites: number; spots: number }
+function* royaleSteps(id: RoyaleId, size: "S" | "L", part?: Part, lands: LandmarkId[] = part?.lands ?? (size === "L" ? ["base", "nuclear", "shipyard", "containers", "city", "airport", "prison", "school"] : ["prison", "school", "containers", "base"])): Generator<number, GameMap> {
   const lay = part?.lay ?? layoutOf(id, size), base = part?.recipe ?? RECIPES[id], { radius, scale, lift } = lay, seed = part?.seed ?? MAPS[id].seed, big = size === "L", town = id === "urban";
   const { span, n: N } = part?.grid ?? GRID[size], grid: Grid = { span, half: span / 2, n: N, cell: span / (N - 1) }, { half, cell: CELL } = grid;
   const gi = (ix: number, iz: number) => iz * N + ix;
@@ -465,7 +467,7 @@ function* royaleSteps(id: RoyaleId, size: "S" | "L", part?: Part): Generator<num
     const mid = Array.from({ length: n + 1 }, (_, i): [number, number] => [lerp(ax, bx, i / n), lerp(az, bz, i / n)]);
     return { pts: [...pts.slice(0, i0), ...mid, ...pts.slice(i1 + 1)], over: [[i0, i0 + n]] as [number, number][] };
   };
-  const wander = big ? 60 : 24, planned = lay.roads.map((pair, ri) => ({ pair, ...cross(line(pair, ri, wander)) }));
+  const wander = big ? 60 : 24, planned: { pair: [number, number]; pts: [number, number][]; over: [number, number][]; /** leads from a big place to the next road */ spur?: boolean }[] = lay.roads.map((pair, ri) => ({ pair, ...cross(line(pair, ri, wander)) }));
   // A map has two bridges, well apart. Roads that would need another one are left out.
   const spans = planned.filter((w) => w.over.length).map((w) => ({ w, at: w.pts[(w.over[0][0] + w.over[0][1]) >> 1] }));
   let two = spans.slice(0, BRIDGES), most = -Infinity;
@@ -534,13 +536,77 @@ function* royaleSteps(id: RoyaleId, size: "S" | "L", part?: Part): Generator<num
     if (y < rec.padMin || y > (rec.treeLine ?? 1e9) || Math.min(...rim) < rec.minY || drop > (kind === "cave" ? 7 : 5) || nearRoad(x, z, r + 9) || (pit && y < pit.deep + 1.2)) continue;
     sites.push({ kind, x, z, r, yaw: pit ? far.int(4) * (Math.PI / 2) : far.range(0, Math.PI * 2), drop }); next++; misses = 0;
   }
+  // The places that stand only once. Each goes where the ground is most even, far out and far from the others, and takes the
+  // place of any lone building that stood there. A road of its own leads from its gate to the next one.
+  const bigs: { id: LandmarkId; x: number; z: number; r: number; yaw: number; hx: number; hz: number; blend: number }[] = [], pick = makeRng(seed + 211);
+  /** How far a point is from the rectangle a big place stands on. */
+  const off = (q: { x: number; z: number; yaw: number; hx: number; hz: number }, x: number, z: number) => { const c = Math.cos(q.yaw), s = Math.sin(q.yaw), dx = x - q.x, dz = z - q.z; return Math.hypot(Math.max(0, Math.abs(dx * c - dz * s) - q.hx), Math.max(0, Math.abs(dx * s + dz * c) - q.hz)); };
+  /** Its corners and the middles of its sides, `m` metres further out. */
+  const rim = (q: { x: number; z: number; yaw: number; hx: number; hz: number }, m: number) => { const c = Math.cos(q.yaw), s = Math.sin(q.yaw); return [[-1, -1], [0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0]].map(([a, b]): [number, number] => { const x = a * (q.hx + m), z = b * (q.hz + m); return [q.x + x * c + z * s, q.z - x * s + z * c]; }); };
+  if (town && !big) {
+    // In the small city each takes the ground of nine blocks. The streets round them stay, those between them go.
+    for (const want of lands) {
+      const { r, hx, hz, gate } = LANDMARKS[want], side = 1.5 * BLOCK; if (Math.max(hx, hz) > side - 8 || bigs.length > 1) continue;
+      const spots: [number, number][] = []; for (let i = -5; i <= 5; i++) for (let k = -5; k <= 5; k++) spots.push([i * BLOCK, k * BLOCK]);
+      const ok = spots.filter(([x, z]) => named.every((p) => Math.max(Math.abs(p.x - x), Math.abs(p.z - z)) > side + 20) && bigs.every((q) => Math.max(Math.abs(q.x - x), Math.abs(q.z - z)) > side * 2 - 1) && rim({ x, z, yaw: 0, hx: side, hz: side }, -6).every(([a, c]) => shore(a, c) > 4));
+      if (!ok.length) continue;
+      const [x, z] = pick.pick(ok), turns = [0, 1, 2, 3].map((k) => k * (Math.PI / 2)).sort((a, b) => Math.hypot(x - Math.sin(a) * side, z - Math.cos(a) * side) - Math.hypot(x - Math.sin(b) * side, z - Math.cos(b) * side)), yaw = turns[0];
+      bigs.push({ id: want, x, z, r, yaw, hx, hz, blend: 1 });
+      const n = Math.ceil((side - gate + 2) / 2); ways.push({ pair: [-1, -1], pts: Array.from({ length: n + 1 }, (_, k): [number, number] => { const l = lerp(gate - 2, side, k / n); return [x - Math.sin(yaw) * l, z - Math.cos(yaw) * l]; }), over: [], spur: true });
+      for (const [a, b] of streets.splice(0)) {
+        const flip = a[1] === b[1], v = flip ? a[1] : a[0], from = flip ? a[0] : a[1], to = flip ? b[0] : b[1], [mid, along] = flip ? [z, x] : [x, z], put = (p: number, q: number) => { if (q - p > 4) streets.push(flip ? [[p, v], [q, v]] : [[v, p], [v, q]]); };
+        if (Math.abs(v - mid) > side - 2 || to < along - side || from > along + side) put(from, to); else { put(from, along - side); put(along + side, to); }
+      }
+    }
+  } else {
+    const lanes = town ? streets.map(([a, b]) => { const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 2)); return Array.from({ length: n + 1 }, (_, i): [number, number] => [lerp(a[0], b[0], i / n), lerp(a[1], b[1], i / n)]); }) : ways.map((w) => w.pts), open = lanes.flat();
+    const caves = sites.some((s) => s.kind === "cave");
+    for (const want of lands) {
+      if (!big && bigs.length > 2) break;
+      const { r, hx, hz, gate } = LANDMARKS[want]; let best: { x: number; z: number; yaw: number; blend: number; spur: [number, number][]; score: number } | null = null;
+      for (let i = 0; i < (big ? 1400 : 9000); i++) {
+        const a = pick.next() * Math.PI * 2, d = lerp(big ? 0.34 : 0.1, 1, Math.sqrt(pick.next())) * (radius - r * 0.6), x = Math.cos(a) * d, z = Math.sin(a) * d;
+        if (shore(x, z) < Math.min(hx, hz) + 8 || (town && Math.hypot(x, z) < CITY + 24 + r)) continue;
+        if (bigs.some((q) => Math.hypot(q.x - x, q.z - z) < (big ? q.r + r + 40 : q.hz + hz + 8))) continue;
+        const y = wildAt(x, z); if (y < rec.padMin || y > (rec.treeLine ?? 1e9)) continue;
+        let near: [number, number] | null = null, least = Infinity; for (const p of open) { const l = Math.hypot(p[0] - x, p[1] - z); if (l < least) { least = l; near = p; } }
+        if (!near || least < gate + 7 || least > r + (big ? 330 : 100)) continue;
+        const dx = (near[0] - x) / least, dz = (near[1] - z) / least, q = { x, z, hx, hz, yaw: Math.atan2(-dx, -dz) };
+        if (rim(q, 0).some(([px, pz]) => shore(px, pz) < (big ? 10 : 4)) || open.some(([px, pz]) => off(q, px, pz) < (big ? 6 : 4.5))) continue;
+        const room = Math.min(...named.map((p) => off(q, p.x, p.z) - p.r - (big ? 6 : 1)), ...bigs.map((p) => Math.min(...rim(p, 0).map(([px, pz]) => off(q, px, pz)), ...rim(q, 0).map(([px, pz]) => off(p, px, pz))) - (big ? 40 : 6)));
+        if (room < (big ? 14 : 4)) continue;
+        const drop = Math.max(...[...rim(q, 0), ...rim(q, -hz * 0.5)].map(([px, pz]) => Math.abs(wildAt(px, pz) - y))); if (drop > (gorge ? 26 : 16)) continue;
+        const score = drop * 9 + least * 0.12 - d * (big ? 0.14 : 0.1) + (want === "shipyard" ? Math.min(200, shore(x, z) - r) * 0.6 : 0);
+        if (best && score >= best.score) continue;
+        const n = Math.ceil((least - gate + 2) / 2), spur = Array.from({ length: n + 1 }, (_, k): [number, number] => { const l = lerp(gate - 2, least, k / n); return [x + dx * l, z + dz * l]; });
+        if (spur.some(([px, pz]) => shore(px, pz) < 8 || named.some((p) => Math.hypot(p.x - px, p.z - pz) < p.r + 3) || bigs.some((p) => off(p, px, pz) < 8)) || Math.abs(wildAt(near[0], near[1]) - y) / Math.max(1, least - gate) > (big ? 0.2 : 0.42)) continue;
+        best = { x, z, yaw: q.yaw, blend: Math.min(room, Math.max(12, drop * 2.4)), spur, score };
+      }
+      if (!best) continue;
+      const { spur, score: _, ...spot } = best, q = { id: want, r, hx, hz, ...spot }; bigs.push(q); ways.push({ pair: [-1, -1], pts: spur, over: [], spur: true });
+      const clear = (p: { x: number; z: number }, m: number) => off(q, p.x, p.z) > m + 12 && !spur.some(([a, c]) => Math.hypot(a - p.x, c - p.z) < m + 9);
+      for (let i = stops.length - 1; i >= 0; i--) if (!clear(stops[i], stops[i].edge ? 15 : 11)) stops.splice(i, 1);
+      for (let i = sites.length - 1; i >= 0; i--) if (!clear(sites[i], sites[i].r)) sites.splice(i, 1);
+    }
+    // When the only cave had to go, another one is dug somewhere else.
+    for (let i = 0; caves && i < 12000 && !sites.some((s) => s.kind === "cave"); i++) {
+      const r = siteRadius("cave"), a = pick.next() * Math.PI * 2, d = Math.sqrt(pick.next()) * (radius - r - 12), x = Math.cos(a) * d, z = Math.sin(a) * d, y = wildAt(x, z);
+      if (shore(x, z) < r + 12 || claimed(x, z, r + 3) || nearRoad(x, z, r + 9) || y < rec.padMin || y > (rec.treeLine ?? 1e9)) continue;
+      if (bigs.some((q) => off(q, x, z) < r + 12) || ways.some((w) => w.spur && w.pts.some(([px, pz]) => Math.hypot(px - x, pz - z) < r + 9)) || stops.some((p) => Math.hypot(p.x - x, p.z - z) < r + 18) || sites.some((p) => Math.hypot(p.x - x, p.z - z) < r + p.r + 5)) continue;
+      const hs = Array.from({ length: 12 }, (_, k) => wildAt(x + Math.cos(k * 0.524) * r, z + Math.sin(k * 0.524) * r)), drop = Math.max(...hs.map((h) => Math.abs(h - y)));
+      if (drop <= 7 && Math.min(...hs) >= rec.minY) sites.push({ kind: "cave", x, z, r, yaw: pick.range(0, Math.PI * 2), drop });
+    }
+  }
   for (const s of stops) pois.push({ name: "", x: s.x, z: s.z, r: s.edge ? 15 : 11, blend: s.edge ? 14 : 9 });
   for (const s of sites) pois.push({ name: "", x: s.x, z: s.z, r: s.r, blend: Math.max(8, s.drop * 2.6) });
+  for (const q of bigs) { const { name } = LANDMARKS[q.id]; pois.push({ name, x: q.x, z: q.z, r: q.r, blend: q.blend }); map.pois.push({ name, x: q.x, z: q.z, r: q.r, big: true }); }
 
   // 1. level the ground under each location
   const padY = pois.map((p) => Math.max(rec.padMin, wildAt(p.x, p.z)));
-  pois.forEach((p, k) => around(p.x, p.z, p.r + p.blend, (i, d, x, z) => {
-    const w = dry(x, z);
+  const first = pois.length - bigs.length;
+  pois.forEach((p, k) => around(p.x, p.z, p.r + p.blend, (i, away, x, z) => {
+    // The big ones are level right up to their fences, not in a circle.
+    const w = dry(x, z), q = bigs[k - first], d = q ? p.r + off(q, x, z) - (off(q, x, z) ? 0 : p.r * 0.3) : away;
     heights[i] = lerp(heights[i], padY[k], (1 - smoothstep(p.r, p.r + Math.max(p.blend, 0.1), d)) * w);
     pad[i] = Math.max(pad[i], (1 - smoothstep(p.r * 0.7, p.r + 6, d)) * w);
   }));
@@ -548,15 +614,17 @@ function* royaleSteps(id: RoyaleId, size: "S" | "L", part?: Part): Generator<num
     const x = at(i % N), z = at(Math.floor(i / N)), R = Math.hypot(x, z), [mx, dx] = street(x), [mz, dz] = street(z), inner = !big || R < CITY;
     pad[i] = Math.max(pad[i], big ? 1 - smoothstep(CITY - 6, CITY + 14, R) : 1);
     const lane = (m: number, d: number) => (inner || ((m % 4) + 4) % 4 === 0 ? 1 - smoothstep(4.5, 6.2, d) : 0);
-    road[i] = Math.max(lane(mx, dx), lane(mz, dz)) * dry(x, z);
+    road[i] = !big && bigs.some((q) => Math.max(Math.abs(q.x - x), Math.abs(q.z - z)) < 1.5 * BLOCK - 7) ? 0 : Math.max(lane(mx, dx), lane(mz, dz)) * dry(x, z);
   }
   yield 0.25;
 
   // 2. roads: wandering centre line, smoothed height profile, carved into the grid
   const best = new Float32Array(N * N).fill(1e9), target = new Float32Array(N * N), clearing: [number, number, number][] = [];
   const LOW = gorge ? 13 : big ? 4.4 : 3.2;
-  for (const { pts, over } of ways) {
+  for (const { pts, over, spur } of ways) {
     const n = pts.length - 1, ys = pts.map(([x, z]) => Math.max(rec.roadMin, map.height(x, z)));
+    // It meets the other road at the height that one has there.
+    if (spur) { const [x, z] = pts[n], k = gi(Math.round((x + half) / CELL), Math.round((z + half) / CELL)); if (best[k] < 11) ys[n] = target[k]; for (let i = n - 1; i > n - 5 && i > 0; i--) ys[i] = ys[n]; }
     for (let pass = 0; pass < 14; pass++) for (let i = 1; i < n; i++) ys[i] = (ys[i - 1] + ys[i] * 2 + ys[i + 1]) / 4;
     for (const [i0, i1] of over) {
       const y = Math.max(LOW, lerp(Math.min(ys[i0], ys[i1]), Math.max(ys[i0], ys[i1]), 0.35));
@@ -574,7 +642,7 @@ function* royaleSteps(id: RoyaleId, size: "S" | "L", part?: Part): Generator<num
   for (let i = 0; i < N * N; i++) {
     if (best[i] > 11) continue;
     const keep = dry(at(i % N), at(Math.floor(i / N)));
-    road[i] = (1 - smoothstep(1.6, 4.4, best[i])) * keep;
+    road[i] = Math.max(town ? road[i] : 0, (1 - smoothstep(1.6, 4.4, best[i])) * keep);
     heights[i] = lerp(heights[i], target[i], (1 - smoothstep(3.4, 11, best[i])) * (1 - pad[i]) * keep);
   }
   for (const [x, z, y] of clearing) around(x, z, 7, (k) => { if (heights[k] > y) heights[k] = y; });
@@ -632,7 +700,14 @@ function* royaleSteps(id: RoyaleId, size: "S" | "L", part?: Part): Generator<num
   }
   stops.forEach((s, i) => { const b = new Builder(map, rng, s.x, padY[named.length + i], s.z, s.yaw); if (s.edge) B.outpost(b, (i + seed) % 4, id === "desert"); else B.wayside(b, (i * 5 + seed) % 6, id === "desert"); });
   sites.forEach((s, i) => { buildSite(new Builder(map, rng, s.x, padY[named.length + stops.length + i], s.z, s.yaw), id, s.kind); map.sites.push({ kind: s.kind, x: s.x, z: s.z, r: s.r, yaw: s.yaw }); });
-  rec.extra?.(new Builder(map, rng, 0, rec.padMin, 0, 0), rng, lay);
+  // They have random numbers of their own, so nothing else on the map changes with them.
+  bigs.forEach((q, i) => {
+    const from = map.lootSpots.length; LANDMARKS[q.id].build(new Builder(map, makeRng(seed + 300 + i), q.x, padY[named.length + stops.length + sites.length + i], q.z, q.yaw));
+    for (let k = from; k < map.lootSpots.length; k++) map.lootSpots[k].rich = true;
+  });
+  // What would stand where a big place is now goes to a map nobody sees, so the rest of the city stays as it was.
+  const lost = new Builder({ ...map, boxes: [], cyls: [], gables: [], props: [], trees: [], rocks: [], bushes: [], tall: [], lootSpots: [], doors: [], ladders: [], parks: [], sites: [] } as GameMap, rng, 0, rec.padMin, 0, 0);
+  rec.extra?.(new Builder(map, rng, 0, rec.padMin, 0, 0), rng, lay, (x, z) => (!big && bigs.some((q) => Math.max(Math.abs(q.x - x), Math.abs(q.z - z)) < 1.5 * BLOCK - 7) ? lost : null));
   map.bridges.forEach((q, i) => B.bridge(new Builder(map, rng, q.ax, q.y, q.az, Math.atan2(-(q.bz - q.az), q.bx - q.ax)), Math.hypot(q.bx - q.ax, q.bz - q.az), q.y + (river_?.deep ?? 0) + 1, (i + seed) % 2 === 0));
   yield 0.62;
 
@@ -690,11 +765,20 @@ function* royaleSteps(id: RoyaleId, size: "S" | "L", part?: Part): Generator<num
   }
   map.tall = map.tall.filter((t) => dry(t.x, t.z) > 0.8 && sampleGrid(grid, road, t.x, t.z) < 0.2);
   yield 0.82;
-  // vehicles wait at the road just outside each place, and here and there along the way
-  if (!town) map.roads.forEach((pts) => {
-    const off = (i: number) => { const [x, z] = pts[i], [ax, az] = pts[Math.max(0, i - 1)], [cx, cz] = pts[Math.min(pts.length - 1, i + 1)], l = Math.hypot(cx - ax, cz - az) || 1; const px = x - ((cz - az) / l) * 3, pz = z + ((cx - ax) / l) * 3; if (dry(px, pz) > 0.99 && shore(px, pz) > 22) map.parks.push({ x: px, y: map.height(px, pz), z: pz, yaw: Math.atan2(-(cx - ax), -(cz - az)) }); };
-    const out = pts.findIndex(([x, z]) => !inPoi(x, z, 4)), back = pts.length - 1 - [...pts].reverse().findIndex(([x, z]) => !inPoi(x, z, 4));
-    if (out > 0) off(out); if (back > out + 40) off(back); if (back > out + 90) off(Math.round((out + back) / 2));
+  // Vehicles wait at the roadside, now on one side and now on the other. There are far more of these places than vehicles, and every
+  // match picks others. Yards that lie away from any road are left out.
+  const byRoad = (x: number, z: number) => onRoad(x, z) || RING.some(([a, c]) => onRoad(x + a * 4, z + c * 4) || onRoad(x + a * 8, z + c * 8));
+  map.parks = map.parks.filter((p) => byRoad(p.x, p.z));
+  map.roads.forEach((pts, ri) => {
+    let gone = 26 + ((ri * 17) % 20), side = ri % 2 ? 1 : -1;
+    for (let i = 1; i < pts.length; i++) {
+      const [ax, az] = pts[i - 1], [bx, bz] = pts[i], l = Math.hypot(bx - ax, bz - az); if (l < 0.01) continue;
+      const dx = (bx - ax) / l, dz = (bz - az) / l;
+      for (gone -= l; gone <= 0; gone += 42) {
+        const x = bx + dx * gone - dz * 3 * side, z = bz + dz * gone + dx * 3 * side; side = -side;
+        if (dry(x, z) > 0.99 && shore(x, z) > 14 && map.parks.every((p) => Math.hypot(p.x - x, p.z - z) > 14)) map.parks.push({ x, y: map.height(x, z), z, yaw: Math.atan2(-dx, -dz) });
+      }
+    }
   });
   for (const p of map.parks) p.y = Math.max(p.y, map.height(p.x, p.z));
   // rubble and furniture are placed at random, so drop any spot they landed on
@@ -710,9 +794,14 @@ function* royaleSteps(id: RoyaleId, size: "S" | "L", part?: Part): Generator<num
   }));
   // items belong in buildings: only keep spots with a roof over them and walls around them
   map.lootSpots = map.lootSpots.filter((s) => indoors(near, s));
+  // The big places keep up to this many finds each, spread over all their rooms.
+  for (const q of bigs) {
+    const mine = map.lootSpots.filter((s) => s.rich && off(q, s.x, s.z) < 3), keep = 46; if (mine.length <= keep) continue;
+    const lose = new Set(mine.filter((_, i) => Math.floor((i * keep) / mine.length) === Math.floor(((i + 1) * keep) / mine.length))); map.lootSpots = map.lootSpots.filter((s) => !lose.has(s));
+  }
   // a city has more rooms than a match needs items
-  const room = part?.spots ?? MAX_SPOTS[size], many = map.lootSpots.length;
-  if (many > room) map.lootSpots = map.lootSpots.filter((_, i) => Math.floor((i * room) / many) !== Math.floor(((i + 1) * room) / many));
+  const room = part?.spots ?? MAX_SPOTS[size], many = map.lootSpots.filter((s) => !s.rich).length;
+  if (many > room) map.lootSpots = map.lootSpots.filter((s, i) => s.rich || Math.floor((i * room) / many) !== Math.floor(((i + 1) * room) / many));
   return map;
 }
 

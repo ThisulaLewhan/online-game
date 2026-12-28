@@ -1,3 +1,4 @@
+import type { Held } from "@/lib/throwables";
 import { create } from "zustand";
 import { MAX_HP } from "@dropzone/shared";
 import type { GameModeId, ThrowKind, UseKind, VehicleKind, InvMsg, KillMsg, MapId, MatchSettings, Phase, ResultMsg, SightId } from "@dropzone/shared";
@@ -45,10 +46,16 @@ export interface Hud {
   busy: { text: string; t: number } | null;
   /** a grenade in the hand, and how hard it will be thrown */
   cook: { k: ThrowKind; p: number } | null;
+  /** what is in the hand instead of the gun, for the fire control to use */
+  held: Held | null;
+  /** the kind thrown last, which comes to the hand first */
+  pick: Held;
   /** maps that get dark: the time, how dark it is (0..1) and whether the own lamp is on */
   day: { clock: string; night: number; lamp: boolean } | null;
-  /** live frag grenades close by: the way to each from the view (radians, left is positive) and how close, 0 at the edge of danger and 1 at the feet */
-  nades: { id: number; turn: number; near: number }[];
+  /** on a zombie night: metres from which this player can be heard right now */
+  noise: number | null;
+  /** a frag grenade lies close enough to hurt */
+  nade: boolean;
   /** team mates who are down: name and metres away */
   fallen: { name: string; far: number }[];
 }
@@ -102,7 +109,7 @@ interface GameStore {
 export const EMPTY_HUD: Hud = {
   mode: "classic", squad: 4, timeLeft: null, goal: 0, ranks: [], teams: [0, 0], back: 0, safe: false, onTarget: false, scoped: false, sighted: false, sight: "iron", breath: 1, holding: false, nextGun: null,
   hp: MAX_HP, armor: 0, helmet: 0, alive: 0, kills: 0, zoneText: "", zoneTime: 0, shrinking: false, outside: false, way: { far: 0, turn: 0 }, hold: null, elapsed: 0, altitude: null, plane: null, falling: false, heading: 0,
-  swim: false, air: 1, worn: 0, loot: null, reload: 0, heal: 0, spread: 0, blocked: false, aiming: false, stance: 0, watching: null, fps: 0, ping: 0, vestLevel: 0, lidLevel: 0, suit: false, use: null, also: null, ride: null, down: false, help: null, busy: null, cook: null, day: null, nades: [], fallen: [],
+  swim: false, air: 1, worn: 0, loot: null, reload: 0, heal: 0, spread: 0, blocked: false, aiming: false, stance: 0, watching: null, fps: 0, ping: 0, vestLevel: 0, lidLevel: 0, suit: false, use: null, also: null, ride: null, down: false, help: null, busy: null, cook: null, held: null, pick: "frag", day: null, noise: null, nade: false, fallen: [],
 };
 let key = 1;
 export const nextKey = () => key++;

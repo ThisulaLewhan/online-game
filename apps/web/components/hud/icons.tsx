@@ -30,6 +30,12 @@ const SHAPES = {
   smoke: <><path d="M4.500 14h10v15h-10zM7 9.500h5V13H7z" {...solid} /><path d="M4.500 18.500h10" stroke="rgb(20 23 15 / .75)" strokeWidth="2" /><path d="M17 12.500a4 4 0 0 1 2.500-7 4.500 4.500 0 0 1 8.300 2A3.800 3.800 0 0 1 26 14.500h-7q-1.500 0-2-2zM19 24a3.200 3.200 0 0 1 1-6 3.600 3.600 0 0 1 6.700 1.300 3 3 0 0 1-1 5.700H21q-1.500 0-2-1z" {...solid} /></>,
   /** a star on its way up */
   flare: <><path d="M16 2l2.200 6.300L24.500 6l-2.300 6.300L28.500 14.500l-6.300 2.200 2.300 6.300-6.300-2.300L16 27l-2.200-6.300L7.500 23l2.300-6.300L3.500 14.500l6.300-2.200L7.500 6l6.300 2.300z" {...solid} /><path d="M16 27v4" strokeWidth="2.800" /></>,
+  /** a stone thrown in an arc */
+  stone: <><path d="M17 17.500l6-2.500 6 3.500 1 6-4.500 4.500h-7.500l-4-5z" {...solid} /><path d="M3 24q1-15 13-17" strokeWidth="2.600" strokeDasharray="4 3.500" /><path d="M14.500 2.500l6 4.500-6.500 4z" {...solid} /></>,
+  /** an ear */
+  ear: <><path d="M9 13a7.500 7.500 0 0 1 15 0c0 6-5 6.500-5.500 11a4 4 0 0 1-7.500 1.500" strokeWidth="3" strokeLinecap="round" /><path d="M13 13.500a3.500 3.500 0 0 1 7 0q0 2.500-3.500 4" strokeWidth="2.400" strokeLinecap="round" /></>,
+  /** a blade */
+  knife: <><path d="M29 3L14 20l-4-4z" {...solid} /><path d="M7.500 15l9 9" strokeWidth="3" /><path d="M11 21l-7 7" strokeWidth="4.500" /></>,
   /** forward, and backward under a brake bar */
   gas: <path d="M16 3l11 12h-6v14H11V15H5z" {...solid} />,
   brake: <><path d="M16 29l11-12h-6V9H11v8H5z" {...solid} /><path d="M7 4.500h18" strokeWidth="3.400" /></>,
@@ -50,5 +56,5 @@ export function Icon({ id, className, size }: { id: IconId; className?: string; 
 }
 /** What each control shows when nothing else is going on. */
 export const CONTROL_ICON: Partial<Record<ControlId, IconId>> = {
-  fire: "fire", fire2: "fire", aim: "aim", jump: "jump", crouch: "crouch", prone: "prone", reload: "reload", swap: "swap", heal: "heal", zoom: "zoom", breath: "breath", use: "use", frag: "frag", smoke: "smoke", flare: "flare",
+  fire: "fire", fire2: "fire", aim: "aim", jump: "jump", crouch: "crouch", prone: "prone", reload: "reload", swap: "swap", heal: "heal", zoom: "zoom", breath: "breath", use: "use", frag: "frag",
 };
