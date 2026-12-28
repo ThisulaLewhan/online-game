@@ -171,6 +171,24 @@ class Sfx {
     const c = this.ctx; if (!c) return; const d = this.dest(at, 0.55, 4, 1.3), t = c.currentTime;
     this.click(d, t, 900, 0.7); this.tone(d, t + 0.04, 0.24, open ? 210 : 170, open ? 320 : 120, 0.1, "sawtooth"); this.burst(d, t + (open ? 0.24 : 0.2), 0.1, "lowpass", 700, 130, open ? 0.4 : 0.9);
   }
+  /** Glass, and the bulb inside going out. */
+  glass(at: [number, number, number]) { const c = this.ctx; if (!c) return; const d = this.dest(at, 0.7, 8, 1.1), t = c.currentTime; this.burst(d, t, 0.05, "highpass", 5200, 3200, 0.9); this.tone(d, t, 0.04, 900, 200, 0.4, "square"); for (let i = 0; i < 6; i++) this.tone(d, t + 0.04 + Math.random() * 0.35, 0.07, 2600 + Math.random() * 3200, 2300, 0.12, "triangle"); }
+  /** A torn throat: a rough saw forced through the shapes of an open mouth. `f` are pitches over the length. */
+  private throat(at: [number, number, number], late: number, len: number, f: number[], loud: number, breath: number, ref: number) {
+    const c = this.ctx!, t = c.currentTime + late, d = this.dest(at, loud, ref, 1), o = c.createOscillator(), rough = c.createOscillator(), depth = c.createGain(), g = c.createGain(), n = c.createBufferSource(), ng = c.createGain();
+    o.type = "sawtooth"; f.forEach((hz, i) => (i ? o.frequency.exponentialRampToValueAtTime(hz, t + (len * i) / (f.length - 1)) : o.frequency.setValueAtTime(hz, t)));
+    rough.type = "square"; rough.frequency.value = 27 + Math.random() * 14; depth.gain.value = f[0] * 0.22; rough.connect(depth).connect(o.frequency);
+    n.buffer = this.noise; ng.gain.value = breath; g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(1, t + len * 0.14); g.gain.setValueAtTime(1, t + len * 0.55); g.gain.exponentialRampToValueAtTime(0.0008, t + len);
+    o.connect(g); n.connect(ng).connect(g);
+    for (const [hz, k, w] of [[720, 3, 1], [1350, 5, 0.8], [2700, 5, 0.45]]) { const b = c.createBiquadFilter(), m = c.createGain(); b.type = "bandpass"; b.frequency.setValueAtTime(hz * 0.8, t); b.frequency.linearRampToValueAtTime(hz * 1.15, t + len * 0.4); b.Q.value = k; m.gain.value = w; g.connect(b).connect(m).connect(d); }
+    o.start(t); rough.start(t); n.start(t, Math.random()); o.stop(t + len); rough.stop(t + len); n.stop(t + len);
+  }
+  /** Heard across a valley; `p` is the voice of this one. */
+  scream(at: [number, number, number], dist: number, p: number) { if (this.ctx) this.throat(at, Math.min(dist, 340) / 340, 1.5 + Math.random() * 0.7, [260 * p, 690 * p, 610 * p, 720 * p, 300 * p], 1.5, 0.55, 26); }
+  groan(at: [number, number, number], last: boolean) { if (this.ctx) this.throat(at, 0, last ? 1 : 1.3 + Math.random() * 0.8, last ? [210, 150, 62] : [78, 98 + Math.random() * 25, 70], 0.75, 0.5, 5); }
+  snarl(at: [number, number, number]) { if (this.ctx) this.throat(at, 0, 0.5, [170, 330, 140], 0.9, 1, 6); }
+  /** Fists against a door. */
+  knock(at: [number, number, number]) { const c = this.ctx; if (!c) return; const d = this.dest(at, 1, 9, 1.1), t = c.currentTime; this.tone(d, t, 0.13, 125 + Math.random() * 40, 52, 1); this.burst(d, t, 0.07, "lowpass", 900, 220, 0.7); }
   smash(at: [number, number, number]) { const c = this.ctx; if (!c) return; const d = this.dest(at, 0.9, 7, 1.2), t = c.currentTime; this.burst(d, t, 0.12, "lowpass", 2600, 300, 1.2); for (let i = 0; i < 5; i++) this.burst(d, t + 0.03 + i * 0.05 + Math.random() * 0.03, 0.06, "bandpass", 900 + Math.random() * 1500, 500, 0.6, 2.2); this.tone(d, t, 0.14, 120, 45, 0.8); }
   crash(hard: number, at: [number, number, number] | null) { const c = this.ctx; if (!c) return; const d = this.dest(at, Math.min(1, 0.3 + hard * 0.05), 8, 1.1), t = c.currentTime; this.burst(d, t, 0.22, "bandpass", 1500, 260, 1.1, 0.8); this.tone(d, t, 0.18, 95, 38, 1); this.tone(d, t + 0.02, 0.3, 640, 420, 0.16, "square"); }
   boom(at: [number, number, number], dist: number, big: boolean) {

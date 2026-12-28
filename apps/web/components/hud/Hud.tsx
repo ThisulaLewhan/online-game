@@ -182,7 +182,7 @@ export default function Hud() {
       {dead && (
         <div className="absolute inset-x-0 top-[16%] px-4 text-center">
           <p className="font-stencil text-7xl leading-none touch:text-5xl">ELIMINATED</p>
-          <p className="mt-2 text-2xl font-semibold touch:text-lg">{dead.weapon === "zone" ? "The zone got you" : dead.weapon === "fall" ? "You fell" : dead.weapon === "bleed" ? "Nobody reached you in time" : dead.weapon === "water" ? "You drowned" : dead.by ? (dead.weapon === "crash" ? `${dead.by} ran you over` : `${dead.by} got you with ${causeName(dead.weapon)}`) : dead.weapon === "crash" ? "You crashed" : `You were caught by ${causeName(dead.weapon)}`}. {dead.place > 0 && <>You placed {ordinal(dead.place)}.</>}</p>
+          <p className="mt-2 text-2xl font-semibold touch:text-lg">{dead.weapon === "zone" ? "The zone got you" : dead.weapon === "fall" ? "You fell" : dead.weapon === "bleed" ? "Nobody reached you in time" : dead.weapon === "water" ? "You drowned" : dead.weapon === "zombie" && !dead.by ? "The dead got you" : dead.by ? (dead.weapon === "crash" ? `${dead.by} ran you over` : `${dead.by} got you with ${causeName(dead.weapon)}`) : dead.weapon === "crash" ? "You crashed" : `You were caught by ${causeName(dead.weapon)}`}. {dead.place > 0 && <>You placed {ordinal(dead.place)}.</>}</p>
           {dead.back && phase === "playing" && <p className="mt-6 text-3xl font-semibold tabular-nums touch:mt-2 touch:text-xl" data-testid="back">Back in {Math.max(1, Math.ceil(hud.back))}</p>}
           {dead.back && phase === "playing" && mode.loadout && <ChangeWeapons touch={touch} className="mt-4 touch:mt-2" />}
           {hud.watching && !dead.back && phase === "playing" && <p className="mt-6 text-xl touch:mt-2 touch:text-lg">Watching <b>{hud.watching}</b>.{!touch && " Press A or D to switch."}</p>}
@@ -428,7 +428,7 @@ function Hurt() {
 function KillFeed() {
   const feed = useGame((s) => s.feed);
   const me = useGame((s) => s.me);
-  const line = (f: Feed) => f.down ? (f.killer ? null : "was knocked down") : f.weapon === "zone" ? "died outside the zone" : f.weapon === "fall" ? "fell" : f.weapon === "left" ? "left the match" : f.weapon === "bleed" ? "bled out" : f.weapon === "water" ? "drowned" : f.killer ? null : f.weapon === "crash" ? "crashed" : `was caught by ${causeName(f.weapon)}`;
+  const line = (f: Feed) => f.down ? (f.killer ? null : "was knocked down") : f.weapon === "zone" ? "died outside the zone" : f.weapon === "fall" ? "fell" : f.weapon === "left" ? "left the match" : f.weapon === "bleed" ? "bled out" : f.weapon === "water" ? "drowned" : f.weapon === "zombie" && !f.killer ? "was killed by zombies" : f.killer ? null : f.weapon === "crash" ? "crashed" : `was caught by ${causeName(f.weapon)}`;
   return (
     <ul className="flex flex-col items-end gap-1" aria-live="polite">
       {feed.map((f) => (

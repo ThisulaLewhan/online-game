@@ -124,6 +124,7 @@ export const RoomState = schema({
   duration: t.uint8().default(25),
   target: t.uint8().default(0),
   squad: t.uint8().default(4),
+  zombies: t.boolean().default(false),
   hostId: t.string().default(""),
   /** ms since the room opened; clients timestamp snapshots with it */
   time: t.float64().default(0),
@@ -143,6 +144,8 @@ export const RoomState = schema({
   doors: t.map("uint8"),
   /** light wooden things that a vehicle or a blast has broken, by number */
   broken: t.map("uint8"),
+  /** lamps that were shot out, by number */
+  dark: t.map("uint8"),
   vehicles: t.map(VehicleState),
   smokes: t.map(SmokeState),
   drops: t.map(DropState),

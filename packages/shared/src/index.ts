@@ -11,6 +11,8 @@ export * from "./worldgen";
 export { edgeOf, insideOf } from "./arenas";
 export * from "./rocks";
 export * from "./physics";
+export * from "./lamps";
+export * from "./zombies";
 export * from "./flight";
 export * from "./drops";
 export * from "./vehicles";

@@ -64,7 +64,8 @@ export default function HowToPlayPage() {
           <li>Weapons, vests, helmets and med kits lie inside buildings. A few rare things are hidden outdoors, on roofs and in tall grass.</li>
           <li>Once or twice a plane drops a crate with the best equipment. Look for red smoke.</li>
           <li>Jeeps, buggies and motorcycles need fuel, and a full tank lasts for about a minute of full throttle. The driver steers, the passengers shoot. You can carry one fuel can at a time.</li>
-          <li>On the extra large map a match starts at noon, goes through a night and ends in the morning. Houses light up by themselves. V, or the lamp button on a phone, turns on your head lamp, which others can see too.</li>
+          <li>On the extra large map a match starts at 2 PM and ends the next morning. From 8 PM to 4 AM it is so dark that you see little without a light. Houses light up by themselves, and every lamp can be shot out. V, or the lamp button on a phone, turns on your head lamp, which others can see too.</li>
+          <li>The host can add zombies to that night. Packs rise in the forests and come for whoever is outside or makes noise. Shut the door: it takes six of them to break one, and they cannot climb through windows. The sunrise kills them.</li>
           <li>A grenade icon near the middle of the screen means one is about to go off on that side. Run the other way.</li>
           <li>Left or lost the connection? Press Rejoin match in the main menu. In Classic royale this works for the first 5 minutes, in the other modes until the match ends.</li>
           <li>In teams, a player who runs out of health is knocked down first and can be helped up.</li>

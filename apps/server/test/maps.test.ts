@@ -99,10 +99,12 @@ it.concurrent("shots do the damage the weapon table says, and heads hurt more", 
   // One walks up to the other, who stands still, and shoots with full aim.
   const [a, b] = await start(2, { mode: "sniper", map: "range" });
   const seen = () => a.state.players.get(b.room.sessionId);
+  // Nothing between the gun, which is held to the right, and the body or the head. Walking goes on until that is so, and off a ladder, where nobody can shoot.
+  const free = (up: number, side: number) => { const f = seen(), k = a.ack!, yaw = Math.atan2(-(f.x - k.x), -(f.z - k.z)), x = k.x + Math.cos(yaw) * side, z = k.z - Math.sin(yaw) * side, dx = f.x - x, dy = f.y + up - k.y - 1.45, dz = f.z - z, l = Math.hypot(dx, dy, dz); return l < 14 && a.world.raycast(x, k.y + 1.45, z, dx / l, dy / l, dz / l, l) >= l - 0.3; };
+  const clear = () => !(a.me.flags & FLAG.CLIMB) && free(1, 0) && free(1, 0.3) && free(1.62, 0.3);
   let there = false;
-  const loop = setInterval(() => { b.input(0, 0); const f = seen(), k = a.ack!; if (!f.alive) return; const yaw = Math.atan2(-(f.x - k.x), -(f.z - k.z)); if (there) a.input(BTN.AIM, yaw); else a.walk(yaw); }, 33);
+  const loop = setInterval(() => { b.input(0, 0); const f = seen(), k = a.ack!; if (!f.alive) return; const yaw = Math.atan2(-(f.x - k.x), -(f.z - k.z)); if (there && clear()) a.input(BTN.AIM, yaw); else a.walk(yaw); }, 33);
   try {
-    const clear = () => { const f = seen(), k = a.ack!, dx = f.x - k.x, dy = f.y + 1 - k.y - 1.4, dz = f.z - k.z, l = Math.hypot(dx, dy, dz); return l < 14 && a.world.raycast(k.x, k.y + 1.4, k.z, dx / l, dy / l, dz / l, l) >= l - 0.3; };
     await until(clear, 45000, "a clear line"); there = true; await sleep(2600);
     const w = WEAPONS[a.inv!.slots[a.inv!.active]!.w];
     const shoot = async (h: number) => { const n = a.hits.length; for (let i = 0; i < 12 && a.hits.length === n; i++) { a.shootAt(seen().x, seen().y + h, seen().z); await sleep(w.interval + 60); } return a.hits[n]; };

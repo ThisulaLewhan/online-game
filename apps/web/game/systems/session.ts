@@ -1,6 +1,6 @@
 import { flightAt, EMOTES, crateBox, type EmoteId } from "@dropzone/shared";
 import {
-  BREATH_S, DOOR, FLAG, INTERP_DELAY_MS, MODE, MODES, STEP_DT, VEHICLES, driveSpeed, driveStep, getWorld, hasWorld, lerp, nadeStep, newHull, newMoveState, seatAt, setHull, wrapAngle,
+  BREATH_S, DOOR, FLAG, INTERP_DELAY_MS, MODE, MODES, STEP_DT, VEHICLES, driveSpeed, driveStep, getWorld, hasWorld, lerp, nadeStep, newHull, newMoveState, seatAt, setHull, wrapAngle, unpackZombies, type ZombiePose, type ZombieSnap,
   type Box, type BoomMsg, type DriveState, type Nade, type NadeMsg, type VehicleDef, type World, type AckMsg, type DamageMsg, type HitMsg, type InvMsg, type InputTuple, type KillMsg, type MapId, type MapSize, type PickedMsg, type MoveState, type ResultMsg, type ShotMsg, type SpawnMsg, type WeaponId,
 } from "@dropzone/shared";
 import { net, type NetEvents, type NetState, type NetVehicle } from "@/lib/net";
@@ -71,6 +71,12 @@ class Session implements NetEvents {
   lastShot = -1e9;
   reloadEnd = 0; reloadMs = 0; healEnd = 0;
 
+  // --- the dead ---
+  /** what the server said about each of them lately */
+  horde = new Map<number, (ZombieSnap & { t: number })[]>();
+  /** where those still walking are drawn in this frame */
+  dead: (ZombiePose & { id: number })[] = [];
+  private hordeAt = 0;
   // --- everyone else ---
   snaps = new Map<string, Snap[]>();
   private offset: number | null = null;
@@ -184,6 +190,7 @@ class Session implements NetEvents {
       g.set({ result: null, dead: null, feed: [], screen: "lobby", mapOpen: false, kitOpen: choose, bag: false, board: false, paused: !input.locked, hurt: null, hit: null });
     }
     else if (s.phase === "playing") g.set({ kitOpen: false });
+    if (s.phase === "lobby" || s.phase === "countdown") { this.horde.clear(); this.hordeAt = 0; }
     if (s.phase === "lobby") { g.set({ inv: null }); input.unlock(); }
   }
 
@@ -285,6 +292,13 @@ class Session implements NetEvents {
     net.send("input", fresh);
   }
 
+  hear(m: Uint8Array) {
+    const { time, list } = unpackZombies(m); if (time <= this.hordeAt && this.hordeAt - time < 5000) return;
+    this.hordeAt = time; const here = new Set<number>();
+    for (const z of list) { here.add(z.id); let h = this.horde.get(z.id); if (!h) this.horde.set(z.id, (h = [])); h.push({ ...z, t: time }); if (h.length > 8) h.shift(); }
+    for (const id of this.horde.keys()) if (!here.has(id)) this.horde.delete(id);
+  }
+
   ack(a: AckMsg) {
     this.pending = this.pending.filter((p) => p[0] > a.q);
     const s: MoveState = { x: a.x, y: a.y, z: a.z, vx: a.vx, vy: a.vy, vz: a.vz, grounded: a.g, mode: a.m, stance: a.c, vault: a.v, cool: a.k, climb: a.l, down: a.d, swim: a.w, air: a.a, worn: a.e, impact: 0 };
@@ -341,7 +355,7 @@ class Session implements NetEvents {
     if (m.killed || m.down) sfx.kill(); else sfx.hit(m.head);
   }
   damage(m: DamageMsg) {
-    const angle = m.src === "gun" || m.src === "boom" ? Math.atan2(m.x - this.cur.x, -(m.z - this.cur.z)) + input.yaw : null;
+    const angle = m.src === "gun" || m.src === "boom" || m.src === "zombie" ? Math.atan2(m.x - this.cur.x, -(m.z - this.cur.z)) + input.yaw : null;
     useGame.getState().set({ hurt: { key: nextKey(), angle, dmg: m.dmg } });
     if (m.src === "zone") sfx.burn(); else if (m.src === "bleed") sfx.heart(); else if (m.src === "water") sfx.choke(); else sfx.hurt();
   }
@@ -385,7 +399,7 @@ class Session implements NetEvents {
     setTimeout(() => useGame.getState().set({ taken: useGame.getState().taken.filter((t) => t.key !== e.key) }), 2800);
   }
   reset() {
-    this.pending = []; this.seq = this.sent = 0; this.acc = 0; this.offset = null; this.snaps.clear(); this.shots = []; this.lastPhase = ""; this.reloadEnd = this.healEnd = this.busyEnd = 0;
+    this.pending = []; this.seq = this.sent = 0; this.acc = 0; this.offset = null; this.snaps.clear(); this.horde.clear(); this.hordeAt = 0; this.shots = []; this.lastPhase = ""; this.reloadEnd = this.healEnd = this.busyEnd = 0;
     this.cars.clear(); this.crates.clear(); this.dropsSeen = 0; this.nades = []; this.booms = []; this.thrown = []; this.ride = ""; this.drive = this.driveWas = null; this.own = null;
   }
 }

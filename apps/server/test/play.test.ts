@@ -1,6 +1,6 @@
 import type { ChildProcess } from "node:child_process";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { AMMO, CRATE, crateBox, ARMOR_VALUE, BOOMS, BTN, DOWN_HP, FLAG, HOLD_RADIUS, MAX_HP, MAX_MEDKITS, REVIVE_HP, VEHICLES, GUNS, royaleMaps, RARE, getWorld, makeRng, planDrops } from "@dropzone/shared";
+import { AMMO, CRATE, crateBox, ARMOR_VALUE, BOOMS, BTN, DOWN_HP, FLAG, HOLD_RADIUS, MAX_HP, MAX_MEDKITS, REVIVE_HP, VEHICLES, GUNS, royaleMaps, RARE, getWorld, makeRng, planDrops, lampsOf, sees, unpackZombies, Z, type ZombieSnap } from "@dropzone/shared";
 import { Bot, sleep, startServer, until } from "./harness";
 import { RoomState } from "../src/schemas/state";
 import { dropSpot, fillDrop, hideaways, scatterLoot } from "../src/systems/loot";
@@ -401,7 +401,9 @@ it.concurrent("arenas: health comes back out of a fight, and a dropped thing lie
   await until(() => a.me.hp >= 60 && a.me.hp < 78); const smokes = a.inv!.smokes, had = new Set(a.state.loot.keys());
   a.room.send("drop", "smoke"); await until(() => a.inv!.smokes === smokes - 1, 2000, "one less");
   await until(() => [...b.state.loot.entries()].some(([k, l]: any) => !had.has(k) && l.kind === "smoke"), 2000, "the other player seeing it");
-  a.room.send("drop", "slot0"); await until(() => !a.inv!.slots[0], 2000, "gun on the ground");
+  // Loot is scattered at random: with another gun lying right there, that one is taken up at once.
+  const gun = a.inv!.slots[0]!.w, lay = new Set(a.state.loot.keys());
+  a.room.send("drop", "slot0"); await until(() => [...b.state.loot.entries()].some(([k, l]: any) => !lay.has(k) && l.kind === gun), 2000, "gun on the ground");
   await until(() => a.me.hp > 80, 12000, "health coming back");
   await leave(all);
 }, 30000);
@@ -434,3 +436,38 @@ it.concurrent("shows a head lamp to everyone, only where it gets dark", async ()
     a.room.send("lamp", false); await sleep(300); expect(seen()).toBe(false); await leave([a, b]);
   }
 }, 40000);
+
+/** Bots on the extra large map, where nights are. */
+async function grand(n: number, zombies: boolean) {
+  const host = await new Bot(URL_, "N0").create({ mode: "classic", squad: 1, map: "island", size: "XL", zombies }), all = [host];
+  for (let i = 1; i < n; i++) all.push(await new Bot(URL_, `N${i}`).join(host.state.code));
+  all.slice(1).forEach((b) => b.room.send("ready", true)); await until(() => host.others.length === n - 1 && host.others.every((p) => p.ready)); host.room.send("start");
+  await until(() => all.every((b) => b.state.phase === "playing"), 9000, "playing"); return all;
+}
+it.concurrent("lets everyone shoot out lamps in houses and on streets, for the rest of the match", async () => {
+  const all = await grand(2, false), [a, b] = all, base = getWorld("island", "XL"), lamps = lampsOf(base.map, base);
+  expect(lamps.filter((l) => l.street).length).toBeGreaterThan(3);
+  for (const street of [false, true]) {
+    const i = lamps.findIndex((l) => l.street === street && base.clear(l.x + 1.5, l.z, 0.4, base.groundAt(l.x + 1.5, l.z, l.y - 0.5) + 0.3, l.y - 0.4) && sees(base, l.x + 1.5, base.groundAt(l.x + 1.5, l.z, l.y - 0.5) + 1.5, l.z, l.x, l.y, l.z)), l = lamps[i], y = base.groundAt(l.x + 1.5, l.z, l.y - 0.5);
+    a.test({ at: [l.x + 1.5, y, l.z], inv: { slots: [{ w: "rifle", mag: 30 }, null], active: 0 } }); await until(() => a.ack?.m === 0 && Math.hypot(a.ack.x - l.x - 1.5, a.ack.z - l.z) < 0.5); await press(a, BTN.AIM, 300);
+    expect(b.state.dark.has(String(i))).toBe(false);
+    for (let k = 0; k < 4 && !b.state.dark.has(String(i)); k++) { a.shootAt(l.x, l.y, l.z); await press(a, BTN.AIM, 250); }
+    expect(b.state.dark.has(String(i)), street ? "street" : "room").toBe(true);
+  }
+  await leave(all);
+}, 40000);
+it.concurrent("raises the dead at night only when the host wants them, and they can be shot", async () => {
+  const all = await grand(2, true), [a, b] = all; let last: ZombieSnap[] = [], bytes = 0;
+  for (const p of all) p.room.onMessage("dead", (m: Uint8Array) => { if (p === a) { last = unpackZombies(m).list; bytes += m.byteLength; } });
+  const w = getWorld("island", "XL"), t = w.map.trees[Math.floor(w.map.trees.length / 2)], at: [number, number, number] = [t.x + 2, t.y, t.z];
+  a.test({ at }); await until(() => a.ack?.m === 0); await sleep(600); expect(last.length).toBe(0);
+  a.test({ share: 0.3 }); await until(() => last.length > 4, 8000, "a pack"); expect(last.some((z) => z.s === Z.RISE)).toBe(true); expect(a.notices.join()).toMatch(/dead are rising/);
+  // One set down close by comes and bites; four shots to the body stop it.
+  a.test({ calm: 1 }); const y = yard(a); a.test({ at: y, inv: { slots: [{ w: "sniper", mag: 5 }, null], active: 0 } }); await sleep(300);
+  a.test({ zombies: [y[0], y[2] - 9, 1] }); await until(() => a.damage.some((d) => d.src === "zombie"), 9000, "bitten");
+  await until(() => { const z = last.find((q) => q.s !== Z.DEAD); if (z) { a.input(BTN.AIM, 0); a.shootAt(z.x, z.y + 1, z.z); } return a.hits.some((h) => h.zombie && h.killed); }, 15000, "shot it");
+  a.test({ zombies: [y[0] + 20, y[2], 5] }); await sleep(300); expect(last.filter((z) => z.s !== Z.DEAD).length).toBeGreaterThan(3);
+  a.test({ share: 0.9 }); await until(() => last.length > 0 && last.every((z) => z.s === Z.DEAD), 9000, "sunrise"); await until(() => last.length === 0, 8000, "gone"); expect(b.me.hp).toBeGreaterThan(0);
+  await leave(all);
+  const c = await grand(1, false); let any = 0; c[0].room.onMessage("dead", () => any++); c[0].test({ at }); await until(() => c[0].ack?.m === 0); c[0].test({ share: 0.4 }); await sleep(3500); expect(any).toBe(0); await leave(c);
+}, 70000);

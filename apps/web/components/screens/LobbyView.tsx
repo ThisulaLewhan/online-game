@@ -77,7 +77,7 @@ export default function LobbyView({ lobby, me, status, start }: { lobby: LobbySt
           )}
         </ul>
       </div>
-      {picking && <MatchPicker value={lobby} canEdit={host} onDone={(s) => net.send("settings", { mode: s.mode, map: s.map, size: s.size, duration: s.duration, target: s.target, squad: s.squad })} onClose={() => setPicking(false)} />}
+      {picking && <MatchPicker value={lobby} canEdit={host} onDone={(s) => net.send("settings", { mode: s.mode, map: s.map, size: s.size, duration: s.duration, target: s.target, squad: s.squad, zombies: s.zombies })} onClose={() => setPicking(false)} />}
     </div>
   );
 }

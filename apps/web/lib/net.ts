@@ -48,6 +48,8 @@ export interface NetState extends MatchSettings {
   doors: Map<string, number>;
   /** light wooden things that broke, by number */
   broken: Map<string, number>;
+  /** lamps that were shot out, by number */
+  dark: Map<string, number>;
   vehicles: Map<string, NetVehicle>;
   smokes: Map<string, NetSmoke>;
   drops: Map<string, AirDrop>;
@@ -68,6 +70,7 @@ export interface NetEvents {
   nade(m: NadeMsg): void;
   boom(m: BoomMsg): void; help(id: string): void; mark(m: [string, number, number] | [string]): void;
   emote(id: string, k: number): void;
+  hear(m: Uint8Array): void;
   reset(): void;
 }
 
@@ -219,6 +222,7 @@ class Net {
     room.onMessage("boom", (m: BoomMsg) => ev()?.boom(m));
     room.onMessage("help", (id: string) => ev()?.help(id));
     room.onMessage("mark", (m: [string, number, number] | [string]) => ev()?.mark(m));
+    room.onMessage("dead", (m: Uint8Array) => ev()?.hear(m));
     room.onMessage("emote", ([id, k]: [string, number]) => ev()?.emote(id, k));
     room.onMessage("notice", (t: string) => useGame.getState().toast(t, "bad"));
     room.onMessage("pong", (t: number) => { this.ping = Math.round(performance.now() - t); });
@@ -253,8 +257,8 @@ class Net {
     const s = this.state;
     if (!s?.players) return;
     const players = [...s.players.values()].map(({ id, name, slot, woman, ready, connected, loaded, team }) => ({ id, name, slot, woman, ready, connected, loaded, team }));
-    const { map, size, mode, duration, target, squad } = s;
-    const lobby: LobbyInfo = { code: s.code, phase: s.phase, map, size, mode, duration, target, squad, hostId: s.hostId, players };
+    const { map, size, mode, duration, target, squad, zombies } = s;
+    const lobby: LobbyInfo = { code: s.code, phase: s.phase, map, size, mode, duration, target, squad, zombies, hostId: s.hostId, players };
     const k = JSON.stringify(lobby);
     if (k === this.lobbyKey) return;
     this.lobbyKey = k;

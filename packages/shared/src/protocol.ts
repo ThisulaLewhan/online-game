@@ -70,7 +70,7 @@ export interface BoomMsg { k: BoomKind; x: number; y: number; z: number; r: numb
 export type UseKind = "door" | "ride" | "seat" | "revive" | "refuel" | "help";
 export interface UseMsg { k: UseKind; id: string }
 export type DropWhat = "slot0" | "slot1" | "vest" | "helmet" | "ghillie" | "medkit" | "frag" | "smoke" | "fuelcan" | AmmoId;
-export type KillCause = WeaponId | "zone" | "fall" | "left" | "bleed" | "crash" | "water" | BoomKind;
+export type KillCause = WeaponId | "zone" | "fall" | "left" | "bleed" | "crash" | "water" | "zombie" | BoomKind;
 
 export interface ShotMsg {
   id: string;
@@ -81,8 +81,8 @@ export interface ShotMsg {
   /** what each ray ended on: 0 nothing, 1 world, 2 player */
   k: number[];
 }
-export interface HitMsg { dmg: number; head: boolean; killed: boolean; /** knocked by this hit */ down?: boolean; /** a vehicle, not a person */ veh?: boolean; x: number; y: number; z: number }
-export interface DamageMsg { dmg: number; x: number; z: number; src: "gun" | "zone" | "fall" | "bleed" | "boom" | "water" }
+export interface HitMsg { dmg: number; head: boolean; killed: boolean; /** knocked by this hit */ down?: boolean; /** a vehicle, not a person */ veh?: boolean; /** one of the dead */ zombie?: boolean; x: number; y: number; z: number }
+export interface DamageMsg { dmg: number; x: number; z: number; src: "gun" | "zone" | "fall" | "bleed" | "boom" | "water" | "zombie" }
 export interface KillMsg { killer: string; victim: string; killerId: string; victimId: string; weapon: KillCause; head: boolean; /** knocked, not out yet */ down: boolean; place: number; /** ms until the victim returns, 0 when out for good */ back: number }
 export interface ResultRow { id: string; name: string; place: number; kills: number; deaths: number; score: number; team: number; damage: number; survived: number }
 export interface ResultMsg {

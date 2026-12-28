@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import {
   BREATH_S, BTN, DOOR, FLAG, HEAL_MS, MODE, PICKUP_RANGE, REVIVE_MS, REVIVE_RANGE, RIDE_RANGE, TEAM_NAMES, THROWS, VEHICLES, WEAPONS, canReach, canUseDoor, seatAt, byRank, clamp, clockText, dayAt, dayOf, hasNight, BOOMS, goalOf, LADDER, MAPS, rulesOf, heightOf, lerp, pelletDirs, heatNow, heatUp, recoilOf, flightAt, shotOrigin, smoothstep, EMOTE_S, type ResultMsg, spreadFor, stanceOf, dialZoom, nextMark, turnDial, submerged, wrapAngle, zoomFov, WATER_LEVEL, isMapSize, mapKey, MAX_HP, SIGHTS,
-  type DropWhat, type Daytime, type FireMsg, type MapId, type MapSize, type Phase, type SightId, type VehicleKind, type WeaponId,
+  hitZombie, type DropWhat, type Daytime, type FireMsg, type MapId, type MapSize, type Phase, type SightId, type VehicleKind, type WeaponId,
 } from "@dropzone/shared";
 import { mapImage } from "@/components/hud/mapImage";
 import { net, type NetPlayer, type NetState } from "@/lib/net";
@@ -26,13 +26,14 @@ import { Post } from "./effects/post";
 import { makeEnvironment, makeSky, makeWater, paintSky, time, UNDER } from "./world/env";
 import { LootView } from "./world/loot";
 import { aimDay, daylight, paintDay } from "./world/day";
-import { hangLamps } from "./world/lamps";
+import { hangLamps, type Lamps } from "./world/lamps";
 import { NightLights, type Beam } from "./world/nightlights";
 import { fetchWorld } from "./world/fetchWorld";
 import { makeStructures, surfacesOf } from "./world/structures";
 import { makeGrass, makeTerrain } from "./world/terrain";
 import { breathe, earlyTextures, groundMask, heightTexture, loadTextures } from "./world/textures";
 import { shagsOf, dye } from "./characters/ghillie";
+import { ZombieView } from "./characters/zombies";
 import { DropView } from "./vehicles/drops";
 import { StageView, lineUp, type Place } from "./world/stage";
 import { HAZE, SUN_DIR, applyTheme, clearStage, themeOf, type Theme } from "./world/themes";
@@ -45,7 +46,7 @@ const free = (o: THREE.Vector3, d: THREE.Vector3, max: number) => session.world.
 /** Everything that belongs to one map and goes away with it. */
 interface Built {
   /** map and size in one word */
-  key: string; theme: Theme; group: THREE.Group; env: THREE.WebGLRenderTarget; own: { dispose(): void }[];
+  key: string; lamps: Lamps | null; theme: Theme; group: THREE.Group; env: THREE.WebGLRenderTarget; own: { dispose(): void }[];
   veg: ReturnType<typeof makeVegetation>; grass: ReturnType<typeof makeGrass> | null; structures: { update(x: number, z: number, zoom?: number): void; setWeak(id: number, gone: boolean): void }; doors: ReturnType<typeof makeDoors>; shags: ReturnType<typeof shagsOf>;
 }
 
@@ -53,7 +54,7 @@ export class Engine {
   private q;
   private sun!: THREE.DirectionalLight;
   private hemi!: THREE.HemisphereLight;
-  private lights!: NightLights;
+  private lights!: NightLights; private horde: ZombieView | null = null;
   /** time of day in a match that has one, and the moment the shadows were last turned to */
   private day: Daytime | null = null; private turned = -1; private beams: Beam[] = []; private lit: { x: number; y: number; z: number }[] = []; private told2 = 0;
   /** share of the match to show instead of the real one, for looking at a time of day */
@@ -187,11 +188,13 @@ export class Engine {
       gl.toneMappingExposure = theme.exposure;
       this.turned = -1; this.day = null; aimDay(null, theme); this.light(theme); this.murk(false, theme);
       this.lights.use(lamps, theme.fog);
+      // Made once, on the only map that has a night, so that their shader is ready before the first one rises.
+      if (lamps && !this.horde) { this.horde = new ZombieView(); scene.add(this.horde.group); }
       scene.environment = env.texture;
       this.post?.theme(theme);
       const old = this.built;
       if (old) { scene.remove(old.group); this.junk(old.group, old.own); }
-      this.built = { key, theme, group, env, own, veg, grass, structures, doors, shags: shagsOf(theme, id) };
+      this.built = { key, lamps, theme, group, env, own, veg, grass, structures, doors, shags: shagsOf(theme, id) };
       this.loot.dye(this.built.shags.ground);
       scene.add(group);
       // Nothing in here ever moves as a whole, so its thousand places are worked out once and not in every frame.
@@ -250,6 +253,7 @@ export class Engine {
     this.dead = true; this.ready = false;
     input.onAction = null; session.onDoor = session.onWeak = null;
     for (const a of this.actors.values()) a.dispose();
+    this.horde?.dispose();
     if (this.built) { this.scene.remove(this.built.group); this.junk(this.built.group, this.built.own); }
     this.scene.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && !(m as THREE.SkinnedMesh).isSkinnedMesh) m.geometry.dispose(); });
     this.scene.clear(); this.post?.dispose();
@@ -279,12 +283,13 @@ export class Engine {
     this.wall.update(inMatch && s.zone && rulesOf(s).royale && !(s.zone.r > 0.5 && s.zone.nr >= s.zone.r) ? s.zone : null);
     this.hold.update(inMatch ? s.hold : null, this.cam);
     this.pins(inMatch ? s : null, me);
-    if (!inMatch) { this.drops.update(dt, undefined, 0, this.cam.position, 1); this.cars.clear(); this.plane.group.visible = false; }
+    if (!inMatch) { this.horde?.clear(); this.drops.update(dt, undefined, 0, this.cam.position, 1); this.cars.clear(); this.plane.group.visible = false; }
     this.built.doors.update(dt);
     // shared follow-ups
     const low = this.cam.position.y < WATER_LEVEL && session.world.map.height(this.cam.position.x, this.cam.position.z) < WATER_LEVEL;
     if (low !== this.under) this.murk(low);
     this.dawn(inMatch ? s : null);
+    this.bulbs(inMatch ? s : null);
     if (this.day || this.under) (this.scene.fog as THREE.FogExp2).color.copy(this.under ? tmpC.copy(UNDER).multiply(daylight.tint.value) : HAZE);
     this.carry(dt, inMatch ? s : null);
     this.sky.position.copy(this.cam.position);
@@ -312,6 +317,19 @@ export class Engine {
     sfx.muffle(under);
   }
   private light(theme = this.built!.theme) { paintDay(this.day, theme, { lift: this.post ? 1 : 1.45, sun: this.sun, hemi: this.hemi, scene: this.scene, sky: this.sky.material as THREE.ShaderMaterial }, this.under); }
+  /** Lamps go out when the server says they were hit. A new match has all of them back. */
+  private bulbs(s: NetState | null) {
+    const lamps = this.built!.lamps, n = s?.dark?.size ?? 0; if (!lamps || n === lamps.out.size) return;
+    const late = n > lamps.out.size + 8;
+    for (const i of [...lamps.out]) if (!s?.dark.has(String(i))) { lamps.set(i, false); this.lights.set(i, false); }
+    if (s) for (const k of s.dark.keys()) {
+      const i = Number(k), l = lamps.list[i]; if (!l || lamps.out.has(i)) continue;
+      lamps.set(i, true); this.lights.set(i, true);
+      const d = this.cam.position.distanceTo(tmp.set(l.x, l.y, l.z)); if (late || d > 160) continue;
+      sfx.glass([l.x, l.y, l.z]); if (d < 70) { const at = new V(l.x, l.y, l.z); this.fx.impact(at, new V(l.x, l.y - 1, l.z), 1); this.fx.flash(at, 0.5); }
+    }
+    lamps.flush();
+  }
   /** The time of day. Everybody reads it off the clock of the room, so it is equally dark for all. */
   private dawn(s: NetState | null) {
     const was = this.day;
@@ -587,6 +605,7 @@ export class Engine {
       actor.update(dt, { vx: p.vx, vy: p.vy, vz: p.vz, yaw: p.flags & FLAG.CLIMB ? this.ladderYaw(p.x, p.z, p.yaw) : p.yaw, pitch: p.pitch, flags: p.flags, stance: this.ease(id, p.flags, dt), tilt: p.flags & FLAG.PRONE ? session.world.tilt(p, p.yaw) : 0, weapon: p.weapon, alive: p.alive, room: actor.group.position.distanceToSquared(this.cam.position) < 3600 * (FOV / this.fov) ** 2 ? free : undefined });
     }
 
+    this.horde?.update(dt, this.cam.position, this.gl.domElement.height, this.fx);
     this.markAllies(s, ids, me);
 
     // camera
@@ -886,6 +905,12 @@ export class Engine {
       if (W.raycast(c.x, c.y, c.z, x / l, y / l, z / l, l) < l - 0.6) continue;
       best = off; dy = yaw; dp = pitch;
     }
+    for (const q of session.dead) {
+      const x = q.x - c.x, z = q.z - c.z, flat = Math.hypot(x, z); if (flat < 2 || flat > Math.min(w.range, 60)) continue;
+      const yaw = wrapAngle(Math.atan2(-x, -z) - input.yaw), pitch = clamp(input.pitch, Math.atan2(q.y + 0.6 - c.y, flat), Math.atan2(q.y + 1.4 - c.y, flat)) - input.pitch, off = Math.hypot(yaw, pitch); if (off >= best) continue;
+      const y = q.y + 1.2 - c.y, l = Math.hypot(x, y, z); if (W.raycast(c.x, c.y, c.z, x / l, y / l, z / l, l) < l - 0.6) continue;
+      best = off; dy = yaw; dp = pitch;
+    }
     if (best >= cone) return;
     // strongest near the target, fading to nothing at the edge of the cone
     const k = (1 - Math.exp(-(this.touch ? 6 : 3.2) * dt)) * (1 - best / cone);
@@ -907,6 +932,7 @@ export class Engine {
       const h = W.hitPlayer({ x: q.x, y: q.y, z: q.z, yaw: q.yaw, stance: stanceOf(q.flags) }, ox, oy, oz, tmp.x, tmp.y, tmp.z);
       if (h && h.t < t) { t = h.t; input.onTarget = !this.unseen(q, id); }
     }
+    for (const q of session.dead) { const h = hitZombie(q, ox, oy, oz, tmp.x, tmp.y, tmp.z); if (h && h.t < t) { t = h.t; input.onTarget = true; } }
     this.aimHit.set(ox + tmp.x * t, oy + tmp.y * t, oz + tmp.z * t);
     const o = shotOrigin(b, input.yaw), d = tmp2.copy(this.aimHit).sub(tmp3.set(...o)), l = d.length();
     d.divideScalar(l || 1);
@@ -955,6 +981,7 @@ export class Engine {
         const h = session.world.hitPlayer({ x: q.x, y: q.y, z: q.z, yaw: q.yaw, stance: stanceOf(q.flags) }, o[0], o[1], o[2], x, y, z);
         if (h && h.t < t) { t = h.t; kind = 2; }
       }
+      for (const q of session.dead) { const h = hitZombie(q, o[0], o[1], o[2], x, y, z); if (h && h.t < t) { t = h.t; kind = 2; } }
       const to = new V(o[0] + x * t, o[1] + y * t, o[2] + z * t);
       this.fx.tracer(from, to);
       if (kind) this.fx.impact(to, from, kind);

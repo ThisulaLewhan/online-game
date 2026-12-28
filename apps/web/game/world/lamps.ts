@@ -1,64 +1,64 @@
 import * as THREE from "three";
-import type { GameMap, World } from "@dropzone/shared";
+import { LAMP_REACH as REACH, lampsOf, type GameMap, type Lamp, type World } from "@dropzone/shared";
 import { daylight } from "./day";
 
 /** Light of a bulb. */
 export const WARM = new THREE.Color(1, 0.66, 0.34);
-/** Metres a lamp in a room reaches. */
-const REACH = 9;
-
-export interface Lamp { x: number; y: number; z: number; /** when it goes on in the dusk, 0..1: not every house at the same moment */ at: number; street: boolean }
 export interface Lamps {
   list: Lamp[];
   /** Up to two lamps that light a surface with these corners (0 is none), by number from 1. */
   pick(v: number[][], nx: number, ny: number, nz: number): [number, number];
   near(x: number, z: number): Lamp[];
+  /** lamps that were shot out, by number from 0 */
+  out: Set<number>;
+  /** Breaks a lamp, or puts it back up. */
+  set(i: number, broken: boolean): void;
+  /** Sends the changed ground light to the graphics card, however many lamps went at once. */
+  flush(): void;
   /** places of the lamps, for shaders */
   tex: THREE.DataTexture;
   /** a soft pool of light on the ground around street lamps and houses, over the span of the map */
   pool: THREE.DataTexture;
 }
 
-const hash = (x: number, z: number) => { const v = Math.sin(Math.floor(x / 18) * 12.9898 + Math.floor(z / 18) * 78.233) * 43758.5453; return v - Math.floor(v); };
-
-/** Hangs a lamp in every room something lies in, found by feeling for the walls and the ceiling around it. */
+/** The lamps of a map with everything drawing needs to know about their light. */
 export function hangLamps(map: GameMap, world: World): Lamps {
-  const list: Lamp[] = [], cells = new Map<string, number[]>(), key = (x: number, z: number) => `${Math.floor(x / REACH)},${Math.floor(z / REACH)}`;
-  const add = (l: Lamp) => { const k = key(l.x, l.z), c = cells.get(k); list.push(l); if (c) c.push(list.length); else cells.set(k, [list.length]); };
+  const list = lampsOf(map, world), out = new Set<number>(), cells = new Map<string, number[]>(), key = (x: number, z: number) => `${Math.floor(x / REACH)},${Math.floor(z / REACH)}`;
+  list.forEach((l, i) => { const k = key(l.x, l.z), c = cells.get(k); if (c) c.push(i + 1); else cells.set(k, [i + 1]); });
   const around = (x: number, z: number) => { const out: number[] = []; for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) out.push(...(cells.get(key(x + i * REACH, z + j * REACH)) ?? [])); return out; };
   const open = (ax: number, ay: number, az: number, bx: number, by: number, bz: number, short = 0.05) => { const dx = bx - ax, dy = by - ay, dz = bz - az, d = Math.hypot(dx, dy, dz) || 1; return world.raycast(ax, ay, az, dx / d, dy / d, dz / d, d, false) >= d - short; };
-  for (const s of map.lootSpots) {
-    const y = s.y + 1.1, up = world.raycast(s.x, y, s.z, 0, 1, 0, 6, false);
-    if (up > 5.5) continue;
-    if (around(s.x, s.z).some((n) => { const l = list[n - 1]; return Math.hypot(l.x - s.x, l.z - s.z) < 5.5 && l.y > s.y && l.y - s.y < 5 && open(s.x, y, s.z, l.x, l.y, l.z); })) continue;
-    // Into the middle of the room, along the walls of the house.
-    let x = s.x, z = s.z;
-    const yaw = map.boxes.reduce((a, b) => { if (b.hy < 0.9 || !b.solid) return a; const d = (b.x - s.x) ** 2 + (b.z - s.z) ** 2; return d < a.d ? { d, yaw: b.yaw } : a; }, { d: 1e9, yaw: 0 }).yaw;
-    for (const a of [yaw, yaw + Math.PI / 2]) { const dx = Math.cos(a), dz = -Math.sin(a), f = Math.min(5, world.raycast(x, y, z, dx, 0, dz, 5, false)), b = Math.min(5, world.raycast(x, y, z, -dx, 0, -dz, 5, false)); x += dx * (f - b) / 2; z += dz * (f - b) / 2; }
-    let roof = world.raycast(x, y, z, 0, 1, 0, 6, false);
-    if (roof > 5.5) { x = s.x; z = s.z; roof = up; }
-    add({ x, y: y + Math.min(roof - 0.28, 2.6), z, at: hash(x, z), street: false });
-  }
-  for (const p of map.props) if (p.kind === "lamp") add({ x: p.x + 1.15 * Math.cos(p.yaw), y: p.y + 5.5, z: p.z - 1.15 * Math.sin(p.yaw), at: hash(p.x, p.z), street: true });
 
   const n = list.length + 1, data = new Float32Array(n * 4);
   list.forEach((l, i) => data.set([l.x, l.y, l.z, l.at + 1], (i + 1) * 4));
   const tex = new THREE.DataTexture(data, n, 1, THREE.RGBAFormat, THREE.FloatType); tex.needsUpdate = true;
 
   const N = 1024, { span, half } = map.grid, ground = new Uint8Array(N * N), k = N / span;
-  for (const l of list) {
+  /** Adds the light of one lamp to the ground, only inside the given square when there is one. */
+  const shine = (l: Lamp, x0 = 0, z0 = 0, x1 = N - 1, z1 = N - 1) => {
     const r = l.street ? 12 : 9, top = l.street ? 1 : 0.3, cx = (l.x + half) * k, cz = (l.z + half) * k, R = Math.ceil(r * k);
-    if (l.y - map.height(l.x, l.z) > 8) continue;
-    for (let j = Math.max(0, Math.floor(cz) - R); j <= Math.min(N - 1, cz + R); j++) for (let i = Math.max(0, Math.floor(cx) - R); i <= Math.min(N - 1, cx + R); i++) {
+    if (l.y - map.height(l.x, l.z) > 8) return;
+    for (let j = Math.max(z0, Math.floor(cz) - R); j <= Math.min(z1, cz + R); j++) for (let i = Math.max(x0, Math.floor(cx) - R); i <= Math.min(x1, cx + R); i++) {
       const f = 1 - Math.hypot(i + 0.5 - cx, j + 0.5 - cz) / (r * k);
       if (f > 0) ground[j * N + i] = Math.max(ground[j * N + i], 255 * top * f * f * (3 - 2 * f));
     }
-  }
+  };
+  for (const l of list) shine(l);
+  let stale = false;
   const pool = new THREE.DataTexture(ground, N, N, THREE.RedFormat, THREE.UnsignedByteType); pool.minFilter = pool.magFilter = THREE.LinearFilter; pool.needsUpdate = true;
 
   return {
-    list, tex, pool,
-    near: (x, z) => around(x, z).map((i) => list[i - 1]),
+    list, tex, pool, out,
+    near: (x, z) => around(x, z).filter((i) => !out.has(i - 1)).map((i) => list[i - 1]),
+    set(i, broken) {
+      const l = list[i]; if (!l || out.has(i) === broken) return;
+      if (broken) out.add(i); else out.delete(i);
+      // A lamp that waits for a dusk darker than any never goes on.
+      data[(i + 1) * 4 + 3] = broken ? 9 : l.at + 1; tex.needsUpdate = true; stale = true;
+      const r = Math.ceil(12 * k) + 1, x0 = Math.max(0, Math.floor((l.x + half) * k) - r), z0 = Math.max(0, Math.floor((l.z + half) * k) - r), x1 = Math.min(N - 1, x0 + 2 * r), z1 = Math.min(N - 1, z0 + 2 * r);
+      for (let j = z0; j <= z1; j++) ground.fill(0, j * N + x0, j * N + x1 + 1);
+      list.forEach((q, n) => { if (!out.has(n) && Math.hypot(q.x - l.x, q.z - l.z) < 40) shine(q, x0, z0, x1, z1); });
+    },
+    flush() { if (stale) { stale = false; pool.needsUpdate = true; } },
     pick(v, nx, ny, nz) {
       let a = 0, b = 0, da = 1e9, db = 1e9;
       const o = v[0], p = v[1], q = v[v.length - 1], ex = p[0] - o[0], ey = p[1] - o[1], ez = p[2] - o[2], fx = q[0] - o[0], fy = q[1] - o[1], fz = q[2] - o[2], el = ex * ex + ey * ey + ez * ez || 1, fl = fx * fx + fy * fy + fz * fz || 1;

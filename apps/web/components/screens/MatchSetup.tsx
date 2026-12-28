@@ -1,6 +1,6 @@
 "use client";
 
-import { MODES, RESPAWN_S, SQUAD_NAMES, goalOf, type GameModeId, type MatchSettings } from "@dropzone/shared";
+import { MODES, RESPAWN_S, SQUAD_NAMES, goalOf, hasNight, type GameModeId, type MatchSettings } from "@dropzone/shared";
 import { SLOT_COLORS } from "../ui";
 
 export const TEAM_COLORS = [SLOT_COLORS[0], SLOT_COLORS[1], SLOT_COLORS[2], SLOT_COLORS[3], SLOT_COLORS[5]];
@@ -17,6 +17,7 @@ export function Facts({ s }: { s: MatchSettings }) {
   const rows: [string, string][] = [];
   if (m.royale) rows.push(["Team size", SQUAD_NAMES[s.squad]]);
   if (m.royale && s.duration) rows.push(["Match length", `Up to ${s.duration} min`]);
+  if (hasNight(s)) rows.push(["Zombies at night", s.zombies ? "On" : "Off"]);
   if (!m.royale) {
     rows.push(["Match length", s.duration ? `${s.duration} min` : "No limit"]);
     if (s.mode === "gungame") rows.push(["Weapons to clear", String(goalOf(s))]);

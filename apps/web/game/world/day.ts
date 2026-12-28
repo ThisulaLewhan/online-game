@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { Daytime } from "@dropzone/shared";
+import { SUNRISE, SUNSET, type Daytime } from "@dropzone/shared";
 import { HAZE, SUN_DIR, type Theme } from "./themes";
 
 /**
@@ -13,7 +13,7 @@ export const daylight = {
 };
 
 const c3 = (r: number, g: number, b: number) => new THREE.Color(r, g, b), mix = THREE.MathUtils.lerp, soft = THREE.MathUtils.smoothstep;
-const NIGHT = { haze: c3(0.0085, 0.0135, 0.025), zen: [0.0022, 0.0045, 0.012], mid: [0.0055, 0.01, 0.021], tint: c3(0.05, 0.064, 0.095), sky: c3(0.3, 0.43, 0.75), ground: c3(0.12, 0.15, 0.22), moon: c3(0.5, 0.68, 1) };
+const NIGHT = { haze: c3(0.0026, 0.0042, 0.008), zen: [0.0012, 0.0024, 0.0062], mid: [0.0024, 0.0041, 0.0084], tint: c3(0.02, 0.026, 0.04), sky: c3(0.3, 0.43, 0.75), ground: c3(0.12, 0.15, 0.22), moon: c3(0.5, 0.68, 1) };
 const DUSK = { haze: c3(0.62, 0.32, 0.19), mid: [0.42, 0.24, 0.2], sun: c3(1, 0.42, 0.14), tint: c3(0.75, 0.55, 0.45), glow: c3(1.3, 0.72, 0.42) };
 const WHITE = c3(1, 1, 1), tmp = new THREE.Color();
 
@@ -23,6 +23,8 @@ export interface Lit {
   sun: THREE.DirectionalLight; hemi: THREE.HemisphereLight; scene: THREE.Scene; sky: THREE.ShaderMaterial;
 }
 /** The colour of what lights the scene and how strong it is, for the shafts of light. */
+/** What is further off than this, in metres, is lost in the dark at night unless it shines itself. */
+const NIGHT_SIGHT = 170;
 export const beam = { color: new THREE.Color(), k: 1 };
 
 /** Colours and strengths for a moment of the day, or for plain daylight without one. Cheap enough for every frame. */
@@ -39,12 +41,13 @@ export function paintDay(d: Daytime | null, theme: Theme, on: Lit, under: boolea
   daylight.glow.value.copy(WHITE).lerp(DUSK.glow, low).multiplyScalar(d ? soft(d.sun, -0.55, 0.05) : 1);
   daylight.stars.value = soft(night, 0.55, 1); daylight.lamps.value = d?.lamps ?? 0;
   const moonlit = !!d && d.moonlight > 0;
-  if (moonlit) { sun.color.copy(NIGHT.moon); sun.intensity = 0.45 * on.lift * d.moonlight; } else { sun.color.set(theme.sunColor).lerp(DUSK.sun, low * 0.8); sun.intensity = theme.sunPower * (d?.sunlight ?? 1); }
+  if (moonlit) { sun.color.copy(NIGHT.moon); sun.intensity = 0.2 * on.lift * d.moonlight; } else { sun.color.set(theme.sunColor).lerp(DUSK.sun, low * 0.8); sun.intensity = theme.sunPower * (d?.sunlight ?? 1); }
   beam.color.copy(sun.color); beam.k = moonlit ? 0.12 * d.moonlight : d?.sunlight ?? 1;
   daylight.spark.value.copy(moonlit ? NIGHT.moon : tmp.copy(WHITE).lerp(DUSK.glow, low)).multiplyScalar(moonlit ? 0.16 * d.moonlight : d?.sunlight ?? 1);
   if (under) sun.intensity *= 0.45;
   hemi.color.set(theme.skyLight).lerp(NIGHT.sky, deep); hemi.groundColor.set(theme.groundLight).lerp(NIGHT.ground, deep);
-  hemi.intensity = theme.fill * mix(1, 0.2 * on.lift, deep); scene.environmentIntensity = 0.8 * mix(1, 0.045, deep);
+  hemi.intensity = theme.fill * mix(1, 0.085 * on.lift, deep); scene.environmentIntensity = 0.8 * mix(1, 0.018, deep);
+  if (!under) (scene.fog as THREE.FogExp2).density = mix(theme.fog, 1.7 / NIGHT_SIGHT, deep);
 }
 
 /** Turns the light. Called only when the shadows are drawn anew, so light and shadow always agree. */
@@ -53,9 +56,9 @@ export function aimDay(d: Daytime | null, theme: Theme) {
   const at = (v: THREE.Vector3, a: number, e: number) => v.set(Math.cos(a) * Math.cos(e), Math.sin(e), Math.sin(a) * Math.cos(e));
   if (!d) { SUN_DIR.set(x, y, z).normalize(); sky.value.copy(SUN_DIR); return; }
   // It goes down on one side of the island and comes up on the other.
-  const way = d.t < 0.53 ? az + d.t * 1.5 : az + Math.PI - 0.5 + (d.t - 0.7) * 1.5, high = d.sun * up;
+  const mid = (SUNSET + SUNRISE) / 2, way = d.t < mid ? az + d.t * 1.5 : az + Math.PI - 0.5 + (d.t - SUNRISE) * 1.5, high = d.sun * up;
   at(sky.value, way, high);
-  at(moon.value, az + 2.1 + (d.t - 0.36) * 2, 0.62 + 0.25 * Math.sin(((d.t - 0.36) / 0.34) * Math.PI));
+  at(moon.value, az + 2.1 + (d.t - SUNSET) * 2, 0.62 + 0.25 * Math.sin(((d.t - SUNSET) / (SUNRISE - SUNSET)) * Math.PI));
   // Shadows of a sun on the horizon would be endless. By then it gives hardly any light.
   if (d.moonlight > 0) SUN_DIR.copy(moon.value); else at(SUN_DIR, way, Math.max(high, 0.13));
 }

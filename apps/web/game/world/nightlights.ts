@@ -1,7 +1,9 @@
 import * as THREE from "three";
 import { session } from "../systems/session";
 import { daylight } from "./day";
-import { WARM, type Lamp, type Lamps } from "./lamps";
+import type { Lamp } from "@dropzone/shared";
+import { Geo } from "./geo";
+import { WARM, type Lamps } from "./lamps";
 
 // Light in a cone falls off gently and never blinds whoever carries it. No other lamp in the game uses this function.
 THREE.ShaderChunk.lights_pars_begin = THREE.ShaderChunk.lights_pars_begin.replace("float distanceFalloff = 1.0 / max( pow( lightDistance, decayExponent ), 0.01 );", "float distanceFalloff = 1.0 / ( 1.0 + pow( lightDistance * 0.11, decayExponent ) );");
@@ -11,14 +13,24 @@ export interface Beam { x: number; y: number; z: number; dx: number; dy: number;
 
 const MAX_GLOW = 48, COLD = new THREE.Color(0.86, 0.93, 1);
 const v = new THREE.Vector3();
+/** Lamps in rooms that are drawn as things, the closest ones to the camera. */
+const place = new THREE.Matrix4();
+const SHADES = 28, SHADE_FAR = 42;
+/** A shade on a cord. The bulb is the part that glows: its colour is far beyond white. */
+function shade() {
+  const g = new Geo(), b = new THREE.BufferGeometry(), take = (f: { a: Float32Array; n: number }) => f.a.slice(0, f.n);
+  g.cyl(0.008, 0.008, 0.2, "#1b1b19", 0, 0.18, 0, 0, 0, 0, 5); g.cyl(0.035, 0.17, 0.09, "#39443b", 0, 0.05, 0, 0, 0, 0, 12); g.cyl(0.03, 0.045, 0.07, "#ffffff", 0, -0.01, 0, 0, 0, 0, 8);
+  b.setAttribute("position", new THREE.BufferAttribute(take(g.pos), 3)); b.setAttribute("normal", new THREE.BufferAttribute(take(g.nor), 3)); b.setAttribute("color", new THREE.BufferAttribute(take(g.col), 3));
+  return b;
+}
 
 /** `size` in metres, never smaller than two pixels so a light is seen from as far on every screen. */
-const glowMaterial = (fixed: boolean) => new THREE.ShaderMaterial({
+export const glowMaterial = (fixed: boolean, least = fixed ? "2.5" : "uH*0.014") => new THREE.ShaderMaterial({
   transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { uH: { value: 800 }, uLamps: daylight.lamps, uFog: { value: 0.0021 } },
   vertexShader: `attribute vec4 aGlow; uniform float uH, uLamps, uFog; varying vec3 vC;
     void main(){ vec4 p = modelViewMatrix*vec4(position, 1.0); gl_Position = projectionMatrix*p; float d = max(-p.z, 0.3), px = aGlow.w*projectionMatrix[1][1]*uH*0.5/d;
       float on = ${fixed ? "smoothstep(aGlow.x*0.9, aGlow.x*0.9+0.1, uLamps)" : "1.0"};
-      gl_PointSize = on > 0.0 ? clamp(px, ${fixed ? "2.5" : "uH*0.014"}, 260.0) : 0.0; if (on <= 0.0) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      gl_PointSize = on > 0.0 ? clamp(px, ${least}, 260.0) : 0.0; if (on <= 0.0) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
       vC = ${fixed ? `vec3(${WARM.toArray().map((n) => n.toFixed(3)).join()})*aGlow.y` : "aGlow.xyz"}*on*exp(-pow(d*uFog*${fixed ? "0.7" : "0.3"}, 2.0))${fixed ? "*min(1.0, 0.35+px/2.5)" : ""}; }`,
   fragmentShader: `varying vec3 vC; void main(){ float r = length(gl_PointCoord-0.5)*2.0; float a = pow(max(0.0, 1.0-r), 2.8)*0.6 + smoothstep(0.2, 0.05, r)*1.6; gl_FragColor = vec4(vC*a, 1.0);
     #include <tonemapping_fragment>
@@ -36,14 +48,30 @@ export class NightLights {
   private lamps: Lamps | null = null; private house: THREE.Points | null = null;
   private pos = new Float32Array(MAX_GLOW * 3); private col = new Float32Array(MAX_GLOW * 4); private glow: THREE.Points;
   private look = 0;
+  private shades: THREE.InstancedMesh; private bright = new THREE.InstancedBufferAttribute(new Float32Array(SHADES), 1); private hung = 0;
   constructor(few: boolean) {
     for (let i = 0; i < (few ? 1 : 2); i++) { const l = new THREE.SpotLight(COLD, 0, 75, 0.5, 0.85, 2); this.spots.push(l); this.group.add(l, l.target); }
     for (let i = 0; i < (few ? 1 : 3); i++) { const light = new THREE.PointLight(WARM, 0, 11, 2); this.bulbs.push({ light, lamp: null, k: 0 }); this.group.add(light); }
     const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(this.pos, 3)); g.setAttribute("aGlow", new THREE.BufferAttribute(this.col, 4)); g.setDrawRange(0, 0);
     this.glow = new THREE.Points(g, glowMaterial(false)); this.glow.frustumCulled = false; this.glow.renderOrder = 9;
-    this.group.add(this.glow); this.group.visible = false;
+    const sg = shade(), sm = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, side: THREE.DoubleSide });
+    sg.setAttribute("aOn", this.bright);
+    sm.onBeforeCompile = (s) => {
+      s.uniforms.uWarm = { value: WARM };
+      s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nattribute float aOn; varying float vOn;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvOn = aOn*step(0.98, color.g);");
+      s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\nuniform vec3 uWarm; varying float vOn;").replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance += uWarm*vOn*3.0; if (vOn < 0.0) diffuseColor.rgb *= 0.12;");
+    };
+    sm.customProgramCacheKey = () => "shade";
+    this.shades = new THREE.InstancedMesh(sg, sm, SHADES); this.shades.count = 0; this.shades.frustumCulled = false;
+    this.group.add(this.glow, this.shades); this.group.visible = false;
   }
 
+  /** Puts out the light of a lamp for good, or back on. */
+  set(i: number, broken: boolean) {
+    const a = this.house?.geometry.attributes.aGlow as THREE.BufferAttribute | undefined, l = this.lamps?.list[i];
+    if (!a || !l) return;
+    a.setY(i, broken ? 0 : l.street ? 1.5 : 1.1); a.needsUpdate = true; this.look = this.hung = 0;
+  }
   /** The lamps of the map that is up now, or none for maps without a night. */
   use(lamps: Lamps | null, fog: number) {
     if (this.house) { this.group.remove(this.house); this.house.geometry.dispose(); (this.house.material as THREE.Material).dispose(); this.house = null; }
@@ -85,6 +113,15 @@ export class NightLights {
       if (n < MAX_GLOW) { this.pos.set([b.x + b.dx * 0.06 + v.x * pull, b.y + v.y * pull, b.z + b.dz * 0.06 + v.z * pull], n * 3); this.col.set([0.86 * k, 0.93 * k, k, (b.car ? 0.8 : 0.45) + facing ** 6 * 0.9], n * 4); n++; }
     }
     const g = this.glow.geometry; g.setDrawRange(0, n); if (n) g.attributes.position.needsUpdate = g.attributes.aGlow.needsUpdate = true;
+
+    if ((this.hung -= dt) <= 0) {
+      this.hung = 0.25;
+      const { list, out } = this.lamps, by: [number, number][] = [];
+      for (let i = 0; i < list.length; i++) { const l = list[i]; if (l.street) continue; const d = Math.abs(l.x - cam.x) + Math.abs(l.z - cam.z) + Math.abs(l.y - cam.y); if (d < SHADE_FAR) by.push([d, i]); }
+      if (by.length > SHADES) by.sort((a, b) => a[0] - b[0]).length = SHADES;
+      by.forEach(([, i], k) => { const l = list[i]; this.shades.setMatrixAt(k, place.makeTranslation(l.x, l.y, l.z)); this.bright.setX(k, out.has(i) ? -1 : THREE.MathUtils.smoothstep(lamps, l.at * 0.9, l.at * 0.9 + 0.1)); });
+      this.shades.count = by.length; this.shades.instanceMatrix.needsUpdate = this.bright.needsUpdate = true;
+    }
 
     this.look -= dt;
     if (this.look <= 0) {

@@ -2,7 +2,7 @@ import { Room, ServerError, type Client } from "@colyseus/core";
 import {
   ALONE_MS, LEAVE_MOVED, REJOIN_MS, AMMO, BLEED_PER_S, BOOMS, BTN, CAN_FUEL, CAN_HP, COUNTDOWN_MS, DOOR, DOOR_HP, DOWN_HP, DROPPED_MS, HEAL_AMOUNT, HEAL_MS, HARM, HOLD_RADIUS, HOLD_WORTH, LEAVE_KICKED, LOADOUT_MS, LOAD_GRACE_MS, LOBBY_RECONNECT_S, LONGEST_MATCH_MS, MATCH_RECONNECT_S, MAX_HP,
   MAX_PLAYERS, MAX_REWIND_MS, MODE, MODES, PATCH_MS, READY_MS, REFUEL_MS, RESTOCK_MS, REVIVE_HP, REVIVE_MS, REVIVE_RANGE, RIDE_RANGE, SERVER_ERR, SMOKE_MS, SPAWN_SAFE_MS, STEP_DT, SUNK, THROWS, TEAM_NAMES, TICK_HZ, WEAPONS, ZONE_STAGES, allowedGuns, blastAt, byRank, canReach, canUseDoor, cleanLoadout, cleanNickname, damageAt, driveSpeed, exposure, heightOf, nadeStep, throwFrom, zonePace,
-  CRATE, DROP_FALL_MS, DROP_LEAD_MS, DROWN_DPS, EMOTES, ZONE_REVEAL, crateBox, dropSeconds, planDrops, flightAt, heatNow, heatUp, nextTeam, planFlight, seatTeam, teamGap, fallDamage, goalOf, hasNight, getWorld, mapKey, LADDER, RESPAWN_S, mayDrop, rulesOf, isAmmo, isWeapon, makeRng, mergeSettings, pelletDirs, planZones, shotOrigin, spreadFor, zoneAt,
+  CRATE, DROP_FALL_MS, DROP_LEAD_MS, DROWN_DPS, EMOTES, ZONE_REVEAL, crateBox, dropSeconds, planDrops, flightAt, heatNow, heatUp, nextTeam, planFlight, seatTeam, teamGap, fallDamage, goalOf, hasNight, hasZombies, hitLamp, hitZombie, sees, FLAG, lampsOf, dayOf, DARK, PALE, SUNRISE, type Lamp, getWorld, mapKey, LADDER, RESPAWN_S, mayDrop, rulesOf, isAmmo, isWeapon, makeRng, mergeSettings, pelletDirs, planZones, shotOrigin, spreadFor, zoneAt,
   type AckMsg, type BoomKind, type BoomMsg, type DropWhat, type FireMsg, type KillCause, type Nade, type NadeMsg, type ThrowMsg, type UseMsg, type GameModeId, type GunId, type KillMsg, type MapId, type MapSize, type MatchSettings, type Phase, type ResultMsg, type ResultRow, type ShotMsg, type SpawnMsg, type World, type ZoneCircle,
 } from "@dropzone/shared";
 import { DropState, PlayerState, HoldState, RoomState, SmokeState, ZoneState } from "../schemas/state";
@@ -10,6 +10,7 @@ import { spawnPoint } from "../systems/arena";
 import { dropItem, dropLoot, dropSpot, fillDrop, gather, scatterLoot, spillInventory, stockArena, takeLoot } from "../systems/loot";
 import { Combatant, soak } from "../systems/player";
 import { Garage, nearVehicle, type Vehicle } from "../systems/vehicles";
+import { Zombies, type Zombie } from "../systems/zombies";
 import { claimCode, releaseCode } from "../utils/codes";
 
 /** Only for automated tests: compresses zone timing. */
@@ -58,6 +59,8 @@ export class BattleRoom extends Room<{ state: RoomState }> {
   /** blasts that are about to happen: fuel cans and wrecks set off by something else */
   private due: { at: number; k: BoomKind; x: number; y: number; z: number; by: Combatant | null; v?: Vehicle }[] = [];
   private nadeId = 0;
+  /** the lamps of this map, and the dead, in matches that have them */
+  private lamps: Lamp[] = []; private dead: Zombies | null = null; private told = 0; private rumble = 0;
   private gatherAt = 0;
   /** milliseconds the current holders have not been paid for yet */
   private holdFor = 0;
@@ -216,8 +219,8 @@ export class BattleRoom extends Room<{ state: RoomState }> {
   }
 
   private get settings(): MatchSettings {
-    const { map, size, mode, duration, target, squad } = this.state;
-    return { map: map as MapId, size: size as MapSize, mode: mode as GameModeId, duration, target, squad };
+    const { map, size, mode, duration, target, squad, zombies } = this.state;
+    return { map: map as MapId, size: size as MapSize, mode: mode as GameModeId, duration, target, squad, zombies };
   }
   private applySettings(raw: unknown) {
     const next = mergeSettings(this.settings, raw);
@@ -354,6 +357,8 @@ export class BattleRoom extends Room<{ state: RoomState }> {
       if (m.car) this.garage.add(m.car[0], m.car[1], m.car[2], m.car[3], m.car[4] ?? 0, m.car[5] ?? 80);
       // Moves the clock of the match, to see another time of day.
       if (m.share !== undefined) this.state.startAt = this.now - m.share * this.state.duration * 60000;
+      if (m.zombies) for (let i = 0; i < m.zombies[2]; i++) this.dead?.rise(m.zombies[0] + Math.cos(i * 2.4) * (0.5 + i * 0.18), m.zombies[1] + Math.sin(i * 2.4) * (0.5 + i * 0.18), this.now, undefined, true);
+      if (m.calm) { this.dead?.all.splice(0); this.told = m.calm; }
       if (m.fuel !== undefined) { const v = this.garage.of(c); if (v) v.fuel = m.fuel; }
       c.invDirty = true;
       c.publish();
@@ -514,6 +519,15 @@ export class BattleRoom extends Room<{ state: RoomState }> {
       const d = Math.max(0, Math.hypot(v.drive.x - x, v.drive.y + 0.5 - oy, v.drive.z - z) - v.def.half[0]), dmg = (blastAt(k, d) / HARM) * 2.4;
       if (dmg > 0) this.hurtVehicle(v, dmg, by);
     }
+    this.lamps.forEach((l, i) => { if (Math.hypot(l.x - x, l.y - oy, l.z - z) < r * 0.8 && sees(world, x, oy, z, l.x, l.y, l.z, 0.4)) this.breakLamp(i); });
+    if (this.dead) {
+      for (const q of [...this.dead.all]) {
+        const dmg = blastAt(k, Math.hypot(q.x - x, q.y + 0.8 - oy, q.z - z)); if (dmg < 1 || q.hp <= 0) continue;
+        const killed = this.dead.hurt(q, dmg, null, this.now);
+        by?.client.send("hit", { dmg: Math.round(dmg), head: false, killed, zombie: true, x: q.x, y: q.y + 1, z: q.z });
+      }
+      this.dead.noise(x, z, 260, this.now);
+    }
     s.loot.forEach((l, lid) => { if (l.kind === "fuelcan" && Math.hypot(l.x - x, l.y - y, l.z - z) < r * 0.75) this.popCan(lid, by, 120 + this.rng.next() * 160); });
     for (const [c, dmg] of hits) {
       if (own && c.state.ride === own.id) this.garage.leave(c);
@@ -522,6 +536,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
       if (by && by !== c && dealt) by.client.send("hit", { dmg: dealt, head: false, killed: !c.state.alive, down: c.move.down, x: c.move.x, y: c.move.y + 1, z: c.move.z });
     }
   }
+  private wearDoor(i: number, n: number) { const hp = (this.doorHp.get(i) ?? DOOR_HP) - n; this.doorHp.set(i, hp); if (hp <= 0) this.breakDoor(i); }
   private breakDoor(i: number) { this.doorHp.set(i, 0); this.world.setDoor(i, DOOR.GONE); this.state.doors.set(String(i), DOOR.GONE); }
   /** A fuel can goes up, right away or a moment after whatever set it off. */
   private popCan(id: string, by: Combatant | null, wait = 0) {
@@ -538,6 +553,28 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     v.hp = 0;
     this.due.push({ at: this.now + 60, k: "vehicle", x: v.drive.x, y: v.drive.y, z: v.drive.z, by: v.by, v });
   }
+
+  private breakLamp(i: number) { if (!this.state.dark.has(String(i))) this.state.dark.set(String(i), 1); }
+
+  /** The dead: when they come and go, what they hear, and what is sent of them. */
+  private runZombies(now: number, ms: number) {
+    const dead = this.dead!, day = dayOf(this.state, now).t, all = [...this.combatants.values()].filter((c) => c.state.inMatch), dark = day >= DARK && day < PALE && this.told !== 1;
+    if (dark && this.told !== 2) { this.told = 2; for (const c of all) c.client.send("notice", "The dead are rising in the forest. Get inside and shut the door"); }
+    if (day >= SUNRISE && this.told === 2) { this.told = 3; for (const c of all) c.client.send("notice", "Sunrise. The dead are falling"); }
+    if (dead.all.length && now >= this.rumble) {
+      this.rumble = now + 500;
+      for (const c of all) if (c.state.alive && c.move.mode === MODE.GROUND && !c.state.ride && c.state.flags & FLAG.SPRINT) dead.noise(c.move.x, c.move.z, 24, now);
+      for (const v of this.garage.all.values()) if (v.state.s0 && Math.hypot(v.drive.vx, v.drive.vz) > 2) dead.noise(v.drive.x, v.drive.z, 85, now);
+    }
+    dead.tick(now, ms, dark, day >= SUNRISE, all);
+    if (++this.beat % 3 || (!dead.all.length && !this.shown)) return;
+    this.shown = dead.all.length > 0;
+    dead.mark(now);
+    const living = all.filter((c) => c.state.alive).map((c) => c.move);
+    // Whoever is out watches somebody else, so they are sent what any of the living can meet.
+    for (const c of all) if (c.state.connected) c.client.sendBytes("dead", dead.view(now, c.state.alive ? [c.move] : living));
+  }
+  private beat = 0; private shown = false;
 
   /** Everything vehicles do besides being driven: rolling, crashing, burning, running people over. */
   private runVehicles(now: number, ms: number) {
@@ -559,6 +596,16 @@ export class BattleRoom extends Room<{ state: RoomState }> {
           q.move.vx += d.vx * 0.7; q.move.vz += d.vz * 0.7; q.move.vy = 2.5; q.move.grounded = false;
           const dealt = this.hurt(q, ((speed - RUN_OVER) * 8 + 12) * HARM, driver, "crash", d.x, d.z);
           if (driver && dealt) driver.client.send("hit", { dmg: dealt, head: false, killed: !q.state.alive, down: q.move.down, x: q.move.x, y: q.move.y + 1, z: q.move.z });
+        }
+      }
+      if (speed > RUN_OVER && this.dead) {
+        const c = Math.cos(d.yaw), s = Math.sin(d.yaw), driver = this.combatants.get(v.state.s0) ?? null;
+        for (const q of this.dead.all) {
+          const dx = q.x - d.x, dz = q.z - d.z;
+          if (q.hp <= 0 || now < q.slow || Math.abs(q.y - d.y) > 1.3 || Math.abs(dx * c - dz * s) > v.def.half[0] + 0.5 || Math.abs(dx * s + dz * c) > v.def.half[2] + 0.7) continue;
+          const dmg = ((speed - RUN_OVER) * 14 + 40) * HARM, killed = this.dead.hurt(q, dmg, driver, now);
+          driver?.client.send("hit", { dmg: Math.round(dmg), head: false, killed, zombie: true, x: q.x, y: q.y + 1, z: q.z });
+          this.hurtVehicle(v, 4, null);
         }
       }
       v.publish();
@@ -593,7 +640,9 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     const world = (this.room = getWorld(s.map as MapId, s.size as MapSize).fork());
     this.zones = planZones(rng, world.map.radius, (x, z) => world.map.height(x, z) > 1 && world.clear(x, z, 0.6, world.map.height(x, z) + 0.4, world.map.height(x, z) + 1.6));
     this.garage = new Garage(s, world);
-    s.vehicles.clear(); s.doors.clear(); s.broken.clear(); s.smokes.clear(); s.drops.clear();
+    s.vehicles.clear(); s.doors.clear(); s.broken.clear(); s.dark.clear(); s.smokes.clear(); s.drops.clear();
+    this.lamps = hasNight(s as any) ? lampsOf(world.map, getWorld(s.map as MapId, s.size as MapSize)) : []; this.told = this.rumble = 0;
+    this.dead = hasZombies(s as any) ? new Zombies({ world, rng, bite: (c, n, z) => { this.hurt(c, n, null, "zombie", z.x, z.z); }, pound: (i, n) => this.wearDoor(i, n) }) : null;
     this.falling = []; this.suited = false; this.crated.clear();
     this.dropsAt = mode.royale ? planDrops(rng, s.size as MapSize).map((k) => dropSeconds(k, zonePace(s) * TIME_SCALE)) : [];
     this.doorHp.clear(); this.canHp.clear();
@@ -771,6 +820,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
       }
       if (this.phase === "playing") this.runVehicles(now, ms);
       for (const n of this.world.take() ?? []) { if (n.door !== undefined) s.doors.set(String(n.door), DOOR.OPEN); if (n.weak) s.broken.set(String(n.weak), 1); }
+      if (this.phase === "playing" && this.dead) this.runZombies(now, ms);
       if (this.phase === "playing") this.runNades(now, ms);
       if (this.phase === "playing" && this.mode.teams) this.sweepTeams();
       if (this.phase === "playing" && !this.mode.royale) this.runArena(now);
@@ -899,12 +949,14 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     // Vehicles go back to where the shooter saw them, and nobody shoots the one they sit in.
     for (const v of this.garage.all.values()) v.rewind(t);
     world.skip = this.garage.of(c)?.hull ?? null;
+    const dead = (this.dead?.all ?? []).filter((q) => q.hp > 0).map((q) => ({ q, pose: this.dead!.poseAt(q, t) })), felt = new Map<Zombie, { n: number; head: boolean; at: [number, number, number] }>();
+    if (w.ammo) this.dead?.noise(c.move.x, c.move.z, 150, now);
     const cans = [...this.state.loot.entries()].filter(([, l]) => l.kind === "fuelcan");
     const wood = new Map<number, number>(), cars = new Map<Vehicle, number>(), fuel = new Map<string, number>();
     const sum = new Map<Combatant, { body: number; head: number; at: [number, number, number] }>();
     for (const [dx, dy, dz] of pelletDirs(w, m.s, [d[0] / len, d[1] / len, d[2] / len], spread)) {
       let best = world.raycast(o[0], o[1], o[2], dx, dy, dz, w.range);
-      let kind = best < w.range ? 1 : 0, hit: Combatant | null = null, head = false;
+      let kind = best < w.range ? 1 : 0, hit: Combatant | null = null, head = false, corpse: Zombie | null = null;
       const door = world.hitDoor(), car = world.hitMover >= 0 ? this.garage.byHull(world.movers[world.hitMover]) : null;
       for (const { q, pose } of targets) {
         const h = world.hitPlayer(pose, o[0], o[1], o[2], dx, dy, dz);
@@ -915,8 +967,15 @@ export class BattleRoom extends Room<{ state: RoomState }> {
         const cx = l.x - o[0], cy = l.y + 0.22 - o[1], cz = l.z - o[2], along = cx * dx + cy * dy + cz * dz;
         if (along > 0 && along < best && cx * cx + cy * cy + cz * cz - along * along < 0.065) { best = along; kind = 1; hit = null; can = id; }
       }
+      for (const { q, pose } of dead) {
+        const h = hitZombie(pose, o[0], o[1], o[2], dx, dy, dz);
+        if (h && h.t < best) { best = h.t; hit = null; can = ""; corpse = q; head = h.head; kind = 2; }
+      }
+      // A bulb is thin glass: it breaks and the bullet flies on.
+      if (w.ammo) this.lamps.forEach((l, i) => { if (hitLamp(l, o[0], o[1], o[2], dx, dy, dz) < best + 0.4) this.breakLamp(i); });
       const power = damageAt(w, best);
-      if (can) fuel.set(can, (fuel.get(can) ?? 0) + power);
+      if (corpse) { const e = felt.get(corpse) ?? { n: 0, head: false, at: [o[0] + dx * best, o[1] + dy * best, o[2] + dz * best] as [number, number, number] }; e.n += power * (head ? w.headMult : 1); e.head ||= head; felt.set(corpse, e); }
+      else if (can) fuel.set(can, (fuel.get(can) ?? 0) + power);
       else if (!hit && door >= 0) wood.set(door, (wood.get(door) ?? 0) + power);
       else if (!hit && car) cars.set(car, (cars.get(car) ?? 0) + power);
       const at: [number, number, number] = [o[0] + dx * best, o[1] + dy * best, o[2] + dz * best];
@@ -938,10 +997,9 @@ export class BattleRoom extends Room<{ state: RoomState }> {
       const was = q.move.down, dealt = this.hurt(q, e.body, c, w.id, c.move.x, c.move.z, e.head);
       if (dealt) c.client.send("hit", { dmg: dealt, head: e.head > 0, killed: !q.state.alive, down: q.move.down && !was, x: e.at[0], y: e.at[1], z: e.at[2] });
     }
+    for (const [q, e] of felt) if (q.hp > 0) { const killed = this.dead!.hurt(q, e.n, c, now); c.client.send("hit", { dmg: Math.round(e.n), head: e.head, killed, zombie: true, x: e.at[0], y: e.at[1], z: e.at[2] }); }
     for (const [i, n] of wood) {
-      const hp = (this.doorHp.get(i) ?? DOOR_HP) - n;
-      this.doorHp.set(i, hp);
-      if (hp <= 0) this.breakDoor(i);
+      this.wearDoor(i, n);
     }
     for (const [v, n] of cars) if (v.hp > 0) { this.hurtVehicle(v, n, c); c.client.send("hit", { dmg: Math.round(n), head: false, killed: v.hp <= 0, veh: true, x: v.drive.x, y: v.drive.y + 1, z: v.drive.z }); }
     for (const [id, n] of fuel) { const hp = (this.canHp.get(id) ?? CAN_HP) - n; this.canHp.set(id, hp); if (hp <= 0) this.popCan(id, c); }
@@ -952,7 +1010,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     const s = c.state;
     if (by && by !== c && s.safe) return 0;
     if (!s.alive) return 0;
-    if (by || src === "frag" || src === "fuelcan" || src === "vehicle") {
+    if (by || src === "zombie" || src === "frag" || src === "fuelcan" || src === "vehicle") {
       amount = soak(s, amount, head);
       // A piece that is used up falls off.
       if (!s.armor) s.vest = 0;
@@ -960,8 +1018,9 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     } else amount += head;
     const dealt = Math.min(s.hp, Math.max(1, Math.round(amount)));
     s.hp -= dealt; c.hurtAt = this.now;
+    if (src === "zombie" && c.healUntil) { c.healUntil = 0; c.invDirty = true; }
     if (by && by !== c) { by.damage += dealt; if (c.healUntil) { c.healUntil = 0; c.invDirty = true; } }
-    c.client.send("damage", { dmg: dealt, x: fx, z: fz, src: src === "zone" || src === "fall" || src === "bleed" || src === "water" ? src : src in BOOMS ? "boom" : src === "crash" ? "fall" : "gun" });
+    c.client.send("damage", { dmg: dealt, x: fx, z: fz, src: src === "zone" || src === "fall" || src === "bleed" || src === "water" || src === "zombie" ? src : src in BOOMS ? "boom" : src === "crash" ? "fall" : "gun" });
     if (s.hp <= 0) {
       if (this.canGoDown(c)) this.knock(c, by, src, head > 0);
       // Whoever knocked a player down gets the credit, however it ends.
@@ -1125,8 +1184,8 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     s.phase = "lobby"; this.autoDispose = true;
     s.alive = 0;
     s.endAt = 0;
-    s.loot.clear(); s.doors.clear(); s.broken.clear(); s.vehicles.clear(); s.smokes.clear(); s.drops.clear();
-    this.room = null; this.nades = []; this.due = [];
+    s.loot.clear(); s.doors.clear(); s.broken.clear(); s.dark.clear(); s.vehicles.clear(); s.smokes.clear(); s.drops.clear();
+    this.room = null; this.nades = []; this.due = []; this.dead = null; this.lamps = [];
     for (const p of s.players.values()) { p.inMatch = false; p.alive = false; p.ready = false; p.hp = MAX_HP; p.armor = p.helmet = p.vest = p.lid = 0; p.suit = p.lamp = false; p.ride = ""; p.help = 0; p.weapon = "fists"; p.flags = 0; p.backAt = 0; p.safe = false; }
   }
 }

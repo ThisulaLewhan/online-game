@@ -77,12 +77,14 @@ export interface MatchSettings {
   target: number;
   /** players in a team of a royale, one of SQUADS */
   squad: number;
+  /** the dead rise at night; only ever true on a map that has one */
+  zombies: boolean;
 }
 
 export const defaultSettings = (mode: GameModeId): MatchSettings => {
   const m = MODES[mode], map = mapsOf(mode)[0];
   const size = sizesOf(map).at(-1)!;
-  return { map, size, mode, duration: size === "XL" ? 30 : m.duration, target: m.target, squad: 4 };
+  return { map, size, mode, duration: size === "XL" ? 30 : m.duration, target: m.target, squad: 4, zombies: false };
 };
 
 /** Applies a request from the network to valid settings. Anything malformed or not allowed in the mode is ignored. */
@@ -102,6 +104,8 @@ export function mergeSettings(cur: MatchSettings, raw: unknown): MatchSettings {
   if (sizes.includes(o.size as MapSize)) s.size = o.size as MapSize; else if (!sizes.includes(s.size)) s.size = sizes.at(-1)!;
   // The extra large map brings its half hour along, and takes it away again.
   if (MODES[s.mode].royale && s.size !== was) { if (s.size === "XL") s.duration = 30; else if (!durationsOf(s.mode, s.size).includes(s.duration)) s.duration = MODES[s.mode].duration; }
+  if (typeof o.zombies === "boolean") s.zombies = o.zombies;
+  if (!MODES[s.mode].royale || s.size !== "XL") s.zombies = false;
   const m = MODES[s.mode], one = (list: readonly number[], v: unknown): v is number => list.includes(v as number);
   if (one(SQUADS, o.squad)) s.squad = o.squad;
   if (one(durationsOf(s.mode, s.size), o.duration)) s.duration = o.duration;

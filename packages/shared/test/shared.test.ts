@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  clockText, dayAt, hasNight,
+  hasZombies, packZombies, unpackZombies, hitZombie, hitLamp, Z, clockText, dayAt, DARK, PALE, hasNight,
   ARENA_IDS, MAX_PLAYERS, TEAM_NAMES, ISLE_SHIFT, royaleMaps, type Box, type MapId, sizesOf, SQUADS, mapsOf, rulesOf, BREATH_S, DROWN_DPS, GRID, SWIM_DEPTH, WATER_LEVEL, layoutOf, submerged, type MapSize, DOOR, THROWS, VEHICLES, VEHICLE_IDS, blastAt, canReach, driveSpeed, driveStep, exposure, nadeStep, newDrive, newHull, seatAt, setHull, smoked, throwFrom,
   DIAL, SIGHTS, dialZoom, nextMark, turnDial, zoomFov, BTN, GUNS, MODE, MODES, World, allowedGuns, damageAt, defaultSettings, mergeSettings, ZONE_SECONDS, ZONE_STAGES, zonePace, buildMap, planFlight, flightAt, spreadFor, heatNow, heatUp, recoilOf, nextTeam, seatTeam, teamGap, makeRng, newMoveState, type MoveState, pelletDirs, planZones, rayPlayer, MAPS, MAP_IDS, MAX_HP, getWorld, heightOf, stanceOf, FLAG, CROUCH_HEIGHT, WEAPONS, zoneAt, PLAYER_RADIUS, inRock, rayRock,
 } from "../src";
@@ -799,12 +799,16 @@ describe("time of day", () => {
     for (const size of ["S", "L"] as const) expect(hasNight({ mode: "classic", size })).toBe(false);
     expect(hasNight({ mode: "survival", size: "S" })).toBe(false);
   });
-  it("runs from noon through one night into a bright morning", () => {
-    const a = dayAt(0), b = dayAt(0.53), c = dayAt(1);
-    expect(a).toMatchObject({ hour: 12, night: 0, sun: 1, sunlight: 1, moonlight: 0, lamps: 0 });
-    expect(b.night).toBeGreaterThan(0.98); expect(b.lamps).toBe(1); expect(b.sunlight).toBe(0); expect(b.moonlight).toBe(1);
-    expect(c).toMatchObject({ night: 0, sunlight: 1, moonlight: 0, lamps: 0 }); expect(clockText(c.hour)).toBe("9:00 AM"); expect(clockText(a.hour)).toBe("12:00 PM"); expect(clockText(0)).toBe("12:00 AM");
+  it("runs from 2 PM through one night into a bright morning", () => {
+    const a = dayAt(0), c = dayAt(1);
+    expect(a).toMatchObject({ hour: 14, night: 0, sun: 1, sunlight: 1, moonlight: 0, lamps: 0 });
+    expect(c).toMatchObject({ night: 0, sunlight: 1, moonlight: 0, lamps: 0 }); expect(clockText(c.hour)).toBe("11:00 AM"); expect(clockText(a.hour)).toBe("2:00 PM"); expect(clockText(0)).toBe("12:00 AM");
     expect(dayAt(-1)).toEqual(a); expect(dayAt(2)).toEqual(c);
+  });
+  it("is equally dark all the way from 8 PM to 4 AM", () => {
+    expect(clockText(dayAt(DARK + 1e-6).hour)).toBe("8:00 PM"); expect(clockText(dayAt(PALE + 1e-6).hour)).toBe("4:00 AM");
+    for (let i = 0; i <= 50; i++) expect(dayAt(DARK + (PALE - DARK) * i / 50)).toMatchObject({ night: 1, sunlight: 0, lamps: 1 });
+    expect(dayAt(DARK - 0.03).night).toBeLessThan(1); expect(dayAt(PALE + 0.03).night).toBeLessThan(1);
   });
   it("changes too slowly to notice, and never has sun and moon at once", () => {
     // seconds of a match of 30 minutes
@@ -816,7 +820,30 @@ describe("time of day", () => {
       if (d.night > 0.8) dark++;
       was = d;
     }
-    // about six to ten minutes of real night
-    expect(dark).toBeGreaterThan(360); expect(dark).toBeLessThan(600);
+    // eight of the 21 hours are full night, and dusk and dawn add a little
+    expect(dark).toBeGreaterThan(686); expect(dark).toBeLessThan(900);
+  });
+});
+
+describe("zombies and lamps", () => {
+  it("can only be switched on where there is a night", () => {
+    const d = defaultSettings("classic"); expect(d.zombies).toBe(false);
+    const on = mergeSettings(d, { size: "XL", zombies: true }); expect(on.zombies).toBe(true); expect(hasZombies(on)).toBe(true);
+    expect(mergeSettings(on, { duration: 20 }).zombies).toBe(true); expect(mergeSettings(on, { size: "S" }).zombies).toBe(false); expect(mergeSettings(on, { mode: "tdm" }).zombies).toBe(false);
+    expect(mergeSettings(d, { size: "L", zombies: true }).zombies).toBe(false); expect(mergeSettings(on, { zombies: 1 }).zombies).toBe(true);
+  });
+  it("travel in ten bytes each without losing their place", () => {
+    const list = [{ id: 7, x: -812.34, y: 41.2, z: 903.7, yaw: 1.2, s: Z.RUN }, { id: 60001, x: 0, y: -0.4, z: 1400, yaw: 6.1, s: Z.DEAD }], b = packZombies(1234567.5, list), out = unpackZombies(b);
+    expect(b.byteLength).toBe(28); expect(out.time).toBe(1234567.5);
+    out.list.forEach((z, i) => { expect(z.id).toBe(list[i].id); expect(z.s).toBe(list[i].s); for (const k of ["x", "y", "z", "yaw"] as const) expect(Math.abs(z[k] - list[i][k])).toBeLessThan(0.03); });
+  });
+  it("are hit where they are drawn", () => {
+    const p = { x: 0, y: 0, z: 0, yaw: 0 };
+    expect(hitZombie(p, 0, 1, -10, 0, 0, 1)).toMatchObject({ head: false }); expect(hitZombie(p, 0, 1.5, -10, 0, 0, 1)).toMatchObject({ head: true });
+    expect(hitZombie(p, 1, 1, -10, 0, 0, 1)).toBeNull(); expect(hitZombie(p, 0, 1, -10, 0, 0, -1)).toBeNull();
+  });
+  it("lamps are hit like small things", () => {
+    const l = { x: 0, y: 3, z: 0, at: 0, street: false };
+    expect(hitLamp(l, 0, 3, -5, 0, 0, 1)).toBeCloseTo(5); expect(hitLamp(l, 0.5, 3, -5, 0, 0, 1)).toBe(Infinity); expect(hitLamp(l, 0, 3, 5, 0, 0, 1)).toBe(Infinity);
   });
 });
