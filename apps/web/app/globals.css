@@ -54,10 +54,13 @@ button:disabled { cursor: not-allowed; }
 .hit-pop { animation: hit-pop 260ms ease-out forwards; }
 @keyframes taken-in { from { opacity: 0; transform: translateY(18px); } }
 .taken-in { animation: taken-in 220ms cubic-bezier(0.2, 0.8, 0.3, 1); }
+/* as long as FEED_MS in stores/game.ts */
+@keyframes feed-row { 0% { opacity: 0; transform: translateX(60px); } 4%, 92% { opacity: 1; transform: none; } to { opacity: 0; } }
+.feed-row { animation: feed-row 6s ease-out forwards; }
 .scope { opacity: 0; transform: scale(1.12); transition: opacity 70ms linear, transform 90ms ease-out; }
 .scope[data-on="true"] { opacity: 1; transform: none; transition: opacity 90ms linear, transform 160ms cubic-bezier(0.2, 0.8, 0.3, 1); }
 @keyframes fade-out { 0%, 70% { opacity: 1; } to { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .slide-in, .taken-in { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .slide-in, .taken-in, .feed-row { animation: none; } }
 
 /* Phones and tablets. `short` is a phone held sideways. */
 :root { --sl: env(safe-area-inset-left, 0px); --sr: env(safe-area-inset-right, 0px); --st: env(safe-area-inset-top, 0px); --sb: env(safe-area-inset-bottom, 0px); --lift: calc(var(--sb) * 0.6); --bar: clamp(232px, calc(100vw - var(--sl) - var(--sr) - 470px), 308px); }

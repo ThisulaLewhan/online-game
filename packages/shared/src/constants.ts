@@ -21,7 +21,7 @@ export const REJOIN_MS = 5 * 60000;
 export const ALONE_MS = 2 * 60000;
 
 /** Bumped whenever client and server must be deployed together. */
-export const PROTOCOL = 18;
+export const PROTOCOL = 19;
 
 export const MAX_HP = 250;
 /**
@@ -65,12 +65,21 @@ export const LOADOUT_MS = 20000;
 export const READY_MS = 3000;
 
 export const SPAWN_SAFE_MS = 2500;
+/** Characters to choose from, each as a man and as a woman. They differ in clothes, skin and hair and in nothing else. */
+export const LOOKS = 10;
+export const goodLook = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) < LOOKS;
+
 /** Hold the zone: size of the spot, and how many points it gives before the next spot opens. */
 export const HOLD_RADIUS = 8;
 export const HOLD_WORTH = 25;
 /** How often an arena's loot spots are filled again, and how long dropped guns lie around. */
 export const RESTOCK_MS = 30000;
 export const DROPPED_MS = 25000;
+/** Snipers only: bullets somebody has for the Kar98k at most, loaded ones included, and what the one AWM of the match comes with. */
+export const SNIPER_ROUNDS = 30;
+export const AWM_ROUNDS = 20;
+/** The bullets of the fallen lie around longer there, since the one who earned them is far away. */
+export const SNIPER_DROPPED_MS = 60000;
 /** How long a player may keep the host from starting while their browser builds the map. */
 export const LOAD_GRACE_MS = 20000;
 /** Backstop for matches without a timer. */

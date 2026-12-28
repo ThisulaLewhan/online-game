@@ -23,7 +23,7 @@ export const Z_LAG_MS = 70;
 export const Z_BREAK = 6;
 
 /** Metres from which they hear things. Steps are in `stepNoise`. */
-export const Z_HEAR = { stone: 45, shot: 150, engine: 220, blast: 320, crate: 260, alarm: 180 };
+export const Z_HEAR = { stone: 45, shot: 100, engine: 220, blast: 320, crate: 260, alarm: 180 };
 /** How far the steps of somebody on foot are heard: running, walking upright, and walking slowly while aiming or healing. Nothing of somebody who crouches or lies. */
 export const stepNoise = (m: { vx: number; vz: number; stance: number }) => { const v = Math.hypot(m.vx, m.vz); return m.stance > 0.5 || v < 0.6 ? 0 : v > 5 ? 40 : v > 3 ? 18 : 8; };
 /** How long it takes to kill one from behind without a sound, and from how close. */

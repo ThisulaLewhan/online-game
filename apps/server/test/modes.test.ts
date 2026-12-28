@@ -1,6 +1,6 @@
 import type { ChildProcess } from "node:child_process";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { LADDER, RESPAWN_S, WEAPONS, type MatchSettings, type WeaponId } from "@dropzone/shared";
+import { LADDER, RESPAWN_S, WEAPONS, mapsOf, type MatchSettings, type WeaponId } from "@dropzone/shared";
 import { Bot, sleep, startServer, until } from "./harness";
 
 const REAL = "http://localhost:2604", FAST = "http://localhost:2605";
@@ -53,11 +53,13 @@ it.concurrent("only the host changes settings, and only to valid values", async 
 }, 15000);
 
 it.concurrent("survival: everyone for themselves, back after four seconds until someone reaches the target, then replays", async () => {
-  const all = await start(3, { mode: "survival", target: 5 }), guns = new Set<string>();
-  const r = await fight(all, () => { for (const b of all) if (b.inv?.slots[0]) guns.add(b.inv.slots[0].w); });
+  const all = await start(3, { mode: "survival", target: 5 }), guns = new Set<string>(); all[1].room.send("kit", ["ak", "magnum"]);
+  // Nothing is left to chance: everybody has the guns they chose, and none lie around except where somebody fell.
+  expect([...all[0].state.loot.values()].some((l: any) => l.kind in WEAPONS)).toBe(false);
+  const r = await fight(all, () => { for (const b of all) if (b.inv?.slots[0] && b.me.alive) guns.add(b.inv.slots[0].w); });
   expect(r).toMatchObject({ mode: "survival", why: "score", goal: 5 });
   expect(r.rows[0]).toMatchObject({ id: r.winnerId, score: 5, kills: 5, place: 1 });
-  expect(all.reduce((a, b) => a + b.spawns.length, 0)).toBeGreaterThan(0); expect(guns.size).toBeGreaterThan(2);
+  expect(all.reduce((a, b) => a + b.spawns.length, 0)).toBeGreaterThan(0); expect([...guns].sort()).toEqual(["ak", "rifle"]);
   expect(all[0].kills.every((k) => k.back === RESPAWN_S * 1000)).toBe(true);
   await until(() => all[0].state.phase === "lobby", 12000, "reset");
   all.slice(1).forEach((b) => b.room.send("ready", true));
@@ -144,11 +146,55 @@ it.concurrent("gun game in teams: the first player to finish the list wins for t
   await leave(all);
 }, 200000);
 
+it.concurrent("snipers only: a Kar98k, 30 bullets and light armour each, bullets of the fallen, and one AWM with 20", async () => {
+  for (const map of ["range", "town"] as const) {
+    const [a, b] = await start(2, { mode: "sniper", map }), loot = (kind: string): any[] => [...a.state.loot.values()].filter((l: any) => l.kind === kind);
+    const kit = () => { for (const p of [a, b]) { expect(p.inv!.slots).toEqual([{ w: "scout", mag: 5 }, null]); expect(p.inv!.ammo).toEqual({ ammo556: 0, ammo762: 25, ammo9: 0, ammo50: 0, shells: 0 }); expect([p.me.vest, p.me.lid, p.me.armor, p.me.helmet]).toEqual([1, 1, 60, 40]); } };
+    kit();
+    const [awm] = loot("sniper"); expect(loot("sniper")).toHaveLength(1); expect(awm.n).toBe(20); expect(Math.hypot(awm.x, awm.z)).toBeLessThan(12);
+    // It is taken by walking over it, and its bullets stay apart from the others.
+    const at = [awm.x, awm.y, awm.z]; a.test({ at }); await until(() => a.inv!.slots[1]);
+    expect(a.inv!.slots[1]).toEqual({ w: "sniper", mag: 5, own: 15 }); expect(a.inv!.ammo.ammo762).toBe(25); await until(() => !loot("sniper").length);
+    a.test({ inv: { active: 1, slots: [{ w: "scout", mag: 2 }, { w: "sniper", mag: 1, own: 3 }], ammo: { ...a.inv!.ammo, ammo762: 10 } } }); await until(() => a.inv!.active === 1); a.room.send("reload");
+    await until(() => a.inv!.slots[1]!.mag === 4, 6000, "a reload"); expect(a.inv!.slots[1]).toEqual({ w: "sniper", mag: 4, own: 0 }); expect(a.inv!.ammo.ammo762).toBe(10);
+    // The guns stay with their owner.
+    a.room.send("drop", "slot0"); a.room.send("drop", "slot1"); await sleep(200); expect(a.inv!.slots.every(Boolean)).toBe(true);
+    // Bullets on the ground fill up to 30 and not one more.
+    a.test({ loot: ["ammo762", 30, ...at] }); await until(() => a.inv!.ammo.ammo762 > 10); expect(a.inv!.ammo.ammo762).toBe(28); await until(() => loot("ammo762")[0]?.n === 12);
+    // Its owner falls: the AWM and what was left lie there, and they come back with the first kit.
+    const lost = () => loot("ammo762").some((l) => l.n === 30);
+    b.test({ at: [at[0], at[1] + 0.05, at[2] + 0.9] }); a.test({ state: { hp: 1, safe: false } }); await sleep(300);
+    a.test({ at: [at[0], at[1] + 60, at[2]] }); await until(() => !a.me.alive, 9000, "a fall");
+    // b stands beside it and is full, so only the AWM is taken.
+    await until(() => b.inv!.slots[1] || loot("sniper").length, 3000, "the AWM"); expect(lost()).toBe(true);
+    await until(() => a.me.alive, 7000); await sleep(200); expect(a.inv!.slots).toEqual([{ w: "scout", mag: 5 }, null]); expect(a.inv!.ammo.ammo762).toBe(25); expect(a.me.lid).toBe(1);
+    expect(loot("sniper").length + (b.inv!.slots[1] ? 1 : 0)).toBe(1);
+    await leave([a, b]);
+  }
+}, 120000);
+it.concurrent("health comes back by itself in an arena, but with snipers only it takes a med kit", async () => {
+  const [[a], [b]] = await Promise.all([start(1, { mode: "sniper" }), start(1, { mode: "survival" })]);
+  for (const p of [a, b]) p.test({ state: { hp: 100 } });
+  await until(() => b.me.hp > 120, 12000, "health in survival"); await sleep(1500); expect(a.me.hp).toBe(100);
+  a.test({ inv: { medkits: 1 } }); a.room.send("heal"); await until(() => a.me.hp === 250, 7000, "a med kit");
+  await leave([a]); await leave([b]);
+}, 60000);
+it.concurrent("snipers only: med kits lie inside houses on every map, and come back when they are taken", async () => {
+  await Promise.all(mapsOf("sniper").map(async (map) => {
+    const [a] = await start(1, { mode: "sniper", map }), w = a.world, kits = () => ([...a.state.loot.entries()] as [string, any][]).filter(([, l]) => l.kind === "medkit"), full = kits().length;
+    const inside = () => kits().every(([, l]) => w.raycast(l.x, l.y + 1.3, l.z, 0, 1, 0, 14) < 14);
+    expect(full, map).toBeGreaterThanOrEqual(4); expect(inside(), map).toBe(true);
+    const [id, first] = kits()[0]; a.test({ at: [first.x, first.y, first.z] }); await until(() => !a.state.loot.has(id), 4000, `a kit on ${map}`); expect(a.inv!.medkits).toBeGreaterThan(0);
+    const left = kits().length; a.test({ at: [w.map.spawns![0].x, w.map.spawns![0].y, w.map.spawns![0].z] });
+    await until(() => kits().length > left && kits().length >= full, 35000, `new kits on ${map}`); expect(inside(), map).toBe(true);
+    await leave([a]);
+  }));
+}, 90000);
 it.concurrent("snipers only: nobody ever holds anything else", async () => {
   const all = await start(3, { mode: "sniper", target: 5 }), seen = new Set<WeaponId>();
   const r = await fight(all, () => { for (const p of all[0].state.players.values()) seen.add(p.weapon); });
   expect([...seen].every((w) => WEAPONS[w].cls === "sniper")).toBe(true);
-  expect([...all[0].state.loot.values()].every((l: any) => l.kind === "medkit" || l.kind === "smoke")).toBe(true);
+  expect([...all[0].state.loot.values()].every((l: any) => ["medkit", "smoke", "ammo762", "sniper"].includes(l.kind))).toBe(true);
   expect(r.rows[0].score).toBe(5);
   await leave(all);
 }, 200000);

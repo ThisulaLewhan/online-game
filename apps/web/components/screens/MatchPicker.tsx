@@ -74,7 +74,7 @@ function Rule<T extends string | number>({ label, value, options, onChange }: { 
 
 type Tab = "mode" | "map";
 /** Every mode in a few words, under its name. */
-const NOTES: Record<GameModeId, string> = { classic: "Last team standing", tdm: "Choose your guns", hold: "Keep the marked spot", gungame: "A new gun for every kill", sniper: "Sniper rifles only", survival: "A new gun every life" };
+const NOTES: Record<GameModeId, string> = { classic: "Last team standing", tdm: "Choose your guns", hold: "Keep the marked spot", gungame: "A new gun for every kill", sniper: "Kar98k, one AWM", survival: "Most kills in the time" };
 const num = (list: readonly number[], none = "None") => list.map((id) => ({ id, name: id ? String(id) : none }));
 
 /** Mode with its rules, and map, on a screen of their own. Nothing changes for the room until it is confirmed. */

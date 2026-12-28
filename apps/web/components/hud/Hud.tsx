@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Vector3 } from "three";
-import { AMMO, ARMOR_VALUE, BREATH_S, DOWN_HP, MAX_CANS, MAX_FLARES, MAX_FRAGS, MAX_HP, MAX_MEDKITS, MAX_SMOKES, MAX_STONES, REJOIN_MS, hasZombies, mayDrop, rulesOf, isAmmo, lootLabel, shown, WEAPONS, type DropWhat, type InvMsg, type KillMsg } from "@dropzone/shared";
+import { AMMO, ARMOR_VALUE, BREATH_S, DOWN_HP, MAX_CANS, MAX_FLARES, MAX_FRAGS, MAX_HP, MAX_MEDKITS, MAX_SMOKES, MAX_STONES, REJOIN_MS, carryMax, spareOf, hasZombies, mayDrop, rulesOf, isAmmo, lootLabel, shown, WEAPONS, type DropWhat, type InvMsg, type KillMsg } from "@dropzone/shared";
 import { eye } from "@/game/systems/glass";
 import { BAG, BAG_KEYS, input } from "@/game/systems/input";
 import { numberOf } from "@/game/systems/pins";
@@ -274,10 +274,10 @@ function Bag({ inv, hud, touch }: { inv: InvMsg; hud: HudState; touch: boolean }
   const can = !hud.ride;
   const count: Partial<Record<DropWhat, number>> = { medkit: inv.medkits, frag: inv.frags, smoke: inv.smokes, fuelcan: inv.cans, flare: inv.flares, stone: inv.stones };
   const rows = BAG.map((what, i) => {
-    if (what === "slot0" || what === "slot1") { const s = inv.slots[what === "slot0" ? 0 : 1]; return s && s.w !== "fists" ? { what, i, pic: s.w as string, name: WEAPONS[s.w].name, n: `${s.mag} loaded` } : null; }
+    if (what === "slot0" || what === "slot1") { const s = inv.slots[what === "slot0" ? 0 : 1]; return s && s.w !== "fists" ? { what, i, pic: s.w as string, name: WEAPONS[s.w].name, n: s.own === undefined ? `${s.mag} loaded` : `${s.mag} loaded, ${s.own} more` } : null; }
     if (what === "vest" || what === "helmet") { const v = what === "vest" ? hud.armor : hud.helmet, lv = what === "vest" ? hud.vestLevel : hud.lidLevel; return v > 0 && lv ? { what, i, pic: `${what}${lv}`, name: lootLabel(`${what}${lv}`), n: `${v} left` } : null; }
     if (what === "ghillie") return hud.suit ? { what, i, pic: what as string, name: lootLabel(what), n: "worn" } : null;
-    if (isAmmo(what)) return inv.ammo[what] > 0 ? { what, i, pic: what as string, name: touch ? AMMO[what].name : `${AMMO[what].name} bullets`.replace("gauge bullets", "gauge shells"), n: `${inv.ammo[what]} of ${AMMO[what].max}` } : null;
+    if (isAmmo(what)) return inv.ammo[what] > 0 ? { what, i, pic: what as string, name: touch ? AMMO[what].name : `${AMMO[what].name} bullets`.replace("gauge bullets", "gauge shells"), n: `${inv.ammo[what]} of ${carryMax(hud.mode, inv, what)}` } : null;
     return count[what] ? { what, i, pic: what as string, name: BAG_NAME[what]!, n: `${count[what]} of ${BAG_MAX[what]}` } : null;
   }).filter((r) => r !== null);
   return (
@@ -341,10 +341,10 @@ function Weapons({ inv, held, riding }: { inv: InvMsg; held: Held | null; riding
           <div key={i} className={`flex-1 px-3 py-1 ${on ? "border-b-2 border-ember bg-ink/75" : "border-b-2 border-transparent bg-ink/45 text-ash"}`}>
             <p className="flex justify-between text-base font-medium"><span className="truncate">{w?.name ?? "Empty"}</span><span className="text-ash">{i + 1}</span></p>
             <div className="flex h-8 items-center justify-between">
-              <p className="whitespace-nowrap text-3xl font-bold leading-8 tabular-nums" data-testid={on ? "mag" : undefined}>{w?.ammo ? <>{session.mags[i]}<span className="text-xl font-medium text-ash"> / {inv.ammo[w.ammo]}</span></> : ""}</p>
+              <p className="whitespace-nowrap text-3xl font-bold leading-8 tabular-nums" data-testid={on ? "mag" : undefined}>{w?.ammo ? <>{session.mags[i]}<span className="text-xl font-medium text-ash"> / {spareOf(inv, i)}</span></> : ""}</p>
               {w && w.id !== "fists" && <ItemImage kind={w.id} className={`h-8 w-14 min-w-0 ${on ? "" : "opacity-60"}`} />}
             </div>
-            {w?.ammo && <p className={`truncate text-sm leading-tight ${inv.ammo[w.ammo] ? "text-ash" : "text-ember"}`} data-testid={on ? "calibre" : undefined}>{AMMO[w.ammo].name}{inv.ammo[w.ammo] ? " bullets" : " bullets, none left"}</p>}
+            {w?.ammo && <p className={`truncate text-sm leading-tight ${spareOf(inv, i) ? "text-ash" : "text-ember"}`} data-testid={on ? "calibre" : undefined}>{s?.own === undefined ? AMMO[w.ammo].name : "Its own"}{spareOf(inv, i) ? " bullets" : " bullets, none left"}</p>}
           </div>
         );
       })}
@@ -444,17 +444,31 @@ function Hurt() {
   );
 }
 
+/** Who killed whom and with what, for everybody in the match. Each line comes in from the side and leaves after a few seconds. */
 function KillFeed() {
   const feed = useGame((s) => s.feed);
   const me = useGame((s) => s.me);
   const line = (f: Feed) => f.down ? (f.killer ? null : "was knocked down") : f.weapon === "zone" ? "died outside the zone" : f.weapon === "fall" ? "fell" : f.weapon === "left" ? "left the match" : f.weapon === "bleed" ? "bled out" : f.weapon === "water" ? "drowned" : f.weapon === "zombie" && !f.killer ? "was killed by zombies" : f.killer ? null : f.weapon === "crash" ? "crashed" : `was caught by ${causeName(f.weapon)}`;
+  const cause = (f: Feed) => f.weapon === "crash" ? "ran over" : f.weapon in WEAPONS ? WEAPONS[f.weapon as "rifle"].name : f.weapon === "frag" ? "frag grenade" : f.weapon === "fuelcan" ? "fuel can" : "vehicle";
+  const pictured = (f: Feed) => f.weapon !== "fists" && (f.weapon in WEAPONS || f.weapon === "frag" || f.weapon === "fuelcan");
   return (
-    <ul className="flex flex-col items-end gap-1" aria-live="polite">
-      {feed.map((f) => (
-        <li key={f.key} className={`px-3 py-0.5 text-lg font-medium touch:px-2 touch:py-0 touch:text-sm ${f.killerId === me || f.victimId === me ? "bg-ember/85 text-ink [text-shadow:none]" : "bg-ink/60"}`}>
-          {f.killer && !line(f) ? <><b>{f.killer}</b> <span className="opacity-75">{f.down ? "knocked down" : f.weapon === "crash" ? "ran over" : f.weapon in WEAPONS ? WEAPONS[f.weapon as "rifle"].name : f.weapon === "frag" ? "frag grenade" : f.weapon === "fuelcan" ? "fuel can" : "vehicle"}{f.head && !f.down ? " headshot" : ""}</span> <b>{f.victim}</b></> : <><b>{f.victim}</b> {line(f)}</>}
-        </li>
-      ))}
+    <ul className="flex flex-col items-end gap-1" aria-live="polite" data-testid="feed">
+      {feed.map((f) => {
+        const mine = f.killerId === me || f.victimId === me, text = line(f);
+        return (
+          <li key={f.key} className={`feed-row flex h-9 items-center gap-2.5 border-r-4 px-3 text-xl font-medium leading-none touch:h-7 touch:gap-2 touch:border-r-[3px] touch:px-2 touch:text-base ${mine ? "border-ember bg-ink/90" : "border-transparent bg-ink/70"}`}>
+            {f.killer && !text ? (
+              <>
+                <b className={`max-w-40 truncate leading-tight touch:max-w-24 ${f.killerId === me ? "text-ember" : ""}`}>{f.killer}</b>
+                {pictured(f) ? <><ItemImage kind={f.weapon} className={`brightness-[1.9] contrast-[.9] ${f.weapon in WEAPONS ? "h-9 w-16 !object-cover touch:h-7 touch:w-12" : "size-7 touch:size-6"}`} /><span className="sr-only">{f.down ? "knocked down" : "killed"}, {cause(f)}</span></> : <span className="text-ash">{cause(f)}</span>}
+                {f.head && !f.down && <svg viewBox="0 0 20 20" className="size-5 shrink-0 fill-none stroke-ember touch:size-4" strokeWidth="2" role="img" aria-label="headshot"><circle cx="10" cy="10" r="6" /><circle cx="10" cy="10" r="2" className="fill-ember" /><path d="M10 1v4M10 15v4M1 10h4M15 10h4" /></svg>}
+                {f.down && <span className="text-ash" aria-hidden>knocked</span>}
+                <b className={`max-w-40 truncate leading-tight touch:max-w-24 ${f.victimId === me ? "text-ember" : ""}`}>{f.victim}</b>
+              </>
+            ) : <><b className={`max-w-40 truncate leading-tight touch:max-w-24 ${f.victimId === me ? "text-ember" : ""}`}>{f.victim}</b><span>{text}</span></>}
+          </li>
+        );
+      })}
     </ul>
   );
 }

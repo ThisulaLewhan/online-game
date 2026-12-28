@@ -109,7 +109,7 @@ describe("the dead", () => {
     for (const f of list.filter((_, n) => n % Math.ceil(list.length / 12) === 0)) for (const n of [Z_BREAK - 1, Z_BREAK]) {
       const s = stage(n), [ix, iz] = f.at(-2.4), who = person(ix, f.d.y, iz, 2);
       for (let k = 0; k < n; k++) s.z.rise(f.d.x + f.nx * (3 + (k % 3)) + f.nz * (Math.floor(k / 3) - 0.5), f.d.z + f.nz * (3 + (k % 3)) - f.nx * (Math.floor(k / 3) - 0.5), 0, undefined, true);
-      s.run(25, [who]);
+      s.run(40, [who]);
       if (n < Z_BREAK) { expect(s.world.doors[f.i], `door ${f.i}`).toBe(DOOR.SHUT); expect(s.hp.size).toBe(0); }
       else { tried++; if (s.world.doors[f.i] === DOOR.GONE && s.bites.length) through++; else console.error(`shut out: ${f.d.x.toFixed(0)} ${f.d.y.toFixed(1)} ${f.d.z.toFixed(0)}, ${base.map.pois.find((p) => p.big && Math.hypot(p.x - f.d.x, p.z - f.d.z) < p.r)?.name}, door ${s.world.doors[f.i]}, ${s.z.all.map((q) => `${(q.x - f.d.x).toFixed(1)} ${(q.z - f.d.z).toFixed(1)} s${q.s}`).join("; ")}`); }
     }

@@ -1,4 +1,4 @@
-import { AMMO, ARMOR_VALUE, BOOMS, CAN_FUEL, FLARE_BURN_MS, HEAL_AMOUNT, HEAL_MS, MAX_CANS, MAX_FLARES, MAX_FRAGS, MAX_MEDKITS, MAX_SMOKES, MAX_STONES, SMOKE_MS, WEAPONS, isAmmo, isHelmet, isRare, isWeapon, lootLabel, shown, type InvMsg } from "@dropzone/shared";
+import { AMMO, ARMOR_VALUE, BOOMS, CAN_FUEL, FLARE_BURN_MS, HEAL_AMOUNT, HEAL_MS, MAX_CANS, MAX_FLARES, MAX_FRAGS, MAX_MEDKITS, MAX_SMOKES, MAX_STONES, SMOKE_MS, WEAPONS, carryMax, isAmmo, isHelmet, isRare, isWeapon, lootLabel, shown, type InvMsg } from "@dropzone/shared";
 import { useGame } from "@/stores/game";
 
 /** Pictures of the real in-game models, made by scripts/render-previews.mjs. */
@@ -8,18 +8,18 @@ export function ItemImage({ kind, className = "" }: { kind: string; className?: 
 }
 
 /** What someone needs to decide whether to take an item. */
-export function itemInfo(kind: string, n: number, inv: InvMsg | null, worn: { armor: number; helmet: number; suit: boolean }): { facts: string; note: string } {
+export function itemInfo(kind: string, n: number, inv: InvMsg | null, worn: { armor: number; helmet: number; suit: boolean }, mode: string): { facts: string; note: string } {
   if (isWeapon(kind)) {
-    const w = WEAPONS[kind], full = inv && inv.slots[0] && inv.slots[1], old = inv?.slots[inv.active];
+    const w = WEAPONS[kind], loaded = n > w.mag ? `${w.mag}/${w.mag} loaded, ${n - w.mag} more with it` : `${n}/${w.mag} loaded`, full = inv && inv.slots[0] && inv.slots[1], old = inv?.slots[inv.active];
     const dmg = w.pellets > 1 ? `${w.pellets} x ${shown(w.damage)}` : String(shown(w.damage));
     return {
       facts: `${dmg} damage, ${Math.round(60000 / w.interval)} rounds a minute`,
-      note: full && old ? `${n}/${w.mag} loaded. Replaces ${WEAPONS[old.w].name}` : `${n}/${w.mag} loaded${w.ammo ? `, uses ${AMMO[w.ammo].name}` : ""}`,
+      note: full && old ? `${loaded}. Replaces ${WEAPONS[old.w].name}` : `${loaded}${w.ammo && n <= w.mag ? `, uses ${AMMO[w.ammo].name}` : ""}`,
     };
   }
   if (isAmmo(kind)) {
     const users = Object.values(WEAPONS).filter((w) => w.ammo === kind), mine = inv?.slots.find((s) => s && WEAPONS[s.w].ammo === kind);
-    return { facts: `${n} rounds. You carry ${inv?.ammo[kind] ?? 0} of ${AMMO[kind].max}`, note: mine ? `Fits your ${WEAPONS[mine.w].name}` : `Fits ${users.slice(0, 2).map((w) => w.name).join(" and ")}` };
+    return { facts: `${n} rounds. You carry ${inv?.ammo[kind] ?? 0} of ${inv ? carryMax(mode, inv, kind) : AMMO[kind].max}`, note: mine ? `Fits your ${WEAPONS[mine.w].name}` : `Fits ${users.slice(0, 2).map((w) => w.name).join(" and ")}` };
   }
   if (kind === "medkit") return { facts: `Restores ${shown(HEAL_AMOUNT)} health in ${HEAL_MS / 1000} seconds`, note: `You carry ${inv?.medkits ?? 0} of ${MAX_MEDKITS}` };
   if (kind === "frag") return { facts: `Up to ${shown(BOOMS.frag.dmg)} damage within ${BOOMS.frag.r} m`, note: `You carry ${inv?.frags ?? 0} of ${MAX_FRAGS}` };
@@ -33,9 +33,9 @@ export function itemInfo(kind: string, n: number, inv: InvMsg | null, worn: { ar
 }
 
 export function PickupCard({ touch }: { touch?: boolean }) {
-  const loot = useGame((s) => s.hud.loot), inv = useGame((s) => s.inv), armor = useGame((s) => s.hud.armor), helmet = useGame((s) => s.hud.helmet), suit = useGame((s) => s.hud.suit);
+  const loot = useGame((s) => s.hud.loot), mode = useGame((s) => s.hud.mode), inv = useGame((s) => s.inv), armor = useGame((s) => s.hud.armor), helmet = useGame((s) => s.hud.helmet), suit = useGame((s) => s.hud.suit);
   if (!loot) return null;
-  const { facts, note } = itemInfo(loot.kind, loot.n, inv, { armor, helmet, suit });
+  const { facts, note } = itemInfo(loot.kind, loot.n, inv, { armor, helmet, suit }, mode);
   return (
     <>
       {!touch && <kbd className="flex w-10 shrink-0 items-center justify-center self-stretch bg-bone text-2xl font-bold text-ink [text-shadow:none]">E</kbd>}

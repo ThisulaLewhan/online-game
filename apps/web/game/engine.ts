@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import {
+import { spareOf,
   BREATH_S, BTN, CRATE, FLARE_REACH, crateY, flareAt, DOOR, FLAG, HEAL_MS, MODE, PICKUP_RANGE, REVIVE_MS, REVIVE_RANGE, RIDE_RANGE, THROWS, VEHICLES, WEAPONS, canReach, canUseDoor, seatAt, byRank, clamp, clockText, dayAt, dayOf, hasNight, BOOMS, goalOf, LADDER, MAPS, rulesOf, heightOf, lerp, pelletDirs, heatNow, heatUp, recoilOf, flightAt, shotOrigin, smoothstep, EMOTE_S, type ResultMsg, spreadFor, stanceOf, dialZoom, nextMark, turnDial, submerged, wrapAngle, zoomFov, WATER_LEVEL, isMapSize, mapKey, MAX_HP, SIGHTS,
   hasZombies, sees, hitZombie, behind, sirenOn, stepNoise, STAB_REACH, SLASH_MS, inKnifeReach, Z, ZK, Z_HEAR, DARK, SUNRISE, type DropWhat, type Daytime, type FireMsg, type MapId, type MapSize, type Phase, type SightId, type VehicleKind, type WeaponId,
 } from "@dropzone/shared";
@@ -550,11 +550,11 @@ export class Engine {
   }
 
   private syncActors(ids: string[], s: NetState) {
-    // Everyone keeps their own outfit; team matches give both sides one colour of armband and helmet stripe.
+    // Everyone wears the outfit they picked; team matches give both sides one colour of armband and helmet stripe.
     const band = (p: NetPlayer) => (rulesOf(s).teams ? TEAM_BANDS[p.team] : p.slot);
-    for (const [id, a] of this.actors) { const p = s.players.get(id); if (!ids.includes(id) || !p || a.look !== p.slot || a.woman !== p.woman || a.band !== band(p)) { a.dispose(); this.actors.delete(id); } }
+    for (const [id, a] of this.actors) { const p = s.players.get(id); if (!ids.includes(id) || !p || a.look !== p.look || a.woman !== p.woman || a.band !== band(p)) { a.dispose(); this.actors.delete(id); } }
     for (const id of ids) if (!this.actors.has(id)) {
-      const p = s.players.get(id)!, a = new Soldier(p.slot, band(p), this.q.shadow > 0, this.touch && !this.q.shadow, p.woman);
+      const p = s.players.get(id)!, a = new Soldier(p.look, band(p), this.q.shadow > 0, this.touch && !this.q.shadow, p.woman);
       a.onStep = () => this.footstep(id, a);
       this.actors.set(id, a); this.scene.add(a.group);
     }
@@ -1040,7 +1040,7 @@ export class Engine {
     if (w.ammo) {
       if (session.reloadEnd > now) return;
       if (session.mags[slot] <= 0) {
-        if (now > this.dryAt) { this.dryAt = now + 400; if ((inv?.ammo[w.ammo] ?? 0) > 0) this.reload(now); else { sfx.dry(); useGame.getState().toast(`No ${w.name} ammunition`, "bad"); } }
+        if (now > this.dryAt) { this.dryAt = now + 400; if (inv && spareOf(inv, inv.active) > 0) this.reload(now); else { sfx.dry(); useGame.getState().toast(`No ${w.name} ammunition`, "bad"); } }
         return;
       }
       session.mags[slot]--;

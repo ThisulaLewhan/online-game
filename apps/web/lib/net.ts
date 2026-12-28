@@ -29,7 +29,7 @@ const TOKEN_KEY = "dropzone-session";
 
 /** The parts of the synced state the client reads. Mirrors apps/server/src/schemas/state.ts. */
 export interface NetPlayer {
-  id: string; name: string; slot: number; woman: boolean; ready: boolean; loaded: boolean; connected: boolean; inMatch: boolean; alive: boolean;
+  id: string; name: string; slot: number; woman: boolean; look: number; ready: boolean; loaded: boolean; connected: boolean; inMatch: boolean; alive: boolean;
   x: number; y: number; z: number; yaw: number; pitch: number; hp: number; armor: number; helmet: number; weapon: string; flags: number; kills: number;
   deaths: number; score: number; team: number; backAt: number; safe: boolean;
   /** worn vest and helmet: 0 none, 1 light, 2 heavy */
@@ -284,7 +284,7 @@ class Net {
   private syncLobby() {
     const s = this.state;
     if (!s?.players) return;
-    const players = [...s.players.values()].map(({ id, name, slot, woman, ready, connected, loaded, team }) => ({ id, name, slot, woman, ready, connected, loaded, team }));
+    const players = [...s.players.values()].map(({ id, name, slot, woman, look, ready, connected, loaded, team }) => ({ id, name, slot, woman, look, ready, connected, loaded, team }));
     const { map, size, mode, duration, target, squad, zombies } = s;
     const lobby: LobbyInfo = { code: s.code, phase: s.phase, map, size, mode, duration, target, squad, zombies, hostId: s.hostId, players };
     const k = JSON.stringify(lobby);
@@ -294,7 +294,7 @@ class Net {
   }
 }
 /** What a room is told about whoever enters it. */
-const who = () => { const { nickname, woman, kit } = useSettings.getState(); return { nickname, woman, kit }; };
+const who = () => { const { nickname, woman, look, kit } = useSettings.getState(); return { nickname, woman, look, kit }; };
 /**
  * The seat in the room: a random word that only this browser and the server know. Whoever has it can go back to the running match.
  * Each tab keeps its own, and the latest one is also kept for a page that was closed.

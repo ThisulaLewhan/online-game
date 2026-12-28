@@ -1,6 +1,7 @@
-import { MAP_IDS, sizesOf, type MapId, type MapSize } from "./maps";
+import { ARENA_IDS, MAP_IDS, sizesOf, type MapId, type MapSize } from "./maps";
 import { ZONE_SECONDS } from "./zone";
-import { GUNS, WEAPONS, type GunId } from "./weapons";
+import { SNIPER_ROUNDS } from "./constants";
+import { AMMO, GUNS, WEAPONS, type AmmoId, type GunId } from "./weapons";
 
 export type GameModeId = "classic" | "tdm" | "hold" | "gungame" | "sniper" | "survival";
 
@@ -35,10 +36,10 @@ const arena = { royale: false, respawns: true, teams: false, sides: 2, crew: 0, 
 export const MODES: Record<GameModeId, GameMode> = {
   classic: { ...arena, royale: true, respawns: false, hasTarget: false, endless: true, squad: 4, id: "classic", name: "Classic royale", summary: "Jump from the plane, find weapons and stay inside the closing zone. Alone, in pairs or as a squad. The last team standing wins.", duration: 25, target: 0 },
   tdm: { ...arena, squad: 0, loadout: true, id: "tdm", name: "Team deathmatch", summary: "Choose your weapons before it starts, and again after any death. Two teams have a base each, smaller teams and solo players start anywhere. The higher score wins.", target: 30 },
-  hold: { ...arena, squad: 0, id: "hold", name: "Hold the zone", summary: "Everybody fights over a marked spot. Every second one side holds it alone, it wins a point and the others lose one. No clock: the match runs until a side has the points.", endless: true, duration: 0, target: 100 },
+  hold: { ...arena, squad: 0, id: "hold", name: "Hold the zone", summary: "Everybody fights over a marked spot. Choose your weapons first. Every second one side holds it alone, it wins a point and the others lose one. No clock: the match runs until a side has the points.", endless: true, duration: 0, target: 100, loadout: true },
   gungame: { ...arena, id: "gungame", name: "Gun game", summary: "Every kill hands you the next weapon. The first player to finish the list wins, for their team too if they have one.", hasTarget: false, endless: true, duration: 0, target: 0 },
-  sniper: { ...arena, id: "sniper", name: "Snipers only", summary: "Sniper rifles and nothing else, on a long map with lookouts, ruins and tall grass to hide in. Most kills wins.", target: 15 },
-  survival: { ...arena, id: "survival", name: "Survival", summary: "Close fights on a small map. You come straight back after every death with a new weapon. Most kills when time runs out wins.", target: 0 },
+  sniper: { ...arena, id: "sniper", name: "Snipers only", summary: "Everyone has a Kar98k with 30 bullets, a light vest and a light helmet. The fallen leave their bullets behind, and the only AWM lies in the middle of the map. Only med kits heal. Most kills wins.", target: 15 },
+  survival: { ...arena, id: "survival", name: "Survival", summary: "Choose your weapons and stay in the fight. You come straight back after every death. Most kills when time runs out wins.", loadout: true, target: 0 },
 };
 
 /** Players in one team, in every mode. 0 is two teams of any size. */
@@ -56,9 +57,10 @@ const played = new Map<string, GameMode>(Object.values(MODES).flatMap((m) => [..
 export const rulesOf = (s: { mode: string; squad: number }): GameMode => played.get(`${s.mode}${s.squad}`) ?? MODES[s.mode as GameModeId];
 /** The side somebody is on: their team, or in a match without teams a side of their own. */
 export const sideOf = (m: GameMode, p: { team: number; slot: number }) => (m.teams ? p.team : p.slot);
-/** Every mode has the maps that suit it. */
+/** Every arena can be played in every arena mode. The first ones suit the mode best, and the very first is what it starts out with. */
 const ARENA_MAPS: Partial<Record<GameModeId, MapId[]>> = { tdm: ["depot", "ruins"], hold: ["town", "ruins"], gungame: ["library", "depot"], sniper: ["range", "town"], survival: ["depot", "library", "ruins"] };
-export const mapsOf = (mode: GameModeId): MapId[] => ARENA_MAPS[mode] ?? MAP_IDS;
+const MAPS_OF = Object.fromEntries((Object.keys(MODES) as GameModeId[]).map((m) => [m, MODES[m].royale ? MAP_IDS : [...new Set([...(ARENA_MAPS[m] ?? []), ...ARENA_IDS])]])) as Record<GameModeId, MapId[]>;
+export const mapsOf = (mode: GameModeId): MapId[] => MAPS_OF[mode];
 
 export const DURATIONS = [5, 10, 15, 20, 30, 0] as const;
 export const TARGETS = [5, 10, 15, 20, 30, 0] as const;
@@ -136,6 +138,10 @@ export const FIRST_LOADOUT: Loadout = ["rifle", "pistol"];
 /** A choice that came over the network, or null when it is not one. */
 export const cleanLoadout = (raw: unknown): Loadout | null =>
   Array.isArray(raw) && raw.length === 2 && MAIN_GUNS.includes(raw[0]) && SIDEARMS.includes(raw[1]) ? [raw[0], raw[1]] : null;
+
+/** The most somebody can carry of a kind of ammunition, besides what is loaded. With snipers only the loaded rounds count too. */
+export const carryMax = (mode: string, inv: { slots: ({ w: string; mag: number } | null)[] }, kind: AmmoId) =>
+  mode === "sniper" && kind === WEAPONS.scout.ammo ? Math.max(0, SNIPER_ROUNDS - (inv.slots.find((s) => s?.w === "scout")?.mag ?? 0)) : AMMO[kind].max;
 
 /** Whether something carried can be put down. Where the mode hands out the guns, they stay with the player. */
 export const mayDrop = (mode: string, what: string) => !(what.startsWith("slot") && (mode === "gungame" || mode === "sniper"));

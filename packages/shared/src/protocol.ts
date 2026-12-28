@@ -1,6 +1,6 @@
 import type { GameModeId } from "./modes";
 import type { DriveState } from "./vehicles";
-import type { AmmoId, WeaponId } from "./weapons";
+import { WEAPONS, type AmmoId, type WeaponId } from "./weapons";
 
 export type Phase = "lobby" | "countdown" | "playing" | "ended";
 
@@ -42,7 +42,10 @@ export interface AckMsg {
   r?: DriveState;
 }
 
-export interface InvSlot { w: WeaponId; mag: number }
+/** `own`: rounds that belong to this gun alone, instead of the ones carried for every gun of its calibre. */
+export interface InvSlot { w: WeaponId; mag: number; own?: number }
+/** Rounds left to load into the gun in that slot. */
+export const spareOf = (inv: InvMsg, slot: number) => { const s = inv.slots[slot], kind = s && WEAPONS[s.w].ammo; return s && kind ? s.own ?? inv.ammo[kind] : 0; };
 export interface InvMsg {
   slots: [InvSlot | null, InvSlot | null];
   active: 0 | 1;

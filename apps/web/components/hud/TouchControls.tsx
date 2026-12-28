@@ -13,7 +13,11 @@ import { PickupCard } from "./items";
 
 /** how far the knob travels, as a share of the stick's width */
 const REACH = 48 / 116;
-const DEAD = 0.2, RUN = 0.92, LATCH = 2.2;
+/**
+ * In travels of the knob: nothing up to DEAD, walking inside the ring and a little past it, running from RUN on, and past LATCH the
+ * run goes on after letting go. Each ends a bit earlier than it began, so a thumb on the line does not switch back and forth.
+ */
+const DEAD = 0.2, RUN = 1.5, LATCH = 2.2, SLACK = 0.2;
 /** Eight directions, clockwise from forward: the same set the keyboard can produce, so the server sees no difference. */
 const DIRS = [BTN.FWD, BTN.FWD | BTN.RIGHT, BTN.RIGHT, BTN.BACK | BTN.RIGHT, BTN.BACK, BTN.BACK | BTN.LEFT, BTN.LEFT, BTN.FWD | BTN.LEFT];
 const MOVE = BTN.FWD | BTN.BACK | BTN.LEFT | BTN.RIGHT | BTN.SPRINT;
@@ -68,18 +72,18 @@ export const spot = (id: ControlId, v: Place): CSSProperties => {
   return { [v.side === "l" ? "left" : "right"]: v.x - w / 2, bottom: v.y - v.size / 2, width: w, height: v.size, opacity: v.alpha };
 };
 
-/** Floating stick: it centres wherever the thumb lands. Push far up to keep running after letting go. */
+/** Floating stick: it centres wherever the thumb lands. Inside the ring is walking, past it running. Push far up to keep running after letting go. */
 function Stick({ v }: { v: Place }) {
   const base = useRef<HTMLDivElement>(null), knob = useRef<HTMLDivElement>(null), lock = useRef<HTMLDivElement>(null);
-  const at = useRef<{ id: number; x: number; y: number; latch: boolean } | null>(null);
+  const at = useRef<{ id: number; x: number; y: number; run: boolean; latch: boolean } | null>(null);
   /** the thumb that was steering when something else put the stick to rest */
   const paused = useRef<{ id: number; x: number; y: number } | null>(null);
   const reach = v.size * REACH, half = v.size / 2, edge = v.side === "l" ? "left" : "right";
   const rest = { left: "auto", right: "auto", top: "auto", [edge]: `calc(var(--s${v.side}) + ${v.x - half}px)`, bottom: `calc(var(--lift) + ${v.y - half}px)` };
-  const draw = (x: number, y: number, run: boolean, latch: boolean) => {
+  const draw = (x: number, y: number, run: boolean, latch: boolean, hint = run) => {
     knob.current!.style.transform = `translate(${x}px, ${y}px)`;
     knob.current!.style.background = run ? "rgb(217 129 58 / 0.85)" : "";
-    lock.current!.style.opacity = latch ? "1" : run ? "0.75" : "0";
+    lock.current!.style.opacity = latch ? "1" : hint ? "0.75" : "0";
   };
   const drop = () => { paused.current = at.current; at.current = null; Object.assign(base.current!.style, rest); setMove(0); draw(0, 0, false, false); };
   const calm = useRef(drop);
@@ -98,7 +102,7 @@ function Stick({ v }: { v: Place }) {
   };
   const grip = (e: PointerEvent, x: number, y: number) => {
     const r = e.currentTarget.getBoundingClientRect();
-    at.current = { id: e.pointerId, x, y, latch: false }; paused.current = null;
+    at.current = { id: e.pointerId, x, y, run: false, latch: false }; paused.current = null;
     Object.assign(base.current!.style, { left: `${x - r.left - half}px`, top: `${y - r.top - half}px`, right: "auto", bottom: "auto" });
   };
   const move = (e: PointerEvent) => {
@@ -108,14 +112,16 @@ function Stick({ v }: { v: Place }) {
     const a = at.current;
     if (a?.id !== e.pointerId) return;
     const dx = e.clientX - a.x, dy = e.clientY - a.y, d = Math.hypot(dx, dy) / reach;
-    if (d < DEAD) { a.latch = false; setMove(0); draw(dx, dy, false, false); return; }
+    if (d < DEAD) { a.run = a.latch = false; setMove(0); draw(dx, dy, false, false); return; }
     const sector = (Math.round(Math.atan2(dx, -dy) / (Math.PI / 4)) + 8) % 8;
-    const run = d > RUN && !!(DIRS[sector] & BTN.FWD), latch = sector === 0 && d > LATCH;
+    const latch = sector === 0 && d > LATCH - (a.latch ? SLACK : 0);
+    // Crouched or lying down, pushing the stick only walks or crawls. Getting up to run takes a push all the way to RUN.
+    const run = latch || (!input.stance && d > RUN - (a.run ? SLACK : 0) && !!(DIRS[sector] & BTN.FWD));
     if (latch && !a.latch) buzz();
-    a.latch = latch;
+    a.run = run; a.latch = latch;
     setMove(DIRS[sector] | (run ? BTN.SPRINT : 0));
     const k = Math.min(1, 1 / d);
-    draw(dx * k, dy * k, run, latch);
+    draw(dx * k, dy * k, run, latch, sector === 0 && d > RUN);
   };
   const up = (e: PointerEvent) => {
     const a = at.current;

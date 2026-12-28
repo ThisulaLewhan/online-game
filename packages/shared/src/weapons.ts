@@ -74,16 +74,16 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
   // 5.56 rifle: quick and easy to hold on target
   rifle: {
     id: "rifle", name: "M416", kind: "Assault rifle", cls: "assault", damage: 24, pellets: 1, headMult: 1.8, interval: 86, auto: true,
-    mag: 30, reloadMs: 2100, ammo: "ammo556", range: 420, hipSpread: 1.05 * deg, aimSpread: 0.24 * deg,
+    mag: 30, reloadMs: 1550, ammo: "ammo556", range: 420, hipSpread: 1.05 * deg, aimSpread: 0.24 * deg,
     falloffStart: 90, falloffEnd: 240, falloffMin: 0.6, kick: 0.0104, sight: "reddot" },
   // slower than the M416, but steadier and it hits a little harder
   scar: {
     id: "scar", name: "SCAR-L", kind: "Assault rifle", cls: "assault", damage: 27.5, pellets: 1, headMult: 1.8, interval: 100, auto: true,
-    mag: 30, reloadMs: 2350, ammo: "ammo556", range: 430, hipSpread: 1.15 * deg, aimSpread: 0.2 * deg,
+    mag: 30, reloadMs: 1750, ammo: "ammo556", range: 430, hipSpread: 1.15 * deg, aimSpread: 0.2 * deg,
     falloffStart: 110, falloffEnd: 270, falloffMin: 0.65, kick: 0.0088, sight: "holo" },
   ak: {
     id: "ak", name: "AKM", kind: "Assault rifle", cls: "assault", damage: 33, pellets: 1, headMult: 1.8, interval: 108, auto: true,
-    mag: 30, reloadMs: 2600, ammo: "ammo762", range: 420, hipSpread: 1.35 * deg, aimSpread: 0.36 * deg,
+    mag: 30, reloadMs: 1950, ammo: "ammo762", range: 420, hipSpread: 1.35 * deg, aimSpread: 0.36 * deg,
     falloffStart: 80, falloffEnd: 220, falloffMin: 0.6, kick: 0.0195, sight: "iron" },
   smg: {
     id: "smg", name: "MP5", kind: "Submachine gun", cls: "smg", damage: 21, pellets: 1, headMult: 1.6, interval: 75, auto: true,
@@ -94,15 +94,16 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     mag: 25, reloadMs: 1700, ammo: "ammo9", range: 170, hipSpread: 0.95 * deg, aimSpread: 0.75 * deg,
     falloffStart: 16, falloffEnd: 65, falloffMin: 0.45, kick: 0.0066, sight: "iron",
   },
+  // Shotguns are deadly within a few steps and lose nearly all of it by 25 m. A full hit of the M870 up close kills whoever wears no vest.
   shotgun: {
-    id: "shotgun", name: "M870", kind: "Pump shotgun", cls: "shotgun", damage: 13.5, pellets: 9, headMult: 1.4, interval: 850, auto: false,
+    id: "shotgun", name: "M870", kind: "Pump shotgun", cls: "shotgun", damage: 28, pellets: 9, headMult: 1.4, interval: 850, auto: false,
     mag: 5, reloadMs: 2900, ammo: "shells", range: 70, hipSpread: 2.9 * deg, aimSpread: 2.3 * deg,
-    falloffStart: 10, falloffEnd: 38, falloffMin: 0.2, kick: 0.045, sight: "iron",
+    falloffStart: 5, falloffEnd: 25, falloffMin: 0.12, kick: 0.045, sight: "iron",
   },
   auto12: {
-    id: "auto12", name: "Saiga-12", kind: "Automatic shotgun", cls: "shotgun", damage: 8, pellets: 8, headMult: 1.3, interval: 320, auto: true,
+    id: "auto12", name: "Saiga-12", kind: "Automatic shotgun", cls: "shotgun", damage: 16, pellets: 8, headMult: 1.3, interval: 320, auto: true,
     mag: 8, reloadMs: 2900, ammo: "shells", range: 55, hipSpread: 3.8 * deg, aimSpread: 3.2 * deg,
-    falloffStart: 8, falloffEnd: 30, falloffMin: 0.2, kick: 0.028, sight: "iron",
+    falloffStart: 4, falloffEnd: 22, falloffMin: 0.12, kick: 0.028, sight: "iron",
   },
   pistol: {
     id: "pistol", name: "Glock 17", kind: "Pistol", cls: "pistol", damage: 24, pellets: 1, headMult: 1.8, interval: 135, auto: false,

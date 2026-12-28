@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { MAX_PLAYERS, TEAM_NAMES, hasZombies, nextTeam, rulesOf } from "@dropzone/shared";
+import { LOOKS, MAX_PLAYERS, TEAM_NAMES, hasZombies, nextTeam, rulesOf } from "@dropzone/shared";
 import { useCanFullscreen, useTouch } from "@/lib/device";
 import { sfx } from "@/game/audio";
 import { inRows, lineup } from "@/lib/lineup";
@@ -43,13 +43,14 @@ export default function LobbyView({ lobby, me, status, start }: { lobby: LobbySt
   const invite = () => { if (touch && typeof navigator.share === "function") void navigator.share({ title: "DropZone", text: "Join my DropZone room", url }).catch(() => {}); else void copy("link"); };
   return (
     <div className="slide-in absolute inset-0 flex flex-col justify-between" data-testid="lobby">
-      <header className="flex items-start justify-between pl-[calc(var(--sl)+12px)] pr-[calc(var(--sr)+12px)] pt-[calc(var(--st)+10px)] desk:p-6">
+      <header className="flex flex-wrap items-start gap-1.5 pl-[calc(var(--sl)+12px)] pr-[calc(var(--sr)+12px)] pt-[calc(var(--st)+10px)] desk:p-6">
         <button type="button" onClick={() => void copy("code")} className="flex h-12 items-center gap-3 bg-ink/75 px-3 text-left hover:bg-steel active:bg-steel desk:h-14 desk:gap-4 desk:px-4" aria-label={`Room code ${lobby.code}. Copy it`}>
-          <span className="text-sm leading-tight text-ash desk:text-base desk:leading-tight">{copied === "code" ? <>Code<br />copied</> : <>Room<br />code</>}</span>
+          <span className="text-sm leading-tight text-ash max-[740px]:hidden desk:text-base desk:leading-tight">{copied === "code" ? <>Code<br />copied</> : <>Room<br />code</>}</span>
           <b className="font-display text-3xl font-bold leading-none tracking-[0.1em] desk:text-4xl" data-testid="room-code">{lobby.code}</b>
           {!touch && <svg viewBox="0 0 24 24" className="size-5 text-ash" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden><path d="M8 8h12v12H8zM4 16V4h12" /></svg>}
         </button>
-        <nav className="relative z-10 flex gap-1.5">
+        {mine && <Looks p={mine} />}
+        <nav className="relative z-10 ml-auto flex gap-1.5">
           {hasZombies(lobby) && <NightGuide />}
           {canFull && <Corner label={touch ? (full ? "Exit full" : "Full") : full ? "Exit full screen" : "Full screen"} onClick={toggleFull}><path d={full ? "M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" : "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"} /></Corner>}
           <Corner label="Settings" onClick={() => go("settings")}><path d="M3 7h10M19 7h2M3 17h2M11 17h10" /><circle cx="16" cy="7" r="3" /><circle cx="8" cy="17" r="3" /></Corner>
@@ -67,8 +68,7 @@ export default function LobbyView({ lobby, me, status, start }: { lobby: LobbySt
           {start}
         </section>
         <ul className={`min-w-0 flex-1 items-end justify-center gap-1.5 ${many ? "grid grid-cols-5 desk:min-[1024px]:[&>li]:max-w-none" : "flex"} max-[740px]:grid max-[740px]:grid-cols-3 desk:max-lg:grid desk:max-lg:grid-cols-3 tall:grid tall:grid-cols-3 tall:items-stretch`} aria-label="Players">
-          {many && mine && <li className="col-span-full flex justify-center"><Looks p={mine} /></li>}
-          {inRows(lineup(lobby.players, me)).map(({ p }) => <Slot key={p.id} p={p} me={p.id === me} looks={!many} isHost={p.id === lobby.hostId} color={teams ? TEAM_COLORS[p.team] : SLOT_COLORS[p.slot]} canKick={host && p.id !== me} asked={asked === p.id} onAsk={(on) => setAsked(on ? p.id : null)} />)}
+          {inRows(lineup(lobby.players, me)).map(({ p }) => <Slot key={p.id} p={p} me={p.id === me} isHost={p.id === lobby.hostId} color={teams ? TEAM_COLORS[p.team] : SLOT_COLORS[p.slot]} canKick={host && p.id !== me} asked={asked === p.id} onAsk={(on) => setAsked(on ? p.id : null)} />)}
           {open > 0 && (
             <li className="min-w-0 max-w-32 flex-1 max-[740px]:max-w-none tall:max-w-none desk:min-[741px]:max-w-44">
               <button type="button" onClick={invite} data-testid="invite" className="flex h-14 w-full items-center justify-center gap-2 border-2 border-dashed border-ash bg-ink/75 px-1 hover:bg-steel active:bg-steel desk:h-16">
@@ -84,17 +84,28 @@ export default function LobbyView({ lobby, me, status, start }: { lobby: LobbySt
   );
 }
 
-/** Man or woman, for your own character. */
+/** Your own character: man or woman, and which of them. The figure in the middle of the lobby changes at once. */
 function Looks({ p }: { p: Member }) {
+  const turn = (by: number) => { const look = ((useSettings.getState().look ?? p.look) + by + LOOKS) % LOOKS; sfx.ui(); useSettings.getState().set({ look }); net.send("look", look); };
+  const arrow = (by: 1 | -1) => (
+    <button type="button" aria-label={by > 0 ? "Next character" : "Previous character"} onClick={() => turn(by)} className="flex h-12 w-11 shrink-0 items-center justify-center bg-ink/75 hover:bg-steel active:bg-steel desk:h-14">
+      <svg viewBox="0 0 12 20" className="h-5 w-3 fill-none stroke-current" strokeWidth="3" aria-hidden><path d={by > 0 ? "M2 2l8 8-8 8" : "M10 2l-8 8 8 8"} /></svg>
+    </button>
+  );
   return (
-    <div role="group" aria-label="Your character" className="flex w-full max-w-52">
+    <div className="flex gap-1.5 tall:order-last tall:w-full">
+    <div role="group" aria-label="Character" className="flex">
+      {arrow(-1)}<span className="flex h-12 w-13 items-center desk:h-14 desk:w-16 justify-center bg-ink/75 font-display text-lg font-semibold tabular-nums" aria-live="polite" data-testid="look">{p.look + 1}/{LOOKS}</span>{arrow(1)}
+    </div>
+    <div role="group" aria-label="Man or woman" className="flex">
       {[false, true].map((w) => <button key={String(w)} type="button" aria-pressed={p.woman === w} onClick={() => { sfx.ui(); useSettings.getState().set({ woman: w }); net.send("woman", w); }}
-        className={`h-11 min-w-0 flex-1 font-display text-lg font-semibold ${p.woman === w ? "bg-bone text-ink" : "bg-ink/75 hover:bg-steel active:bg-steel"}`}>{w ? "Woman" : "Man"}</button>)}
+        className={`h-12 px-3 font-display text-lg desk:h-14 desk:px-4 desk:text-xl font-semibold ${p.woman === w ? "bg-bone text-ink" : "bg-ink/75 hover:bg-steel active:bg-steel"}`}>{w ? "Woman" : "Man"}</button>)}
+    </div>
     </div>
   );
 }
 
-function Slot({ p, me, looks, isHost, color, canKick, asked, onAsk }: { p: Member; me: boolean; looks: boolean; isHost: boolean; color: string; canKick: boolean; asked: boolean; onAsk: (on: boolean) => void }) {
+function Slot({ p, me, isHost, color, canKick, asked, onAsk }: { p: Member; me: boolean; isHost: boolean; color: string; canKick: boolean; asked: boolean; onAsk: (on: boolean) => void }) {
   const [text, tone] = !p.connected ? ["Reconnecting", "text-blood"] : !p.loaded ? ["Loading", "text-ash"] : isHost ? ["Host", "text-ember"] : p.ready ? ["Ready", "text-olive"] : ["Not ready", "text-ash"];
   const face = (
     <>
@@ -106,9 +117,6 @@ function Slot({ p, me, looks, isHost, color, canKick, asked, onAsk }: { p: Membe
   const box = `block h-14 w-full border-t-4 px-2 pt-1 text-left desk:h-16 desk:px-3 ${canKick ? "hover:bg-steel" : ""} ${me ? "bg-steel/95" : "bg-ink/85"}`;
   return (
     <li className="relative min-w-0 max-w-32 flex-1 max-[740px]:max-w-none tall:max-w-none desk:min-[741px]:max-w-44">
-      {me && looks && (
-        <div className="mb-1.5 flex"><Looks p={p} /></div>
-      )}
       {canKick ? <button type="button" aria-expanded={asked} aria-label={`${p.name}, ${text}. Options`} onClick={() => onAsk(!asked)} className={box} style={{ borderColor: color }}>{face}</button> : <div className={box} style={{ borderColor: color }}>{face}</div>}
       {asked && canKick && <button type="button" onClick={() => { onAsk(false); net.send("kick", p.id); }} className="absolute inset-x-0 bottom-full mb-1.5 h-11 truncate bg-blood px-1 font-display text-lg font-semibold hover:brightness-110 active:brightness-90" aria-label={`Remove ${p.name}`}>Remove</button>}
     </li>

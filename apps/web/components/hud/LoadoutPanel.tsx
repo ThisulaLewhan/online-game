@@ -7,7 +7,7 @@ import { Btn } from "../ui";
 import { ItemImage } from "./items";
 
 /**
- * Main gun and sidearm for team deathmatch. It opens by itself before the match, with the weapons of last time already chosen, and
+ * Main gun and sidearm, in the modes where everybody picks their own. It opens by itself before the match, with the weapons of last time already chosen, and
  * again on request. Every tap counts at once, so running out of time loses nothing.
  */
 export default function LoadoutPanel({ start, back, touch }: { /** seconds until the match starts */ start: number | null; /** seconds until this player returns */ back: number | null; touch: boolean }) {

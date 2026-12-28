@@ -54,6 +54,7 @@ describe.each(ARENA_IDS)("the arena %s", (id) => {
 it("every mode has maps that hold what it needs", () => {
   for (const mode of Object.keys(MODES) as GameModeId[]) for (const id of mapsOf(mode)) {
     expect(MODES[mode].royale).toBe(!ARENA_IDS.includes(id as ArenaId));
+    if (!MODES[mode].royale) expect([...mapsOf(mode)].sort()).toEqual([...ARENA_IDS].sort());
     if (mode === "hold") expect(getWorld(id, "A").map.holds!.length).toBeGreaterThanOrEqual(4);
   }
 });

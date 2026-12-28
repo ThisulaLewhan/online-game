@@ -1,10 +1,10 @@
-import { flightAt, EMOTES, crateBox, type EmoteId } from "@dropzone/shared";
+import { AWM_ROUNDS, flightAt, EMOTES, crateBox, type EmoteId } from "@dropzone/shared";
 import {
   BREATH_S, DOOR, FLAG, INTERP_DELAY_MS, MODE, MODES, STEP_DT, VEHICLES, driveSpeed, driveStep, getWorld, hasWorld, lerp, nadeStep, throwFrom, newHull, newMoveState, seatAt, setHull, wrapAngle, unpackZombies, type ZombiePose, type ZombieSnap,
   type Box, type BoomMsg, type DriveState, type Nade, type NadeMsg, type KnifeMsg, type SpitMsg, type VehicleDef, type World, type AckMsg, type DamageMsg, type HitMsg, type InvMsg, type InputTuple, type KillMsg, type MapId, type MapSize, type PickedMsg, type MoveState, type ResultMsg, type ShotMsg, type SpawnMsg, type WeaponId,
 } from "@dropzone/shared";
 import { net, type NetEvents, type NetState, type NetVehicle } from "@/lib/net";
-import { nextKey, useGame } from "@/stores/game";
+import { FEED_MS, nextKey, useGame } from "@/stores/game";
 import { sfx } from "../audio";
 import { input } from "./input";
 import { keepPin } from "./pins";
@@ -191,7 +191,10 @@ class Session implements NetEvents {
       const dead = me && s.phase === "playing" && !me.alive ? { by: "", weapon: "left" as const, place: 0, back: me.backAt > 0 } : null;
       g.set({ result: null, dead, feed: [], screen: "lobby", mapOpen: false, kitOpen: choose, bag: false, board: false, paused: !input.locked, hurt: null, hit: null });
     }
-    else if (s.phase === "playing") g.set({ kitOpen: false });
+    else if (s.phase === "playing") {
+      g.set({ kitOpen: false });
+      if (s.mode === "sniper") g.toast(`One AWM with ${AWM_ROUNDS} bullets lies in the middle of the map`);
+    }
     if (s.phase === "lobby" || s.phase === "countdown") { this.horde.clear(); this.hordeAt = 0; }
     if (s.phase === "lobby") { g.set({ inv: null }); input.unlock(); }
   }
@@ -392,7 +395,7 @@ class Session implements NetEvents {
   kill(m: KillMsg) {
     const g = useGame.getState(), e = { ...m, key: nextKey() };
     g.set({ feed: [...g.feed.slice(-4), e] });
-    setTimeout(() => useGame.getState().set({ feed: useGame.getState().feed.filter((f) => f.key !== e.key) }), 7000);
+    setTimeout(() => useGame.getState().set({ feed: useGame.getState().feed.filter((f) => f.key !== e.key) }), FEED_MS);
     if (m.killerId === net.id) g.toast(m.down ? `You knocked ${m.victim}` : `You eliminated ${m.victim}`, "good");
     if (m.victimId === net.id && m.down) { input.stand(); input.aim = false; this.cur.down = true; sfx.defeat(); g.set({ mapOpen: false }); return; }
     if (m.victimId === net.id) {

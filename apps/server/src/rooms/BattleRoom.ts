@@ -1,13 +1,13 @@
 import { Room, ServerError, type Client } from "@colyseus/core";
 import {
-  ALONE_MS, LEAVE_MOVED, REJOIN_MS, AMMO, BLEED_PER_S, BOOMS, BTN, CAN_FUEL, CAN_HP, COUNTDOWN_MS, DOOR, DOOR_HP, DOWN_HP, DROPPED_MS, HEAL_AMOUNT, HEAL_MS, HARM, HOLD_RADIUS, HOLD_WORTH, LEAVE_KICKED, LOADOUT_MS, LOAD_GRACE_MS, LOBBY_RECONNECT_S, LONGEST_MATCH_MS, MATCH_RECONNECT_S, MAX_HP,
+  ALONE_MS, ARMOR_VALUE, LOOKS, goodLook, SNIPER_DROPPED_MS, SNIPER_ROUNDS, LEAVE_MOVED, REJOIN_MS, AMMO, BLEED_PER_S, BOOMS, BTN, CAN_FUEL, CAN_HP, COUNTDOWN_MS, DOOR, DOOR_HP, DOWN_HP, DROPPED_MS, HEAL_AMOUNT, HEAL_MS, HARM, HOLD_RADIUS, HOLD_WORTH, LEAVE_KICKED, LOADOUT_MS, LOAD_GRACE_MS, LOBBY_RECONNECT_S, LONGEST_MATCH_MS, MATCH_RECONNECT_S, MAX_HP,
   MAX_PLAYERS, MAX_REWIND_MS, MODE, MODES, PATCH_MS, READY_MS, REFUEL_MS, RESTOCK_MS, REVIVE_HP, REVIVE_MS, REVIVE_RANGE, RIDE_RANGE, SERVER_ERR, SMOKE_MS, SPAWN_SAFE_MS, STEP_DT, SUNK, THROWS, TEAM_NAMES, TICK_HZ, WEAPONS, ZONE_STAGES, allowedGuns, blastAt, byRank, canReach, canUseDoor, cleanLoadout, cleanNickname, damageAt, driveSpeed, exposure, heightOf, nadeStep, throwFrom, zonePace,
   ALARM_MS, CRATE, STAB_MS, SLASH_MS, slashDamage, inKnifeReach, sirenOn, STAB_REACH, Z_HP, FLARE_BURN_MS, FLARE_RISE_MS, MIDNIGHT, DROP_FALL_MS, DROP_LEAD_MS, DROWN_DPS, EMOTES, ZONE_REVEAL, crateBox, dropSeconds, planDrops, flightAt, heatNow, heatUp, nextTeam, planFlight, seatTeam, sideOf, isCoop, teamGap, fallDamage, goalOf, hasNight, hasZombies, packBody, Z_HEAR, hitLamp, hitZombie, sees, lampsOf, dayOf, DARK, PALE, SUNRISE, type Lamp, getWorld, mapKey, LADDER, RESPAWN_S, mayDrop, rulesOf, isAmmo, isWeapon, makeRng, mergeSettings, pelletDirs, planZones, shotOrigin, spreadFor, zoneAt,
   type AckMsg, type BoomKind, type BoomMsg, type DropWhat, type FireMsg, type KillCause, type Nade, type NadeMsg, type HandMsg, type KnifeMsg, type Rng, type SpitMsg, SPIT_R, type ThrowMsg, type UseMsg, type GameModeId, type GunId, type KillMsg, type MapId, type MapSize, type MatchSettings, type Phase, type ResultMsg, type ResultRow, type ShotMsg, type SpawnMsg, type World, type ZoneCircle,
 } from "@dropzone/shared";
 import { DropState, FlareState, PlayerState, HoldState, RoomState, SmokeState, ZoneState } from "../schemas/state";
 import { spawnPoint } from "../systems/arena";
-import { dropItem, dropLoot, dropSpot, fillDrop, fillFlareDrop, fillNightDrop, gather, scatterLoot, spillInventory, stockArena, strewStones, takeLoot } from "../systems/loot";
+import { dropItem, dropLoot, dropSpot, fillDrop, fillFlareDrop, fillNightDrop, gather, layPrize, leaveRounds, scatterLoot, spillInventory, stockArena, stockHouses, strewStones, takeLoot } from "../systems/loot";
 import { Combatant, soak } from "../systems/player";
 import { Garage, nearVehicle, type Vehicle } from "../systems/vehicles";
 import { Zombies, type Zombie } from "../systems/zombies";
@@ -100,7 +100,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     return true;
   }
 
-  onJoin(client: Client, options: { nickname?: string; woman?: unknown; kit?: unknown; seat?: unknown }) {
+  onJoin(client: Client, options: { nickname?: string; woman?: unknown; look?: unknown; kit?: unknown; seat?: unknown }) {
     // Checked again: several people can pass onAuth before the first of them lands here.
     this.onAuth(client, options);
     const mine = this.seatOf(options?.seat);
@@ -111,6 +111,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     p.woman = options?.woman === true;
     const used = new Set([...this.state.players.values()].map((q) => q.slot));
     p.slot = Array.from({ length: MAX_PLAYERS }, (_, i) => i).find((i) => !used.has(i)) ?? 0;
+    p.look = goodLook(options?.look) ? options.look : p.slot % LOOKS;
     p.team = this.openTeam();
     this.state.players.set(client.sessionId, p);
     this.combatants.set(client.sessionId, new Combatant(client, p));
@@ -260,6 +261,10 @@ export class BattleRoom extends Room<{ state: RoomState }> {
       const p = this.state.players.get(client.sessionId);
       if (p && this.phase === "lobby" && typeof v === "boolean") p.woman = v;
     });
+    this.onMessage("look", (client, v: unknown) => {
+      const p = this.state.players.get(client.sessionId);
+      if (p && this.phase === "lobby" && goodLook(v)) p.look = v;
+    });
     // Weapons for the modes that let players choose: worn at once before the start, from the next life on after it.
     this.onMessage("kit", (client, m: unknown) => {
       const c = this.combatants.get(client.sessionId), kit = cleanLoadout(m);
@@ -326,7 +331,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     this.onMessage("drop", upright((c, what: DropWhat) => {
       if (c.state.ride || typeof what !== "string" || !mayDrop(this.state.mode, what) || !dropItem(this.state, this.world, c, what) || this.mode.royale) return;
       // Everyone comes back with a full kit in an arena, so what they leave behind is cleared away.
-      const id = [...this.state.loot.keys()].at(-1); if (id) this.litter.push([id, this.now + DROPPED_MS]);
+      const id = [...this.state.loot.keys()].at(-1); if (id) this.litter.push([id, this.now + (this.state.mode === "sniper" ? SNIPER_DROPPED_MS : DROPPED_MS)]);
     }));
     // Only where it gets dark. Everyone sees it, so it gives its owner away.
     this.onMessage("lamp", playing((c, on: unknown) => { if (typeof on === "boolean") c.state.lamp = on && hasNight(this.settings); }));
@@ -761,6 +766,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     else {
       // The wall holds everybody in, so this only has to be larger than the map.
       this.arena = { x: 0, z: 0, r: world.map.radius + 20 }; s.loot.clear();
+      if (s.mode === "sniper") layPrize(s, world);
       this.restock();
     }
     const list = [...this.combatants.values()].filter((c) => c.state.connected);
@@ -830,15 +836,13 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     const mode = this.state.mode as GameModeId;
     for (const k of Object.keys(AMMO)) if (isAmmo(k)) inv.ammo[k] = AMMO[k].max;
     if (mode === "gungame") give(0, this.ladder[Math.min(c.state.score, this.ladder.length - 1)]);
-    else if (mode === "sniper") this.guns.forEach((g, i) => i < 2 && give(i as 0 | 1, g));
-    else if (this.mode.loadout) { give(0, c.kit[0]); give(1, c.kit[1]); inv.active = 0; inv.frags = 1; inv.smokes = 1; }
-    else {
-      // A different main gun every life, and a sidearm.
-      const g = this.pick(this.guns.filter((q) => WEAPONS[q].cls !== "pistol" && q !== c.lastGun));
-      c.lastGun = g;
-      give(0, g); give(1, this.pick(this.guns.filter((q) => WEAPONS[q].cls === "pistol")));
-      inv.frags = 1; inv.smokes = 1;
+    else if (mode === "sniper") {
+      // A Kar98k and light armour. The AWM lies in the middle of the map, once.
+      give(0, "scout");
+      for (const k of Object.keys(AMMO)) if (isAmmo(k)) inv.ammo[k] = k === WEAPONS.scout.ammo ? SNIPER_ROUNDS - WEAPONS.scout.mag : 0;
+      Object.assign(c.state, { armor: ARMOR_VALUE.vest1, vest: 1, helmet: ARMOR_VALUE.helmet1, lid: 1 });
     }
+    else { give(0, c.kit[0]); give(1, c.kit[1]); inv.active = 0; inv.frags = 1; inv.smokes = 1; }
     c.invDirty = true;
     c.publish();
   }
@@ -872,7 +876,9 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     const s = this.state, mode = s.mode;
     this.restockAt = this.now + RESTOCK_MS;
     const fixed = mode === "gungame" || mode === "sniper";
-    stockArena(s, this.world, this.rng, fixed ? 0.25 : this.mode.lootFill * 0.6, fixed ? [] : this.guns, this.arena, !fixed);
+    // No guns lie around: everybody has the ones they chose, or the ones the mode gives them.
+    stockArena(s, this.world, this.rng, fixed ? 0.25 : this.mode.lootFill * 0.6, [], this.arena, (k) => (mode === "sniper" ? k === "smoke" : !fixed || k === "medkit" || k === "smoke"));
+    if (mode === "sniper") stockHouses(s, this.world, this.rng, 4 + Math.ceil(s.players.size / 2));
   }
 
   /** Timers of the arena modes: respawns, protection, loot. */
@@ -880,8 +886,8 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     for (const c of this.combatants.values()) {
       if (c.state.safe && now >= c.safeUntil) c.state.safe = false;
       if (c.state.backAt && now >= c.state.backAt) this.enterArena(c, true);
-      // Out of trouble for a while, health comes back by itself.
-      if (c.state.alive && c.state.hp < MAX_HP && now >= c.hurtAt + MEND_AFTER_MS && now >= c.mendAt) { c.state.hp = Math.min(MAX_HP, c.state.hp + 5); c.mendAt = now + 250; }
+      // Out of trouble for a while, health comes back by itself. With snipers only it takes a med kit.
+      if (this.state.mode !== "sniper" && c.state.alive && c.state.hp < MAX_HP && now >= c.hurtAt + MEND_AFTER_MS && now >= c.mendAt) { c.state.hp = Math.min(MAX_HP, c.state.hp + 5); c.mendAt = now + 250; }
     }
     while (this.litter.length && this.litter[0][1] <= now) this.state.loot.delete(this.litter.shift()![0]);
     if (this.mode.respawns && now >= this.restockAt) this.restock();
@@ -1122,6 +1128,8 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     if (by && by !== c && s.safe) return 0;
     if (!s.alive) return 0;
     if (by || src === "zombie" || src === "frag" || src === "fuelcan" || src === "vehicle") {
+      // A light helmet does not stop a sniper bullet: where everybody has both, a hit in the head still ends it.
+      if (head && this.state.mode === "sniper") s.helmet = 0;
       amount = soak(s, amount, head);
       // A piece that is used up falls off.
       if (!s.armor) s.vest = 0;
@@ -1186,7 +1194,10 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     // Returning players stay in the count.
     if (!back) s.alive--;
     if (mode.royale) spillInventory(s, this.world, c);
-    else if (s.mode !== "gungame" && s.mode !== "sniper") {
+    else if (s.mode === "sniper") {
+      const id = leaveRounds(s, this.world, c);
+      if (id) this.litter.push([id, this.now + SNIPER_DROPPED_MS]);
+    } else if (s.mode !== "gungame") {
       const g = c.inv.slots[c.inv.active] ?? c.inv.slots[0];
       if (g && isWeapon(g.w)) this.litter.push([dropLoot(s, this.world, g.w, Math.max(g.mag, 1), c.move.x, c.move.y, c.move.z), this.now + DROPPED_MS]);
     }

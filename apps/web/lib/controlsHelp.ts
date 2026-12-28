@@ -20,7 +20,7 @@ export const HINTS: Record<"foot" | "driver" | "rider", Row[]> = {
 
 export const TOUCH: [string, Row[]][] = [
   ["On foot", [
-    ["Left thumb", "Move, push up to sprint"], ["Push up to RUN, let go", "Keep running. Touch the stick, aim or shoot to stop"], ["Drag right side", "Look"],
+    ["Left thumb", "Walk inside the ring, push past it to run"], ["Push up to RUN, let go", "Keep running, also gets you up from a crouch. Touch the stick, aim or shoot to stop"], ["Drag right side", "Look"],
     ["Bullet", "Shoot, drag to track"], ["Crosshair", "Aim on or off"], ["2x to 8x", "Zoom a sniper scope: slide or tap"], ["Jumping figure", "Jump, swim up"], ["Low figure", "Crouch on or off, dive in water"], ["Flat figure", "Lie down or get up"], ["Cartridges with arrows", "Reload"],
     ["Gun pictures", "Switch weapon"], ["Box right of the guns", "Take a grenade, smoke, stone or flare gun. Tap again for the next. Then hold the shoot button to aim, let go to throw"], ["Box left of the guns", "Use med kit"], ["Item card", "Pick up"], ["Wide button", "Doors, vehicles, revive. Near a zombie: knife"], ["Lamp", "Head lamp or headlights, when it gets dark"], ["Backpack", "Bag, to drop things or share bullets"], ["Small map", "Open map: drag to move it, pinch to zoom"], ["Change weapons", "Team deathmatch: after a death, or in the menu"],
   ]],

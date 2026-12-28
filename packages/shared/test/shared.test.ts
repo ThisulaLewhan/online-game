@@ -126,10 +126,10 @@ describe("movement", () => {
     const flat = { x: 0, z: 0 }; let fresh = 0;
     // Only the clock matters here, so the runner is put back whenever they get far.
     const run = (b: number, sec: number) => { for (let i = 0; i < sec * 60; i++) { if (Math.hypot(s.x - flat.x, s.z - flat.z) > 6) { s.x = flat.x; s.z = flat.z; } s.y = w.map.height(s.x, s.z); w.step(s, b, 0); } return Math.hypot(s.vx, s.vz); };
-    fresh = run(BTN.FWD | BTN.SPRINT, 10); expect(fresh).toBeGreaterThan(6.5); expect(s.worn).toBeLessThan(0.5);
+    fresh = run(BTN.FWD | BTN.SPRINT, 10); expect(fresh).toBeGreaterThan(6); expect(s.worn).toBeLessThan(0.5);
     const late = run(BTN.FWD | BTN.SPRINT, 40); expect(s.worn).toBe(1); expect(late).toBeGreaterThan(fresh * 0.88); expect(late).toBeLessThan(fresh * 0.95);
     run(BTN.FWD, 4); expect(s.worn).toBeLessThan(0.8); run(0, 8); expect(s.worn).toBeLessThan(0.05);
-    expect(run(BTN.FWD | BTN.SPRINT, 1)).toBeGreaterThan(6.5);
+    expect(run(BTN.FWD | BTN.SPRINT, 1)).toBeGreaterThan(6);
   });
   it("sprints faster than it walks and jumps about a metre", () => {
     // flat spot: fort yard
@@ -459,6 +459,11 @@ describe("weapons and modes", () => {
     for (const s of guns.filter((w) => w.cls === "sniper")) for (const c of guns.filter((w) => w.cls === "smg" || w.cls === "shotgun")) expect(damageAt(s, 150)).toBeGreaterThan(damageAt(c, 150) * c.pellets * 2);
     for (const w of guns) { expect(w.id in WEAPONS).toBe(true); expect(ttk(w, 5)).toBeLessThan(4300); expect(w.falloffEnd).toBeLessThanOrEqual(w.range); }
   });
+  it("makes shotguns deadly up close and weak at a distance, and loads assault rifles in under two seconds", () => {
+    for (const w of guns.filter((q) => q.cls === "shotgun")) { expect(damageAt(w, 4) * w.pellets).toBeGreaterThan(MAX_HP / 2); expect(damageAt(w, 30) * w.pellets).toBeLessThan(MAX_HP / 7); }
+    expect(damageAt(WEAPONS.shotgun, 4) * WEAPONS.shotgun.pellets).toBeGreaterThan(MAX_HP);
+    for (const w of guns.filter((q) => q.cls === "assault")) expect(w.reloadMs).toBeLessThan(2000);
+  });
   it("covers all seven classes", () => expect(new Set(guns.map((w) => w.cls)).size).toBe(7));
   it("starts every mode from settings that survive validation", () => {
     for (const m of Object.values(MODES)) { const d = defaultSettings(m.id); expect(mergeSettings(d, d)).toEqual(d); expect(allowedGuns(d).length).toBeGreaterThan(0); }
@@ -525,6 +530,17 @@ describe("rocks", () => {
       }
       expect(deep, `${w.map.key} of ${tried}`).toBeLessThanOrEqual(tried * 0.002);
     }
+  });
+  it("lets go of somebody who drops between rocks that stand too close together", () => {
+    const w = getWorld("island", "XL"), stuck: string[] = []; let gaps = 0;
+    for (const k of w.map.rocks) for (const q of w.map.rocks) {
+      const d = Math.hypot(k.x - q.x, k.z - q.z); if (k === q || d > 2.5 || k.x > q.x) continue;
+      const s = newMoveState((k.x + q.x) / 2, Math.max(k.y + k.sy, q.y + q.sy) + 2.5, (k.z + q.z) / 2); gaps++;
+      for (let i = 0; i < 90; i++) w.step(s, 0, 0);
+      const far = [0, 1, 2, 3, 4, 5, 6, 7].map((a) => { const t = { ...s }; for (let i = 0; i < 150; i++) w.step(t, BTN.FWD | (i % 30 === 5 ? BTN.JUMP : 0), (a * Math.PI) / 4); return Math.hypot(t.x - s.x, t.z - s.z); });
+      if (Math.max(...far) < 1) stuck.push(`${s.x.toFixed(1)},${s.z.toFixed(1)}`);
+    }
+    expect(gaps).toBeGreaterThan(0); expect(stuck).toEqual([]);
   });
   it("stops bullets where the stone is and nowhere else", () => {
     const w = all[0], rng = makeRng(9);

@@ -1,7 +1,7 @@
 import type { Client } from "@colyseus/core";
 import {
   FIRST_LOADOUT, type Loadout,
-  AMMO, ARMOR_ABSORB, BTN, FLAG, HELMET_ABSORB, MAX_HP, MODE, STEP_HZ, TICK_HZ, WEAPONS, heightOf, lerp, newMoveState,
+  AMMO, ARMOR_ABSORB, BTN, FLAG, HELMET_ABSORB, MAX_HP, MODE, STEP_HZ, TICK_HZ, WEAPONS, heightOf, lerp, newMoveState, spareOf,
   type GunId, type KillCause, type InputTuple, type InvMsg, type MoveState, type WeaponDef, type World,
 } from "@dropzone/shared";
 import type { PlayerState } from "../schemas/state";
@@ -69,8 +69,6 @@ export class Combatant {
   letGo: (() => void) | null = null;
   /** when this player was last asked to load a map */
   loadSince = 0;
-  /** main gun of the previous life, so the next one differs */
-  lastGun: GunId | null = null;
   /** the guns this player wants where the mode lets them choose */
   kit: Loadout = FIRST_LOADOUT;
   /** things this player put down, which are not picked up again by themselves */
@@ -191,7 +189,7 @@ export class Combatant {
 
   startReload(now: number) {
     const s = this.inv.slots[this.inv.active], w = this.weapon;
-    if (!s || !w.ammo || this.move.down || this.reloadUntil || s.mag >= w.mag || this.inv.ammo[w.ammo] <= 0) return;
+    if (!s || !w.ammo || this.move.down || this.reloadUntil || s.mag >= w.mag || spareOf(this.inv, this.inv.active) <= 0) return;
     this.healUntil = 0;
     this.reloadUntil = now + w.reloadMs;
     this.invDirty = true;
@@ -201,17 +199,17 @@ export class Combatant {
     this.reloadUntil = 0;
     this.invDirty = true;
     if (!s || !w.ammo) return;
-    const n = Math.min(w.mag - s.mag, this.inv.ammo[w.ammo]);
+    const n = Math.min(w.mag - s.mag, spareOf(this.inv, this.inv.active));
     s.mag += n;
-    this.inv.ammo[w.ammo] -= n;
+    if (s.own === undefined) this.inv.ammo[w.ammo] -= n; else s.own -= n;
   }
   cancelActions() {
     if (this.reloadUntil || this.healUntil || this.busy) this.invDirty = true;
     this.busy = null;
     this.reloadUntil = this.healUntil = 0;
   }
-  addAmmo(kind: keyof typeof AMMO, n: number) {
-    const take = Math.min(n, AMMO[kind].max - this.inv.ammo[kind]);
+  addAmmo(kind: keyof typeof AMMO, n: number, max: number) {
+    const take = Math.max(0, Math.min(n, max - this.inv.ammo[kind]));
     this.inv.ammo[kind] += take;
     return take;
   }

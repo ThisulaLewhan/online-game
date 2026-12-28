@@ -1,6 +1,6 @@
 import type { ChildProcess } from "node:child_process";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { edgeOf, insideOf, mapsOf, type ArenaId, BTN, FLAG, MAP_IDS, royaleMaps, layoutOf, type MapSize, MAX_HP, WEAPONS, heightOf, stanceOf, getWorld, type GameModeId, type MapId, type MatchSettings } from "@dropzone/shared";
+import { ARMOR_ABSORB, edgeOf, insideOf, mapsOf, type ArenaId, BTN, FLAG, MAP_IDS, royaleMaps, layoutOf, type MapSize, MAX_HP, WEAPONS, heightOf, stanceOf, getWorld, type GameModeId, type MapId, type MatchSettings } from "@dropzone/shared";
 import { Combatant, soak } from "../src/systems/player";
 import { Bot, sleep, startServer, until } from "./harness";
 
@@ -109,7 +109,7 @@ it.concurrent("shots do the damage the weapon table says, and heads hurt more", 
     const w = WEAPONS[a.inv!.slots[a.inv!.active]!.w];
     const shoot = async (h: number) => { const n = a.hits.length; for (let i = 0; i < 12 && a.hits.length === n; i++) { a.shootAt(seen().x, seen().y + h, seen().z); await sleep(w.interval + 60); } return a.hits[n]; };
     const body = await shoot(1.0), hp = b.me.hp;
-    expect(body).toMatchObject({ head: false, dmg: Math.round(w.damage) });
+    expect(body).toMatchObject({ head: false, dmg: Math.round(w.damage * (1 - ARMOR_ABSORB)) });
     expect(hp).toBeLessThan(MAX_HP);
     const head = await shoot(1.62);
     expect(head).toMatchObject({ head: true, dmg: Math.min(hp, Math.round(w.damage * w.headMult)) });

@@ -55,7 +55,7 @@ export const newMoveState = (x: number, y: number, z: number, mode: number = MOD
 export const RUN_S = 28;
 const REST_S = 10, WALK_REST_S = 15;
 /** What being tired costs: a little running speed and nothing else. Even then running is far quicker than walking. */
-export const runSpeed = (worn: number) => 6.7 * (1 - 0.1 * clamp((worn - 0.75) / 0.25, 0, 1));
+export const runSpeed = (worn: number) => 6.2 * (1 - 0.1 * clamp((worn - 0.75) / 0.25, 0, 1));
 /** Whether the mouth is under water. */
 export const submerged = (s: { y: number; swim: boolean }) => s.swim && s.y + STAND_HEIGHT - 0.2 < WATER_LEVEL;
 export const heightOf = (stance: number) => (stance <= 1 ? STAND_HEIGHT + (CROUCH_HEIGHT - STAND_HEIGHT) * stance : CROUCH_HEIGHT + (PRONE_HEIGHT - CROUCH_HEIGHT) * (stance - 1));
@@ -351,8 +351,9 @@ export class World {
 
   private pushOut(s: MoveState, h: number) {
     const R = PLAYER_RADIUS;
+    let wedged = false;
     for (let pass = 0; pass < 3; pass++) {
-      let moved = false;
+      let moved = false; wedged = false;
       const k = this.cell(s.x, s.z);
       const lo = s.y + STEP_HEIGHT, hi = s.y + h;
       const list = this.boxCells[k];
@@ -380,12 +381,25 @@ export class World {
         if (c.y1 <= lo || c.y0 >= hi) continue;
         const dx = s.x - c.x, dz = s.z - c.z, r = c.r + R, d2 = dx * dx + dz * dz;
         if (d2 >= r * r) continue;
-        if (c.rock) { if (rockPush(c.rock, s.x, s.z, R, lo, hi, push)) { this.slide(s, push.x, push.z, push.d); moved = true; } continue; }
+        if (c.rock) { if (rockPush(c.rock, s.x, s.z, R, lo, hi, push)) { if (push.d > R) wedged = true; this.slide(s, push.x, push.z, push.d); moved = true; } continue; }
         const d = Math.sqrt(d2) || 1e-4;
         this.slide(s, dx / d, dz / d, r - d);
         moved = true;
       }
       if (!moved) break;
+    }
+    // Fallen between rocks that stand closer together than a body is wide: each pushes into the next one, so they are set on the
+    // nearest free spot, which is mostly on top of one of them.
+    if (wedged) this.unwedge(s, h);
+  }
+  private unwedge(s: MoveState, h: number) {
+    for (let far = 0.3; far < 2.5; far += 0.3) for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2, dx = Math.cos(a), dz = Math.sin(a), x = s.x + dx * far, z = s.z + dz * far, y = this.groundAt(x, z, s.y + 2.5);
+      if (y < s.y - 1 || !this.clear(x, z, PLAYER_RADIUS, y + STEP_HEIGHT, y + h)) continue;
+      // never through a wall
+      let wall = false; for (let d = 0; d < far && !wall; d += 0.1) wall = this.blocked(s.x + dx * d, s.z + dz * d, 0.06, s.y + STEP_HEIGHT, y + h);
+      if (wall) continue;
+      s.x = x; s.z = z; s.y = y; s.vx = s.vz = s.vy = 0; s.grounded = true; return;
     }
   }
   /** Reports every way a standing circle has to be pushed to leave what it overlaps. */

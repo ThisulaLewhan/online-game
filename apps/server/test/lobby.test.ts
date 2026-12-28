@@ -27,6 +27,9 @@ it("creates a coded room, fills to ten, and explains refusals", async () => {
   // everybody chooses their own character and the others see it; nonsense is ignored
   const seen = (id: string) => host.state.players.get(id).woman;
   guests[0].room.send("woman", true); await until(() => seen(guests[0].room.sessionId) === true); expect(seen(host.room.sessionId)).toBe(false);
+  const looks = () => [...host.state.players.values()].map((p: any) => p.look); expect(new Set(looks()).size).toBe(10);
+  const mine = () => host.state.players.get(guests[0].room.sessionId).look; guests[0].room.send("look", 7); await until(() => mine() === 7);
+  for (const v of [10, -1, 1.5, "3", null]) guests[0].room.send("look", v); await sleep(100); expect(mine()).toBe(7);
   guests[0].room.send("woman", "no"); await sleep(100); expect(seen(guests[0].room.sessionId)).toBe(true);
 
   // only the host can start, change settings or kick

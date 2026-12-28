@@ -13,7 +13,7 @@ const RISE_FROM = 45, RISE_TO = 118, NEAR = 120, LOST = 170, SEND = 140, APART =
 const FILL_MS = 450, REFILL_MS = 2500;
 /** Those within so many metres join in when one of them has found somebody, and at most so many. */
 const JOIN = 25, JOINERS = 4;
-const WALK = 1.35, RUSH = 3, RUN = 4.7, RADIUS = 0.32;
+const WALK = 1.2, RUSH = 2.65, RUN = 4.1, RADIUS = 0.32;
 /** They notice somebody who stands in plain sight from SIGHT. Somebody low is only noticed close by and in front of them, FRONT being how narrow that is (0.5 is 60 degrees to either side), so anybody can sneak up from the side or from behind. Steps closer than CLOSE give away exactly where somebody is. */
 const SIGHT = 36, SIGHT_IDLE = 20, SIGHT_CROUCHED = 5, SIGHT_LYING = 2, FRONT = 0.5, CLOSE = 11;
 /** Ways searched for in one tick, and how far ahead they plan one. */

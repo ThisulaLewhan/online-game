@@ -1,5 +1,5 @@
 import {
-  AMMO, ARMOR_VALUE, AUTO_RANGE, MAX_CANS, MAX_FLARES, MAX_FRAGS, MAX_MEDKITS, MAX_SMOKES, MAX_STONES, WATER_LEVEL, WEAPONS, isAmmo, isHelmet, isWeapon, RARE, canReach, sampleGrid, sees,
+  AMMO, ARMOR_VALUE, AWM_ROUNDS, carryMax, AUTO_RANGE, MAX_CANS, MAX_FLARES, MAX_FRAGS, MAX_MEDKITS, MAX_SMOKES, MAX_STONES, WATER_LEVEL, WEAPONS, isAmmo, isHelmet, isWeapon, RARE, canReach, sampleGrid, sees,
   type ArmorId, type DropWhat, type GunId, type LootKind, type MapSize, type PickedMsg, type Rng, type Spot, type World, type ZoneCircle,
 } from "@dropzone/shared";
 import { LootState, type RoomState } from "../schemas/state";
@@ -159,13 +159,47 @@ export const fillNightDrop = (rng: Rng, guns: GunId[]): [LootKind, number][] => 
 export const fillFlareDrop = (rng: Rng, guns: GunId[]): [LootKind, number][] => [...fillDrop(rng, guns, false, 1), ["medkit", 1], ["smoke", 1]];
 
 /** Fills the empty loot spots of an arena. Reserve ammunition comes with every spawn there, so none is laid out. */
-export function stockArena(state: RoomState, world: World, rng: Rng, fill: number, guns: GunId[], c: ZoneCircle, vests: boolean) {
-  const table = ARENA_TABLE.filter(([k]) => (isWeapon(k) ? guns.includes(k) : vests || k === "medkit" || k === "smoke")), taken = [...state.loot.values()];
+export function stockArena(state: RoomState, world: World, rng: Rng, fill: number, guns: GunId[], c: ZoneCircle, lays: (k: LootKind) => boolean) {
+  const table = ARENA_TABLE.filter(([k]) => (isWeapon(k) ? guns.includes(k) : lays(k))), taken = [...state.loot.values()];
   for (const s of world.map.lootSpots) {
     if (Math.hypot(s.x - c.x, s.z - c.z) > c.r - 3 || taken.some((l) => Math.hypot(l.x - s.x, l.z - s.z) < 3.2 && Math.abs(l.y - s.y) < 1.5) || !rng.chance(fill)) continue;
     const kind = draw(rng, table), at = strew(world, rng, s);
     dropLoot(state, world, kind, isWeapon(kind) ? WEAPONS[kind].mag : kind in ARMOR_VALUE ? ARMOR_VALUE[kind as ArmorId] : 1, at.x, at.y, at.z);
   }
+}
+
+const housed = new Map<string, World["map"]["lootSpots"]>();
+/** Places of a map that have a roof over them. */
+function underRoof(world: World) {
+  const key = world.map.key, have = housed.get(key); if (have) return have;
+  const all = world.map.lootSpots.filter((s) => roofed(world, s.x, s.y, s.z)); housed.set(key, all); return all;
+}
+/** Snipers only, where nothing else heals: brings the med kits that lie inside houses back up to `want`, each time in other rooms. */
+export function stockHouses(state: RoomState, world: World, rng: Rng, want: number) {
+  const kits = [...state.loot.values()].filter((l) => l.kind === "medkit"), people = [...state.players.values()].filter((p) => p.alive);
+  const free = underRoof(world).filter((s) => !people.some((p) => Math.hypot(p.x - s.x, p.z - s.z) < 6));
+  let lie = kits.filter((l) => underRoof(world).some((s) => Math.hypot(s.x - l.x, s.z - l.z) < 2 && Math.abs(s.y - l.y) < 1)).length;
+  while (lie < want && free.length) {
+    const [s] = free.splice(rng.int(free.length), 1); if (kits.some((l) => Math.hypot(l.x - s.x, l.z - s.z) < 2 && Math.abs(l.y - s.y) < 1.5)) continue;
+    dropLoot(state, world, "medkit", 1, s.x, s.y, s.z); lie++;
+  }
+}
+
+/** Snipers only: lays the one AWM of the match on open ground as near to the middle of the map as there is some. */
+export function layPrize(state: RoomState, world: World) {
+  const m = world.map;
+  for (let r = 0; r < 25; r += 0.5) for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * Math.PI * 2, x = Math.cos(a) * r, z = Math.sin(a) * r, y = m.height(x, z);
+    if (lies(world, x, z, y) && world.clear(x, z, 0.6, y + 0.3, y + 1.8)) return dropLoot(state, world, "sniper", AWM_ROUNDS, x, y, z);
+  }
+  return dropLoot(state, world, "sniper", AWM_ROUNDS, 0, m.height(0, 0), 0);
+}
+/** What somebody leaves behind in that mode: the bullets of the Kar98k, and the AWM if they had it and it still has some. */
+export function leaveRounds(state: RoomState, world: World, p: Combatant) {
+  const { x, y, z } = p.move, inv = p.inv, kar = inv.slots.find((s) => s?.w === "scout"), awm = inv.slots.find((s) => s?.w === "sniper");
+  const n = (kar?.mag ?? 0) + inv.ammo.ammo762, left = awm ? awm.mag + (awm.own ?? 0) : 0;
+  if (left > 0) dropLoot(state, world, "sniper", left, x, y, z);
+  return n > 0 ? dropLoot(state, world, "ammo762", n, x + 0.4, y, z) : null;
 }
 
 const LIMITS = { medkit: ["medkits", MAX_MEDKITS, "Med kits"], frag: ["frags", MAX_FRAGS, "Frag grenades"], smoke: ["smokes", MAX_SMOKES, "Smoke grenades"], fuelcan: ["cans", MAX_CANS, "Fuel cans"], flare: ["flares", MAX_FLARES, "Flare guns"], stone: ["stones", MAX_STONES, "Stones"] } as const;
@@ -174,10 +208,10 @@ const LIMITS = { medkit: ["medkits", MAX_MEDKITS, "Med kits"], frag: ["frags", M
  * Whether this is something nobody would leave behind: rounds for a gun they carry, better armour, medicine and
  * grenades up to the limit, and a gun for an empty hand. Fuel cans and swapping guns stay the player's choice.
  */
-export function wants(p: Combatant, l: { kind: string; n: number }) {
+export function wants(mode: string, p: Combatant, l: { kind: string; n: number }) {
   const kind = l.kind as LootKind, inv = p.inv;
   if (isWeapon(kind)) return inv.slots.includes(null) && !inv.slots.some((s) => s?.w === kind) && !p.healUntil && !p.busy;
-  if (isAmmo(kind)) return inv.ammo[kind] < AMMO[kind].max && inv.slots.some((s) => s && WEAPONS[s.w].ammo === kind);
+  if (isAmmo(kind)) return inv.ammo[kind] < carryMax(mode, inv, kind) && inv.slots.some((s) => s && WEAPONS[s.w].ammo === kind);
   if (kind === "fuelcan") return false;
   if (kind === "ghillie") return !p.state.suit;
   if (kind in LIMITS) { const [slot, max] = LIMITS[kind as keyof typeof LIMITS]; return inv[slot] < max; }
@@ -187,7 +221,7 @@ export function wants(p: Combatant, l: { kind: string; n: number }) {
 export function gather(state: RoomState, world: World, p: Combatant, crate?: Set<string>) {
   const m = p.move, out: PickedMsg[] = [];
   for (const [id, l] of [...state.loot.entries()]) {
-    if (Math.abs(l.x - m.x) > AUTO_RANGE || Math.abs(l.z - m.z) > AUTO_RANGE || Math.hypot(l.x - m.x, l.z - m.z) > AUTO_RANGE || p.shun.has(id) || crate?.has(id) || !wants(p, l) || !canReach(world, m, l)) continue;
+    if (Math.abs(l.x - m.x) > AUTO_RANGE || Math.abs(l.z - m.z) > AUTO_RANGE || Math.hypot(l.x - m.x, l.z - m.z) > AUTO_RANGE || p.shun.has(id) || crate?.has(id) || !wants(state.mode, p, l) || !canReach(world, m, l)) continue;
     out.push(takeLoot(state, world, p, id));
   }
   return out;
@@ -233,10 +267,12 @@ export function takeLoot(state: RoomState, world: World, p: Combatant, id: strin
       else { const old = inv.slots[slot]!; if (old.w !== "fists") p.shun.add(dropLoot(state, world, old.w, old.mag, p.move.x, p.move.y, p.move.z)); }
     }
     const wasEmpty = !inv.slots[inv.active];
-    inv.slots[slot] = { w: kind, mag: l.n };
+    // The AWM of a sniper match has bullets of its own, and `n` counts all of them.
+    const mag = Math.min(l.n, WEAPONS[kind].mag);
+    inv.slots[slot] = state.mode === "sniper" && kind === "sniper" ? { w: kind, mag, own: l.n - mag } : { w: kind, mag: l.n };
     if (wasEmpty || slot === inv.active) { inv.active = slot; p.cancelActions(); }
   } else if (isAmmo(kind)) {
-    const took = p.addAmmo(kind, l.n);
+    const took = p.addAmmo(kind, l.n, carryMax(state.mode, inv, kind));
     if (!took) return { why: `${AMMO[kind].name} is full` };
     n = took;
     if (took < l.n) { l.n -= took; p.invDirty = true; return { kind, n }; }

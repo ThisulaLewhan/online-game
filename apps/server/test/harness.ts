@@ -65,7 +65,7 @@ export class Bot {
     r.onMessage("emote", (m) => this.emotes.push(m));
     r.onMessage("help", () => {});
     r.onMessage("pong", () => {});
-    r.onStateChange((s: any) => { if (s.phase === "countdown" && this.quick && s.mode === "tdm" && this.me?.inMatch && !this.me.ready) r.send("kitReady"); });
+    r.onStateChange((s: any) => { if (s.phase === "countdown" && this.quick && rulesOf(s).loadout && this.me?.inMatch && !this.me.ready) r.send("kitReady"); });
     r.onLeave((c) => (this.left = c));
     return this;
   }

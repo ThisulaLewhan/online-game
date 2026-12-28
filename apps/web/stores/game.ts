@@ -5,7 +5,7 @@ import type { GameModeId, ThrowKind, UseKind, VehicleKind, InvMsg, KillMsg, MapI
 
 export type Screen = "menu" | "create" | "join" | "howto" | "settings" | "lobby" | "game";
 
-export interface LobbyPlayer { id: string; name: string; slot: number; woman: boolean; ready: boolean; connected: boolean; loaded: boolean; team: number }
+export interface LobbyPlayer { id: string; name: string; slot: number; woman: boolean; look: number; ready: boolean; connected: boolean; loaded: boolean; team: number }
 export interface LobbyInfo extends MatchSettings { code: string; phase: Phase; hostId: string; players: LobbyPlayer[] }
 
 export interface Rank { id: string; name: string; slot: number; team: number; score: number; kills: number; deaths: number; alive: boolean; /** health of team mates and yourself, null for anyone else */ hp: number | null; down: boolean }
@@ -63,6 +63,8 @@ export interface Hud {
 export interface Use { k: UseKind; id: string; text: string }
 /** What the driver and passengers need to know about their vehicle. */
 export interface RideInfo { kind: VehicleKind; name: string; speed: number; hp: number; fuel: number; seat: number; seats: number; taken: boolean[] }
+/** How long a line about a kill stays on the screen. */
+export const FEED_MS = 6000;
 export interface Feed extends KillMsg { key: number }
 export interface Toast { key: number; text: string; tone: "info" | "good" | "bad" }
 

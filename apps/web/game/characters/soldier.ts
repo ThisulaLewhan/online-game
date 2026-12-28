@@ -341,7 +341,10 @@ export class Soldier {
     const st = ride || swims ? 0 : Math.max(s.stance, this.kneel), pr = clamp(st - 1, 0, 1), up = 1 - pr;
     if (pr > 0.4) dir = 0;
     if (ride) this.legYaw = clamp(wrapAngle(ride.yaw - s.yaw), -1.7, 1.7); else this.legYaw += wrapAngle(dir - this.legYaw) * (1 - Math.exp(-10 * dt));
-    this.lean = ease(this.lean, (-rz / 7) * 0.24 * up, 7); this.strafe = ease(this.strafe, (rx / 7) * 0.12 * up, 7);
+    // Weight is carried over the balls of the feet: a little forward whichever way they go and while they stand, more the faster they go ahead.
+    // Leaning the other way when going backwards or sideways would push the belly out in front of the shoulders.
+    const poise = !s.alive || ride || swims || climbing || down || falling || chute ? 0 : this.weapon === "fists" ? 0.035 : moving ? 0.1 : 0.075;
+    this.lean = ease(this.lean, Math.max((-rz / 7) * 0.24, poise) * up, 7); this.strafe = ease(this.strafe, (rx / 7) * 0.12 * up, 7);
     // The first push says how high the edge is: the body is thrown just far enough to clear it.
     if (over && !this.over) { this.edge = this.high = clamp((s.vy * s.vy) / (2 * GRAVITY) - 0.07, 0.3, 2.1); this.gone = 0; }
     if (!over && this.over) this.swap = Math.max(this.swap, 0.7);
@@ -356,7 +359,7 @@ export class Soldier {
     const gait = clamp((speed - 2.4) / 2, 0, 1), low1 = Math.min(1, st) * up;
     const fast = clamp((speed - 4.4) / 2.2, 0, 1), duty = speed < 2.3 ? lerp(0.62, 0.55, clamp((speed - 1.2) / 1.1, 0, 1)) : speed < 4.3 ? lerp(0.55, 0.32, (speed - 2.3) / 2) : lerp(0.32, 0.25, fast);
     // Sideways the steps are shorter and quicker, or the legs would cross.
-    const reach = lerp(lerp(0.74, 0.88, gait), 0.72, low1) * (1 - 0.42 * Math.abs(Math.sin(ride ? 0 : this.legYaw))), cyc = Math.min(speed < 2.4 ? lerp(1.12, 0.82, speed / 2.4) : lerp(lerp(0.82, 0.64, gait), 0.54, fast), reach / Math.max(0.1, speed * duty));
+    const reach = lerp(lerp(0.74, 0.88, gait), 0.72, low1) * (1 - 0.5 * Math.abs(Math.sin(ride ? 0 : this.legYaw))), cyc = Math.min(speed < 2.4 ? lerp(1.12, 0.82, speed / 2.4) : lerp(lerp(0.82, 0.64, gait), 0.54, fast), reach / Math.max(0.1, speed * duty));
     const before = this.phase;
     if (moving && gnd) this.phase += (dt / cyc) * back;
     if (moving && gnd && Math.floor(before * 2) !== Math.floor(this.phase * 2)) this.onStep?.();
@@ -464,7 +467,7 @@ export class Soldier {
       const wide = lerp(0.03, 0.055, cr), stag = (1 - amp) * (side > 0 ? 0.13 : -0.1) * (0.6 + cr);
       toe = lerp(toe * amp, right * -1.05, knee); lift = lift * amp + 0.13 * Math.sin(right * 1.05) * knee;
       // Each foot keeps to its own line along the way it goes, and to its own side of the body.
-      const line = side * (0.1 + wide * (1 - amp * 0.6)), foot = new V(line * (cy + 1.25 * Math.abs(sy)) - sy * d, 0.095 + lift, -cy * d - line * sy * 0.9 + lerp(stag + 0.02, right ? 0.36 : -0.2, knee));
+      const line = side * (0.1 + wide * (1 - amp * 0.6)), foot = new V(line * (cy + 1.9 * Math.abs(sy)) - sy * d, 0.095 + lift, -cy * d - line * sy * 0.9 + lerp(stag + 0.02, right ? 0.36 : -0.2, knee));
       if (air > 0.02) {
         // Off the ground: one knee drives up with the other leg stretched behind, both tuck at the top, then reach for the ground.
         const r = rise * 0.5 + 0.5, split = lerp(0.45, 1, clamp(Math.abs(this.pace) / 4, 0, 1)), sway = chute ? Math.sin(this.clock * 1.3 + side) * 0.05 : 0;
