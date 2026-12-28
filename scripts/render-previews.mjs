@@ -23,6 +23,7 @@ const VIEWS = {
   library: [[-16, 6.6, 10], [6, 1.4, -4]],
   town: [[-46, 17, 34], [0, 1, 0]],
   range: [[-72, 21, 38], [0, 0, -4]],
+  ward: [[-20, 13, 27], [3, 0, -8]],
 };
 
 /**
@@ -37,6 +38,7 @@ const MODES = {
   gungame: { map: "library", eye: [0, 1.5, 3.9], look: [0, 1.05, 0], cast: [[0, -0.5, 0, "magnum", 4, 4, { f: AIM }]], guns: [["sniper", -1.25, 1.75], ["scar", -1.2, 1.3], ["shotgun", -1.2, 0.85], ["ak", 1.2, 1.75], ["pdw", 1.2, 1.3], ["lmg", 1.2, 0.85]] },
   sniper: { map: "range", eye: [-1.5, 0.75, 2.9], look: [0.2, 0.3, 0], cast: [[0, 0, 28, "sniper", 4, 4, { f: PRONE | AIM, s: 2 }]] },
   survival: { map: "ruins", eye: [0.2, 1.7, 5.4], look: [0, 0.95, 0], cast: [[-1.9, 1.1, 75, "shotgun", 3, 3, { f: AIM }], [1.9, 0.7, -80, "smg", 2, 2, { f: AIM, fire: 1 }], [0.2, -2.6, 5, "ak", 0, 0, { f: AIM }]] },
+  waves: { map: "ward", at: [6, 21], yaw: Math.PI, eye: [0.6, 1.95, 4.8], look: [-0.3, 1.1, 0], cast: [[1.15, 0.9, 165, "shotgun", 0, 0, { f: AIM, fire: 1 }]], dead: [[-1.6, -1.6, 0, 20, 0.7], [0.1, -3, 0, 0, 0.2], [-3.2, -4, 1, 25, 0.5], [2.6, -5, 5, -15, 0.9], [1, -5.6, 0, -5, 0.4], [-1.4, -6.2, 4, 5, 0.6], [-4.8, -7, 0, 25, 0.1], [4.6, -6.4, 0, -25, 0.3]] },
   classic: { map: "island", at: [16, 80], yaw: 0.35, eye: [0, 36, 12], look: [1, 33, 0], cast: [[-2.8, 0, 200, "fists", 0, 0, { f: CHUTE, y: 33.4 }], [4.4, -9, 190, "fists", 1, 1, { f: CHUTE, y: 32.4 }], [10, -26, 185, "fists", 2, 0, { f: CHUTE, y: 30.5 }]] },
 };
 
@@ -52,7 +54,7 @@ const save = async (data, path, size, opts) => { await sharp(Buffer.from(data.sp
 const room = () => page.evaluate(async () => { const d = window.__dz; if (!d.net.state?.players) await d.net.create({ map: "island", size: "L", mode: "classic" }); });
 const goTo = async (id, size) => {
   // The room has to be on a mode that is played there.
-  const mode = { depot: "tdm", ruins: "tdm", library: "gungame", town: "hold", range: "sniper" }[id] ?? "classic";
+  const mode = { depot: "tdm", ruins: "tdm", library: "gungame", town: "hold", range: "sniper", ward: "waves" }[id] ?? "classic";
   await page.evaluate(([mode, map, size]) => { window.__dz.net.send("settings", { mode }); window.__dz.net.send("settings", { map, size: size ?? (map === "island" ? "XL" : "L") }); }, [mode, id, size]);
   await page.waitForFunction(([map, size]) => window.__dz.game.getState().mapReady?.startsWith(`${map}-${size ?? ""}`) && !window.__dz.game.getState().mapLoading, [id, size], { timeout: 60000 });
 };
@@ -86,7 +88,7 @@ if (!what || what === "minimaps") {
   await page.waitForFunction(() => window.__dz.net.state?.players);
   for (const id of Object.keys(VIEWS)) {
     if (only.length && !only.includes(id)) continue;
-    for (const size of ["depot", "ruins", "library", "town", "range"].includes(id) ? ["A"] : id === "island" ? ["S", "L", "XL"] : ["S", "L"]) {
+    for (const size of ["depot", "ruins", "library", "town", "range", "ward"].includes(id) ? ["A"] : id === "island" ? ["S", "L", "XL"] : ["S", "L"]) {
       await goTo(id, size);
       const data = await page.evaluate(() => {
         const d = window.__dz, map = d.session.world.map, from = d.mapImage(map)[0], k = from.width / map.grid.span, r = d.reach(map.id, map.size), c = document.createElement("canvas");
@@ -120,6 +122,17 @@ if (!what || what === "modes") {
         m.geometry.computeBoundingBox(); const mid = m.geometry.boundingBox.getCenter(new T.Vector3());
         m.rotation.y = yaw + (right < 0 ? -1 : 1) * Math.PI / 2; m.scale.setScalar(1.15); m.position.set(x, base + up, z).sub(mid.multiplyScalar(1.15).applyEuler(m.rotation)); m.castShadow = true;
         d.scene.add(m); made.push(m);
+      }
+      if (S.dead) {
+        // Zombies: right, toward the camera, kind, turn, moment of their step.
+        const view = new d.ZombieView();
+        for (const [right, near, kind, turn, step] of S.dead) {
+          const [x, , z] = place(right, 0, near), crowd = view.crowd[kind], big = kind === 5 ? 1.6 : 1;
+          crowd.mesh.setMatrixAt(crowd.n, new T.Matrix4().compose(new T.Vector3(x, w.map.height(x, z), z), new T.Quaternion().setFromEuler(new T.Euler(0, yaw + (turn * Math.PI) / 180, 0, "YXZ")), new T.Vector3(big, big, big)));
+          crowd.anim.setXYZW(crowd.n++, step * 6.28, 0.8, 0.6, 0);
+        }
+        for (const c of view.crowd) if (c.n) view.show(c);
+        view.group.visible = true; d.scene.add(view.group); made.push(view.group);
       }
       const eye = place(S.eye[0], base + S.eye[1], S.eye[2]), look = place(S.look[0], base + S.look[1], S.look[2]);
       eye[1] = Math.max(eye[1], w.map.height(eye[0], eye[2]) + 0.4);
@@ -168,19 +181,19 @@ if (!what || what === "items") {
   }
 }
 
-// The five kinds of zombies for the survival guide, in moonlight but clear to see.
+// The kinds of zombies for the survival guide, in moonlight but clear to see.
 if (!what || what === "zombies") {
   await mkdir(file("zombies"), { recursive: true });
-  for (const [k, id] of ["hollow", "screamer", "sleeper", "climber", "spitter"].entries()) {
+  for (const [k, id] of ["hollow", "screamer", "sleeper", "climber", "spitter", "warden"].entries()) {
     if (only.length && !only.includes(id)) continue;
     const data = await page.evaluate((k) => {
       const d = window.__dz, T = d.three, view = new d.ZombieView(), crowd = view.crowd[k], down = k === 2;
       d.engine.update = () => {};
-      const [turn, lift] = down ? [-Math.PI / 2, 0.24] : [0, 0], yaw = [2.7, 2.75, 1.95, 2.35, 2.6][k];
+      const [turn, lift] = down ? [-Math.PI / 2, 0.24] : [0, 0], yaw = [2.7, 2.75, 1.95, 2.35, 2.6, 2.65][k];
       crowd.mesh.setMatrixAt(0, new T.Matrix4().compose(new T.Vector3(down ? Math.sin(yaw) * 0.9 : 0, lift, down ? Math.cos(yaw) * 0.9 : 0), new T.Quaternion().setFromEuler(new T.Euler(turn, yaw, 0, "YXZ")), new T.Vector3(1, 1, 1)));
-      crowd.anim.setXYZW(0, 1.1, [0.45, 0.15, 0, 0.6, 0.2][k], [0.75, -1, 0, 0, 0.1][k], 0); crowd.n = 1; view.show(crowd); view.group.visible = true;
+      crowd.anim.setXYZW(0, 1.1, [0.45, 0.15, 0, 0.6, 0.2, 0.3][k], [0.75, -1, 0, 0, 0.1, 0.2][k], 0); crowd.n = 1; view.show(crowd); view.group.visible = true;
       const scene = new T.Scene(); scene.add(view.group);
-      const [w, y] = [[0.98, 0.88], [1.02, 0.94], [0.95, 0.25], [0.8, 0.5], [0.98, 0.88]][k], cam = new T.OrthographicCamera(-w * 16 / 9, w * 16 / 9, w, -w, 0.1, 30);
+      const [w, y] = [[0.98, 0.88], [1.02, 0.94], [0.95, 0.25], [0.8, 0.5], [0.98, 0.88], [1.02, 0.92]][k], cam = new T.OrthographicCamera(-w * 16 / 9, w * 16 / 9, w, -w, 0.1, 30);
       cam.position.set(0, y + (down ? 3 : 1.1), 6); cam.lookAt(0, y, 0);
       const key = new T.DirectionalLight("#dbe6f2", 7); key.position.set(-3, 4, 5); const rim = new T.DirectionalLight("#9fc0e6", 9); rim.position.set(3, 3, -4);
       scene.add(key, rim, new T.HemisphereLight("#c4d2e0", "#5a5850", 4));

@@ -1,8 +1,9 @@
 import { MODES, type MatchSettings } from "./modes";
 import { clamp, lerp } from "./rng";
+import { WAVE_HOUR } from "./waves";
 
-/** A match on the extra large map runs from the afternoon through a night into the next morning. Every other match stays in daylight. */
-export const hasNight = (s: Pick<MatchSettings, "mode" | "size">) => s.size === "XL" && MODES[s.mode].royale;
+/** A match on the extra large map runs from the afternoon through a night into the next morning. Zombie waves are played in the middle of a night that never ends. Every other match stays in daylight. */
+export const hasNight = (s: Pick<MatchSettings, "mode" | "size">) => s.mode === "waves" || (s.size === "XL" && MODES[s.mode].royale);
 
 /** Hours of the clock, counted on past midnight: 28 is 4 AM. The clock runs evenly, so a third of a match and a little more is full night. */
 export const START_H = 14, DARK_H = 20, PALE_H = 28, END_H = 35;
@@ -39,7 +40,7 @@ export function dayAt(share: number): Daytime {
 }
 
 /** The same from the clock of the room. */
-export const dayOf = (s: { startAt: number; duration: number }, now: number) => dayAt((now - s.startAt) / (s.duration * 60000));
+export const dayOf = (s: { startAt: number; duration: number; mode?: string }, now: number) => dayAt(s.mode === "waves" ? WAVE_HOUR : (now - s.startAt) / (s.duration * 60000));
 
 /** "7:40 PM", to ten minutes. */
 export function clockText(hour: number) {

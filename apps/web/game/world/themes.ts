@@ -98,6 +98,7 @@ const ARENAS: Record<ArenaId, Theme> = {
   ruins: { ...ROYALE.valley, stage: { x: -16, z: 4, yaw: 0 }, view: { x: 0, z: 0, r: 64, y: 32, look: 0 } },
   library: { ...ROYALE.island, fill: 3.2, exposure: 1.35, beach: 1.6, stage: { x: 0, z: 4.6, yaw: Math.PI }, view: { x: 0, z: 0, r: 58, y: 30, look: 2 } },
   town: { ...ROYALE.island, sun: [0.55, 0.46, 0.4], sunColor: "#ffdcae", beach: 1.6, stage: { x: -5, z: -4, yaw: -2.2 }, view: { x: 0, z: 0, r: 72, y: 36, look: 0 } },
+  ward: { ...ROYALE.urban, sun: [-0.5, 0.55, 0.5], fill: 1.3, stage: { x: 0, z: 23, yaw: Math.PI }, view: { x: 0, z: 0, r: 60, y: 34, look: 0 } },
   range: { ...ROYALE.desert, stage: { x: -24, z: -6, yaw: 0.8 }, view: { x: 0, z: 0, r: 104, y: 40, look: 0 } },
 };
 export const THEMES: Record<MapId, Theme> = { ...ROYALE, ...ARENAS };

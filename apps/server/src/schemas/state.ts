@@ -47,6 +47,10 @@ export const PlayerState = schema({
   /** what the mode ranks by: kills, or guns completed in gun game */
   score: t.uint8().default(0),
   team: t.uint8().default(0),
+  /** zombie waves: points to spend, the dead put down so far, and which machines were used (see PERKS) */
+  points: t.uint32().default(0),
+  slain: t.uint16().default(0),
+  perks: t.uint8().default(0),
   /** room time (ms) of the next respawn, 0 when none is due */
   backAt: t.float64().default(0),
   /** just respawned and cannot be hurt yet */
@@ -126,6 +130,29 @@ export type DropState = SchemaType<typeof DropState>;
 export const FlareState = schema({ x: t.float32(), y: t.float32(), z: t.float32(), at: t.float64() }, "FlareState");
 export type FlareState = SchemaType<typeof FlareState>;
 
+/** Something a zombie left behind; see BOONS in the shared package. */
+export const BoonState = schema({ k: t.string(), x: t.float32(), y: t.float32(), z: t.float32(), /** room time it is gone */ until: t.float64() }, "BoonState");
+export type BoonState = SchemaType<typeof BoonState>;
+
+/** Zombie waves. */
+export const WaveState = schema({
+  /** the wave that is on or comes next, 0 in other modes, and how many of it are left */
+  n: t.uint16().default(0), left: t.uint16().default(0),
+  /** room time at which it begins, 0 while it is on */
+  at: t.float64().default(0),
+  /** health of the warden in percent, 0 without one */
+  boss: t.uint8().default(0),
+  power: t.boolean().default(false),
+  /** boards left on every window */
+  boards: t.array("uint8"),
+  /** the supply crate: where it stands, who paid, what it found and since when it is held out */
+  crate: t.uint8().default(0), by: t.string().default(""), gun: t.string().default(""), out: t.float64().default(0),
+  /** room time until which points count twice, and until which one hit is enough */
+  double: t.float64().default(0), onehit: t.float64().default(0),
+  boons: t.map(BoonState),
+}, "WaveState");
+export type WaveState = SchemaType<typeof WaveState>;
+
 export const RoomState = schema({
   code: t.string(),
   phase: t.string().default("lobby"),
@@ -163,5 +190,6 @@ export const RoomState = schema({
   smokes: t.map(SmokeState),
   drops: t.map(DropState),
   flares: t.map(FlareState),
+  wave: WaveState,
 }, "RoomState");
 export type RoomState = SchemaType<typeof RoomState>;

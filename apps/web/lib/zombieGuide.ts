@@ -26,3 +26,12 @@ export const ZOMBIE_KINDS: { id: string; name: string; look: string; does: strin
   { id: "climber", name: "Climber", look: "Low, on all fours, with long arms", does: "Goes up a wall more than twice as fast as the others and smells you on a roof first.", tip: "One hit on the wall knocks it down.", brief: "Fast up any wall. One hit knocks it down." },
   { id: "spitter", name: "Spitter", look: "Swollen, with a sick green belly", does: `Stops up to ${SPIT_FAR} m away and spits at the spot you are running to.`, tip: "Change direction when it leans back, or take cover.", brief: `Spits from ${SPIT_FAR} m at where you run. Change direction.` },
 ];
+
+/** Who comes in zombie waves. Nobody sleeps there and nobody can hide, so other things matter. */
+export const WAVE_KINDS: { id: string; name: string; brief: string }[] = [
+  { id: "hollow", name: "Hollow", brief: "Slow at first. From wave 3 on, more and more of them run." },
+  { id: "climber", name: "Climber", brief: "From wave 3. Low, on all fours and a little faster. Aim down." },
+  { id: "spitter", name: "Spitter", brief: `From wave 4. Spits from ${SPIT_FAR} m at where you run. Change direction.` },
+  { id: "screamer", name: "Screamer", brief: "From wave 6. Its scream makes the others faster. Shoot it first." },
+  { id: "warden", name: "The Warden", brief: "Every fifth wave. Slow to fall and hits hard. Keep your distance." },
+];

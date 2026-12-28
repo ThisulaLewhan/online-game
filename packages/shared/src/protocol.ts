@@ -43,7 +43,7 @@ export interface AckMsg {
 }
 
 /** `own`: rounds that belong to this gun alone, instead of the ones carried for every gun of its calibre. */
-export interface InvSlot { w: WeaponId; mag: number; own?: number }
+export interface InvSlot { w: WeaponId; mag: number; own?: number; /** zombie waves: how often the workbench improved it */ up?: number }
 /** Rounds left to load into the gun in that slot. */
 export const spareOf = (inv: InvMsg, slot: number) => { const s = inv.slots[slot], kind = s && WEAPONS[s.w].ammo; return s && kind ? s.own ?? inv.ammo[kind] : 0; };
 export interface InvMsg {
@@ -61,7 +61,7 @@ export interface InvMsg {
   reload: number;
   heal: number;
   /** reviving someone, pouring fuel or killing a zombie from behind: what, how long it takes and how much is left */
-  busy: "" | "revive" | "refuel" | "stab";
+  busy: "" | "revive" | "refuel" | "stab" | "board";
   busyMs: number;
   busyLeft: number;
 }
@@ -76,8 +76,8 @@ export interface NadeMsg { id: number; by: string; k: ThrowKind; s: [number, num
 export type SpitMsg = [number, number, number, number, number, number, number];
 export type BoomKind = "frag" | "fuelcan" | "vehicle";
 export interface BoomMsg { k: BoomKind; x: number; y: number; z: number; r: number; /** grenade that caused it */ id: number }
-/** What a player can use besides loot. */
-export type UseKind = "door" | "ride" | "seat" | "revive" | "refuel" | "stab" | "slash" | "help";
+/** What a player can use besides loot. In zombie waves also a station, a locked gate and a window that lost boards. */
+export type UseKind = "door" | "ride" | "seat" | "revive" | "refuel" | "stab" | "slash" | "help" | "buy" | "gate" | "board";
 /** Who uses the knife, and whether it is the quiet stab from behind or a strike. */
 export type KnifeMsg = [string, "stab" | "slash"];
 export interface UseMsg { k: UseKind; id: string }
@@ -110,6 +110,8 @@ export interface ResultMsg {
   why: "score" | "time" | "last" | "left";
   /** score that would have ended the match, 0 when there was none */
   goal: number;
+  /** zombie waves: the wave everybody got to */
+  wave?: number;
   duration: number;
   rows: ResultRow[];
 }

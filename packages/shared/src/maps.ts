@@ -147,6 +147,11 @@ const ARENAS = {
     blurb: "A long hollow full of tall grass, old walls and mud houses, with lookouts on the slopes around it. Crawl from cover to cover and take the long shot.",
     features: ["Watchtowers and hides on the rim", "Tall grass to lie down in", "Houses, ruins and wrecks down in the hollow", "Long shots from rim to rim"],
   },
+  ward: {
+    ...small(92, 64, 58, "Greywater Hospital"), name: "Greywater Hospital", environment: "Abandoned hospital", seed: 1313,
+    blurb: "A quarantine hospital nobody came back from. You start in the walled court. Behind its gates lie the wards, the power house and a chapel among the graves.",
+    features: ["Four areas behind five locked gates", "Boarded windows the dead climb through", "Two loops to run once the gates are open", "Power brings the lamps and machines back"],
+  },
 } satisfies Record<string, MapInfo>;
 export type RoyaleId = keyof typeof ROYALES;
 export type ArenaId = keyof typeof ARENAS;
@@ -160,7 +165,9 @@ export const aboutMap = (id: MapId, size: MapSize): Pick<MapInfo, "blurb" | "fea
 export const MAPS: Record<MapId, MapInfo> = { ...ROYALES, ...ARENAS };
 /** The islands a royale is played on, and the small maps of the other modes. */
 export const MAP_IDS = Object.keys(ROYALES) as RoyaleId[];
-export const ARENA_IDS = Object.keys(ARENAS) as ArenaId[];
+export const ARENA_IDS = (Object.keys(ARENAS) as ArenaId[]).filter((id) => id !== "ward");
+/** Made for zombie waves, and played in no other mode. */
+export const WAVE_MAP: ArenaId = "ward";
 
 /** One map at one size, in metres. */
 export interface Layout {

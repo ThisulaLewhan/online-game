@@ -54,7 +54,7 @@ export function Board({ hud }: { hud: Hud }) {
   return (
     <div className="absolute inset-0 flex items-center justify-center">
       <table className="w-[34rem] bg-ink/85 text-left text-xl" data-testid="board">
-        <thead className="text-base text-ash"><tr className="border-b border-line"><th className="px-4 py-2 font-medium">{rulesOf(hud).name}</th><th className="w-20 text-right font-medium">{hud.mode === "gungame" ? "Weapons" : "Score"}</th><th className="w-20 text-right font-medium">Kills</th><th className="w-24 pr-4 text-right font-medium">Deaths</th></tr></thead>
+        <thead className="text-base text-ash"><tr className="border-b border-line"><th className="px-4 py-2 font-medium">{rulesOf(hud).name}</th><th className="w-24 text-right font-medium">{hud.mode === "gungame" ? "Weapons" : hud.wave ? "Points" : "Score"}</th><th className="w-20 text-right font-medium">{hud.wave ? "Zombies" : "Kills"}</th><th className="w-24 pr-4 text-right font-medium">Deaths</th></tr></thead>
         <tbody>{hud.ranks.map((p) => (
           <tr key={p.id} className={p.id === me ? "bg-steel" : ""}><td className="px-4 py-1.5"><i className="mr-3 inline-block h-4 w-1.5" style={{ background: teams ? TEAM_COLORS[p.team] : SLOT_COLORS[p.slot] }} />{p.name}</td><td className="text-right tabular-nums">{p.score}</td><td className="text-right tabular-nums">{p.kills}</td><td className="pr-4 text-right tabular-nums">{p.deaths}</td></tr>
         ))}</tbody>

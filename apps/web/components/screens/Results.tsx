@@ -14,6 +14,7 @@ const WON: Partial<Record<GameModeId, string>> = { survival: "MOST KILLS WINS", 
 
 function headline(r: ResultMsg, won: boolean) {
   const m = rulesOf(r);
+  if (r.wave) return r.why === "score" ? `${r.wave} WAVES SURVIVED` : `OVERRUN IN WAVE ${r.wave}`;
   if (isCoop(m)) return r.team < 0 ? "NOBODY SURVIVED" : "YOUR TEAM SURVIVED";
   if (m.teams) return r.team < 0 ? "DRAW" : `${r.winner.toUpperCase()} TEAM WINS`;
   if (won) return m.respawns ? WON[r.mode] : "LAST ONE STANDING";
@@ -21,6 +22,7 @@ function headline(r: ResultMsg, won: boolean) {
 }
 function reason(r: ResultMsg) {
   const t = clock(r.duration / 1000);
+  if (r.wave) return r.why === "score" ? `The hospital held for ${t}.` : `${r.rows.length > 1 ? "Your team" : "You"} held out for ${t}.`;
   if (r.why === "left") return `Nobody was left to play against after ${t}.`;
   if (r.why === "time" && isCoop(rulesOf(r))) return `You lasted ${t}, until the final circle.`;
   if (r.why === "time") return `Time ran out after ${t}.`;
@@ -51,7 +53,7 @@ export default function Results() {
   const set = useGame((s) => s.set);
   const mode = rulesOf(r), myTeam = r.rows.find((x) => x.id === me)?.team;
   const won = r.winnerId === me || (r.team >= 0 && r.team === myTeam);
-  const host = lobby?.hostId === me, honours = awards(r), dead = r.rows.some((p) => p.zombies > 0);
+  const host = lobby?.hostId === me, honours = awards(r), dead = !!r.wave || r.rows.some((p) => p.zombies > 0), foes = !r.wave;
   const toLobby = () => set({ result: null, dead: null });
   const again = () => {
     toLobby();
@@ -63,17 +65,17 @@ export default function Results() {
     <Emotes />
     <section className="pointer-events-auto absolute inset-y-0 left-0 flex w-[min(620px,50vw)] flex-col overflow-y-auto bg-ink/85 px-8 py-8 touch:pl-[calc(var(--sl)+16px)] touch:pr-4 touch:py-4 tall:inset-x-0 tall:top-auto tall:h-[56dvh] tall:w-full tall:pr-[calc(var(--sl)+16px)]" data-scroll>
       <div className="slide-in my-auto w-full touch:my-0">
-        <h1 className={`font-stencil text-[clamp(2.6rem,5.6vw,5rem)] leading-[0.9] touch:text-[clamp(1.9rem,5.4vw,3rem)] ${won ? "text-ember" : "text-bone"}`}>{headline(r, won)}</h1>
+        <h1 className={`font-stencil text-balance text-[clamp(2.6rem,5.6vw,5rem)] leading-[0.9] touch:text-[clamp(1.9rem,5.4vw,3rem)] ${won ? "text-ember" : "text-bone"}`}>{headline(r, won)}</h1>
         <p className="mt-4 text-xl text-ash touch:mt-2 touch:text-base">{mode.name}. {reason(r)}</p>
-        {mode.teams && !mode.royale && r.mode !== "gungame" && <p className="mt-4 flex gap-3 font-display text-4xl font-bold text-ink touch:mt-2 touch:text-2xl" data-testid="team-score">{r.teamScores.map((n, t) => (!mode.crew || r.rows.some((p) => p.team === t)) && <span key={t} className="min-w-16 px-4 py-1 text-center" style={{ background: TEAM_COLORS[t] }}>{n}</span>)}</p>}
+        {mode.teams && !mode.royale && !r.wave && r.mode !== "gungame" && <p className="mt-4 flex gap-3 font-display text-4xl font-bold text-ink touch:mt-2 touch:text-2xl" data-testid="team-score">{r.teamScores.map((n, t) => (!mode.crew || r.rows.some((p) => p.team === t)) && <span key={t} className="min-w-16 px-4 py-1 text-center" style={{ background: TEAM_COLORS[t] }}>{n}</span>)}</p>}
         {honours.length > 0 && <ul className="mt-5 space-y-1 text-lg leading-snug touch:mt-2 touch:text-base" data-testid="awards">{honours.map((a) => <li key={a.title}><b className="text-ember">{a.title}:</b> {a.name} <span className="text-ash">{a.why}</span></li>)}</ul>}
         <table className="mt-5 w-full text-left text-lg touch:mt-3 touch:text-base">
-          <thead className="text-ash"><tr className="border-b border-line"><th className="w-14 py-2 font-medium touch:w-12 touch:py-1">Place</th><th className="font-medium">Player</th>{(r.mode === "gungame" || r.mode === "hold") && <th className="w-20 text-right font-medium">{r.mode === "hold" ? "Points" : "Weapons"}</th>}<th className="w-16 text-right font-medium">Kills</th>{dead && <th className="w-20 text-right font-medium">Zombies</th>}{mode.respawns && <th className="w-16 text-right font-medium">Deaths</th>}<th className="w-20 text-right font-medium short:hidden">Damage</th>{!mode.respawns && <th className="w-20 text-right font-medium">Survived</th>}</tr></thead>
+          <thead className="text-ash"><tr className="border-b border-line"><th className="w-14 py-2 font-medium touch:w-12 touch:py-1">Place</th><th className="font-medium">Player</th>{(r.mode === "gungame" || r.mode === "hold") && <th className="w-20 text-right font-medium">{r.mode === "hold" ? "Points" : "Weapons"}</th>}{foes && <th className="w-16 text-right font-medium">Kills</th>}{dead && <th className="w-20 text-right font-medium">Zombies</th>}{mode.respawns && <th className="w-16 text-right font-medium">Deaths</th>}<th className="w-20 text-right font-medium short:hidden">Damage</th>{!mode.respawns && <th className="w-20 text-right font-medium">Survived</th>}</tr></thead>
           <tbody>
             {r.rows.map((p) => (
               <tr key={p.id} className={`border-b border-steel ${p.id === me ? "bg-steel/70" : ""}`}>
                 <td className="py-2 pl-2 font-display text-2xl font-bold touch:py-1 touch:text-xl">{p.place}</td><td className="max-w-0 truncate">{mode.teams && <i className="mr-3 inline-block h-4 w-1.5" style={{ background: TEAM_COLORS[p.team] }} />}{p.name}</td>
-                {(r.mode === "gungame" || r.mode === "hold") && <td className="text-right tabular-nums">{p.score}</td>}<td className="text-right tabular-nums">{p.kills}</td>{dead && <td className="text-right tabular-nums">{p.zombies}</td>}{mode.respawns && <td className="text-right tabular-nums">{p.deaths}</td>}<td className="text-right tabular-nums short:hidden">{shown(p.damage)}</td>{!mode.respawns && <td className="pr-2 text-right tabular-nums">{clock(p.survived / 1000)}</td>}
+                {(r.mode === "gungame" || r.mode === "hold") && <td className="text-right tabular-nums">{p.score}</td>}{foes && <td className="text-right tabular-nums">{p.kills}</td>}{dead && <td className="text-right tabular-nums">{p.zombies}</td>}{mode.respawns && <td className="text-right tabular-nums">{p.deaths}</td>}<td className="text-right tabular-nums short:hidden">{shown(p.damage)}</td>{!mode.respawns && <td className="pr-2 text-right tabular-nums">{clock(p.survived / 1000)}</td>}
               </tr>
             ))}
           </tbody>

@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import {
-  LADDER, MAPS, MAP_SIZES, MODES, RESPAWN_S, SQUAD_NAMES, aboutMap, acrossOf, durationsOf, hasNight, mapsOf, mergeSettings, rulesOf, squadsOf, sizesOf, targetsOf,
+  LADDER, MAPS, MAP_SIZES, MODES, RESPAWN_S, SQUAD_NAMES, aboutMap, acrossOf, durationsOf, hasNight, isWaves, mapsOf, mergeSettings, rulesOf, squadsOf, sizesOf, targetsOf,
   type GameModeId, type MatchSettings, type RoyaleSize,
 } from "@dropzone/shared";
 import { sfx } from "@/game/audio";
@@ -14,10 +14,10 @@ import { Facts, ModeImage, targetLabel } from "./MatchSetup";
 
 /** The limits of a match in a few words. */
 export function brief(s: MatchSettings) {
-  const m = MODES[s.mode], out: string[] = [SQUAD_NAMES[s.squad]];
+  const m = MODES[s.mode], out: string[] = isWaves(s) ? [s.target ? `${s.target} waves` : "Endless"] : [SQUAD_NAMES[s.squad]];
   if (s.duration) out.push(`${s.duration} min`);
   if (s.zombies) out.push("zombies");
-  if (!m.royale && m.hasTarget && s.target) out.push(s.mode === "hold" ? `first to ${s.target} points` : `first to ${s.target}`);
+  if (!m.royale && m.hasTarget && s.target && !isWaves(s)) out.push(s.mode === "hold" ? `first to ${s.target} points` : `first to ${s.target}`);
   return out.join(", ");
 }
 
@@ -74,7 +74,7 @@ function Rule<T extends string | number>({ label, value, options, onChange }: { 
 
 type Tab = "mode" | "map";
 /** Every mode in a few words, under its name. */
-const NOTES: Record<GameModeId, string> = { classic: "Last team standing", tdm: "Choose your guns", hold: "Keep the marked spot", gungame: "A new gun for every kill", sniper: "Kar98k, one AWM", survival: "Most kills in the time" };
+const NOTES: Record<GameModeId, string> = { classic: "Last team standing", tdm: "Choose your guns", hold: "Keep the marked spot", gungame: "A new gun for every kill", sniper: "Kar98k, one AWM", survival: "Most kills in the time", waves: "Alone or together" };
 const num = (list: readonly number[], none = "None") => list.map((id) => ({ id, name: id ? String(id) : none }));
 
 /** Mode with its rules, and map, on a screen of their own. Nothing changes for the room until it is confirmed. */
@@ -120,17 +120,18 @@ export default function MatchPicker({ value, canEdit, onDone, onClose }: { value
           </div>
         ) : tab === "mode" ? (
           <div className="space-y-3">
-            <div role="radiogroup" aria-label="Game mode" className="grid grid-cols-3 gap-2 tall:grid-cols-2 desk:gap-3">
+            <div role="radiogroup" aria-label="Game mode" className="grid grid-cols-4 gap-2 max-[740px]:grid-cols-3 tall:grid-cols-2 desk:gap-3">
               {(Object.keys(MODES) as GameModeId[]).map((id) => <Tile key={id} testid={`mode-${id}`} on={id === s.mode} name={MODES[id].name} note={NOTES[id]} onPick={() => id !== s.mode && set({ mode: id })}><ModeImage id={id} className="aspect-[2/1] w-full desk:aspect-[5/2]" /></Tile>)}
             </div>
             <p className="leading-snug desk:text-lg" data-testid="mode-about">{rulesOf(s).summary}</p>
             <section aria-label="Rules" className="border-t border-steel" data-testid="rules">
-              <Rule<number> label="Team size" value={s.squad} options={squadsOf(s.mode).map((id) => ({ id, name: SQUAD_NAMES[id] }))} onChange={(squad) => set({ squad })} />
+              {squadsOf(s.mode).length > 1 && <Rule<number> label="Team size" value={s.squad} options={squadsOf(s.mode).map((id) => ({ id, name: SQUAD_NAMES[id] }))} onChange={(squad) => set({ squad })} />}
               {durationsOf(s.mode, s.size).length > 1 && <Rule label="Match length in minutes" value={s.duration} options={num(durationsOf(s.mode, s.size))} onChange={(duration) => set({ duration })} />}
-              {hasNight(s) && <Rule<number> label="Zombies at night" value={Number(s.zombies)} options={[{ id: 0, name: "Off" }, { id: 1, name: "On" }]} onChange={(v) => set({ zombies: !!v })} />}
+              {hasNight(s) && !isWaves(s) && <Rule<number> label="Zombies at night" value={Number(s.zombies)} options={[{ id: 0, name: "Off" }, { id: 1, name: "On" }]} onChange={(v) => set({ zombies: !!v })} />}
               {s.zombies && <p className="py-2 leading-snug text-ash">From 8 PM to 4 AM zombies rise one by one all over the map and wander alone. They hear running from 40 m and walking from 18 m, but not somebody who crouches or lies down. They climb roofs and towers, and six of them can break a door down. More bullets lie about. The sunrise kills them.</p>}
-              {m.hasTarget && <Rule label={targetLabel(s)} value={s.target} options={num(targetsOf(s.mode))} onChange={(target) => set({ target })} />}
-              {!m.royale && <p className="py-2 text-ash">{s.mode === "gungame" ? `${LADDER.length} weapons to clear. ` : ""}Back in the fight {RESPAWN_S} seconds after every death.</p>}
+              {m.hasTarget && <Rule label={targetLabel(s)} value={s.target} options={num(targetsOf(s.mode), isWaves(s) ? "No end" : "None")} onChange={(target) => set({ target })} />}
+              {isWaves(s) && <p className="py-2 leading-snug text-ash">Everybody plays in one team. Whoever is knocked out comes back when the wave is over. When nobody is left standing, the match ends.</p>}
+              {m.respawns && <p className="py-2 text-ash">{s.mode === "gungame" ? `${LADDER.length} weapons to clear. ` : ""}Back in the fight {RESPAWN_S} seconds after every death.</p>}
             </section>
           </div>
         ) : (

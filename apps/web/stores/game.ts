@@ -41,7 +41,9 @@ export interface Hud {
   vestLevel: number; lidLevel: number; suit: boolean;
   use: Use | null; /** a second thing to do here, on its own key */ also: Use | null; ride: RideInfo | null;
   /** knocked down, and how far a team mate is with helping: 0..1, or null when nobody is */
-  down: boolean; help: number | null;
+  down: boolean; help: number | null; /** getting up on their own */ wind: boolean;
+  /** zombie waves */
+  wave: WaveInfo | null;
   /** reviving or refuelling: what and how far */
   busy: { text: string; t: number } | null;
   /** a grenade in the hand, and how hard it will be thrown */
@@ -60,7 +62,17 @@ export interface Hud {
   fallen: { name: string; far: number }[];
 }
 /** Something in reach that the use key works on. */
-export interface Use { k: UseKind; id: string; text: string }
+export interface Use { k: UseKind; id: string; text: string; /** in points */ price?: number; /** why it cannot be had now */ why?: string; /** too few points */ poor?: boolean }
+export interface WaveInfo {
+  /** the wave that is on or comes next, how many have to be survived (0: no end), and how many zombies are left */
+  n: number; goal: number; left: number;
+  /** seconds until it begins, null while it is on */
+  wait: number | null;
+  /** health of the warden in percent, 0 without one */
+  boss: number; points: number; perks: number;
+  /** what is left of double points and of one hit, 0..1 */
+  double: number; onehit: number;
+}
 /** What the driver and passengers need to know about their vehicle. */
 export interface RideInfo { kind: VehicleKind; name: string; speed: number; hp: number; fuel: number; seat: number; seats: number; taken: boolean[] }
 /** How long a line about a kill stays on the screen. */
@@ -111,7 +123,7 @@ interface GameStore {
 export const EMPTY_HUD: Hud = {
   mode: "classic", squad: 4, timeLeft: null, goal: 0, ranks: [], teams: [], back: 0, safe: false, onTarget: false, scoped: false, sighted: false, sight: "iron", breath: 1, holding: false, nextGun: null,
   hp: MAX_HP, armor: 0, helmet: 0, alive: 0, kills: 0, zoneText: "", zoneTime: 0, shrinking: false, outside: false, way: { far: 0, turn: 0 }, hold: null, elapsed: 0, altitude: null, plane: null, falling: false, heading: 0,
-  swim: false, air: 1, worn: 0, loot: null, reload: 0, heal: 0, spread: 0, blocked: false, aiming: false, stance: 0, watching: null, fps: 0, ping: 0, vestLevel: 0, lidLevel: 0, suit: false, use: null, also: null, ride: null, down: false, help: null, busy: null, cook: null, held: null, pick: "frag", day: null, noise: null, nade: false, fallen: [],
+  swim: false, air: 1, worn: 0, loot: null, reload: 0, heal: 0, spread: 0, blocked: false, aiming: false, stance: 0, watching: null, fps: 0, ping: 0, vestLevel: 0, lidLevel: 0, suit: false, use: null, also: null, ride: null, down: false, help: null, wind: false, wave: null, busy: null, cook: null, held: null, pick: "frag", day: null, noise: null, nade: false, fallen: [],
 };
 let key = 1;
 export const nextKey = () => key++;

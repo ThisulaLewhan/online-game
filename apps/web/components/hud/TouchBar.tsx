@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { AMMO, WEAPONS, spareOf, type InvMsg } from "@dropzone/shared";
+import { AMMO, WEAPONS, spareOf, tunedName, type InvMsg } from "@dropzone/shared";
 import { input, type Action } from "@/game/systems/input";
 import { session } from "@/game/systems/session";
 import { HELD_NAME, throwables, type Held } from "@/lib/throwables";
@@ -26,9 +26,10 @@ export default function TouchBar({ inv, held, riding }: { inv: InvMsg; held: Hel
       {inv.slots.map((s, i) => {
         const on = inv.active === i && !held, w = s && WEAPONS[s.w], left = spareOf(inv, i);
         return (
-          <button key={i} type="button" {...act(i ? "slot1" : "slot0")} aria-label={`Weapon ${i + 1}: ${w?.name ?? "empty"}`} aria-pressed={on} className={`${BOX} min-w-0 flex-1 ${edge(on)}`}>
+          <button key={i} type="button" {...act(i ? "slot1" : "slot0")} aria-label={`Weapon ${i + 1}: ${w ? tunedName(w.name, s?.up) : "empty"}`} aria-pressed={on} className={`${BOX} min-w-0 flex-1 ${edge(on)}`}>
             {on && <i className="absolute left-0 top-0 border-[5px] border-b-transparent border-l-[#e3c04a] border-r-transparent border-t-[#e3c04a]" />}
             {w && w.id !== "fists" && <ItemImage kind={w.id} className={`absolute inset-x-0.5 -top-0.5 h-10 w-[calc(100%-4px)] !object-cover ${on ? "brightness-[1.9] contrast-[.9]" : "opacity-70 brightness-[1.6] contrast-[.9]"}`} />}
+            {!!s?.up && <span className="absolute right-1 top-0 text-[11px] font-bold leading-4 text-ember">Mk {s.up + 1}</span>}
             {w?.ammo && (
               <span className="absolute inset-x-1 bottom-0 flex items-baseline justify-between whitespace-nowrap leading-4">
                 <span className="text-xs font-medium tabular-nums" data-testid={on ? "mag" : undefined}><b className="text-base font-bold leading-4">{session.mags[i]}</b>/{left}</span>

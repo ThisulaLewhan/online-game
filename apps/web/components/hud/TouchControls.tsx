@@ -6,6 +6,7 @@ import { dial } from "@/game/systems/glass";
 import { input, type Action } from "@/game/systems/input";
 import { fit, shapeOf, widthOf, type ControlId, type Frame, type Layout, type Place, type Shape } from "@/lib/controls";
 import { layoutFor, useControls } from "@/stores/controls";
+import { UseText } from "./Waves";
 import { useGame } from "@/stores/game";
 import { useSettings } from "@/stores/settings";
 import { CONTROL_ICON, Icon, type IconId } from "./icons";
@@ -224,7 +225,7 @@ export default function TouchControls({ alive, playing }: { alive: boolean; play
   );
 }
 
-const USE_ICON: Record<string, IconId> = { door: "door", ride: "ride", revive: "heal", refuel: "fuel", stab: "knife", slash: "knife" };
+const USE_ICON: Record<string, IconId> = { door: "door", ride: "ride", revive: "heal", refuel: "fuel", stab: "knife", slash: "knife", gate: "door" };
 /** Says what it does in words, since it does something else at every door, car and friend. */
 function UseStrip({ l }: { l: Layout }) {
   const use = useGame((s) => s.hud.use), also = useGame((s) => s.hud.also), riding = useGame((s) => !!s.hud.ride);
@@ -233,7 +234,7 @@ function UseStrip({ l }: { l: Layout }) {
     <div className="pointer-events-none absolute flex flex-col-reverse gap-1.5" style={{ ...spot("use", l.use), height: "auto" }}>
       {([[use, "use"], [also, "also"]] as const).map(([u, a]) => u && (
         <button key={a} type="button" data-testid={a} className="touch-card pointer-events-auto !static w-full" style={{ height: l.use.size }} onPointerDown={() => { buzz(); input.onAction?.(a); }}>
-          <Icon id={riding ? "leave" : USE_ICON[u.k] ?? "use"} className="size-7 shrink-0" /><span className="text-left text-sm font-semibold leading-tight">{u.text}</span>
+          <Icon id={riding ? "leave" : USE_ICON[u.k] ?? "use"} className="size-7 shrink-0" /><span className="text-left text-sm font-semibold leading-tight"><UseText u={u} /></span>
         </button>
       ))}
     </div>

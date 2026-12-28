@@ -1,9 +1,9 @@
-import { ARENA_IDS, MAP_IDS, sizesOf, type MapId, type MapSize } from "./maps";
+import { ARENA_IDS, MAP_IDS, WAVE_MAP, sizesOf, type MapId, type MapSize } from "./maps";
 import { ZONE_SECONDS } from "./zone";
 import { SNIPER_ROUNDS } from "./constants";
 import { AMMO, GUNS, WEAPONS, type AmmoId, type GunId } from "./weapons";
 
-export type GameModeId = "classic" | "tdm" | "hold" | "gungame" | "sniper" | "survival";
+export type GameModeId = "classic" | "tdm" | "hold" | "gungame" | "sniper" | "survival" | "waves";
 
 export interface GameMode {
   id: GameModeId;
@@ -31,6 +31,8 @@ export interface GameMode {
   squad: number;
 }
 
+/** Everybody in the room in one team, against the zone and the zombies. Only a royale and zombie waves can be played like that. */
+export const ONE_TEAM = 10;
 const arena = { royale: false, respawns: true, teams: false, sides: 2, crew: 0, hasTarget: true, endless: false, duration: 10, target: 20, lootFill: 0.9, loadout: false, squad: 1 };
 
 export const MODES: Record<GameModeId, GameMode> = {
@@ -40,26 +42,25 @@ export const MODES: Record<GameModeId, GameMode> = {
   gungame: { ...arena, id: "gungame", name: "Gun game", summary: "Every kill hands you the next weapon. The first player to finish the list wins, for their team too if they have one.", hasTarget: false, endless: true, duration: 0, target: 0 },
   sniper: { ...arena, id: "sniper", name: "Snipers only", summary: "Everyone has a Kar98k with 30 bullets, a light vest and a light helmet. The fallen leave their bullets behind, and the only AWM lies in the middle of the map. Only med kits heal. Most kills wins.", target: 15 },
   survival: { ...arena, id: "survival", name: "Survival", summary: "Choose your weapons and stay in the fight. You come straight back after every death. Most kills when time runs out wins.", loadout: true, target: 0 },
+  waves: { ...arena, respawns: false, teams: true, sides: 1, crew: ONE_TEAM, squad: ONE_TEAM, endless: true, duration: 0, target: 0, lootFill: 0, id: "waves", name: "Zombie waves", summary: "Alone or together against the dead, wave after wave. Every hit earns points. Spend them on guns, gates and machines, board up the windows, and see how far you get." },
 };
 
 /** Players in one team, in every mode. 0 is two teams of any size. */
 export const SQUADS = [1, 2, 3, 4, 0] as const;
-/** Everybody in the room in one team, against the zone and the zombies. Only a royale can be played like that. */
-export const ONE_TEAM = 10;
-export const squadsOf = (mode: GameModeId): readonly number[] => (MODES[mode].royale ? [...SQUADS, ONE_TEAM] : SQUADS);
-/** Whether nobody in the match is an opponent, so that it is won by lasting until the final circle closes. */
+export const squadsOf = (mode: GameModeId): readonly number[] => (mode === "waves" ? [ONE_TEAM] : MODES[mode].royale ? [...SQUADS, ONE_TEAM] : SQUADS);
+/** Whether nobody in the match is an opponent. A royale like that is won by lasting until the final circle closes. */
 export const isCoop = (m: GameMode) => m.teams && m.sides === 1;
 export const SQUAD_NAMES: Record<number, string> = { 1: "Solo", 2: "Duo", 3: "Trio", 4: "Squad", 0: "Two teams", [ONE_TEAM]: "One team" };
 /** Room for everybody in teams of that size. */
 const SQUAD_SIDES: Record<number, number> = { 2: 5, 3: 4, 4: 3, 0: 2, [ONE_TEAM]: 1 };
-const played = new Map<string, GameMode>(Object.values(MODES).flatMap((m) => [...SQUADS, ONE_TEAM].map((n): [string, GameMode] => [`${m.id}${n}`, n === 1 ? { ...m, name: m.id === "tdm" ? "Deathmatch" : m.name } : { ...m, teams: true, sides: SQUAD_SIDES[n], crew: n, ...(n === ONE_TEAM && { summary: "Everybody jumps from the plane as one team, against the closing zone and the zombies if you switch them on. You win if somebody is still alive when the final circle closes." }) }])));
+const played = new Map<string, GameMode>(Object.values(MODES).flatMap((m) => [...SQUADS, ONE_TEAM].map((n): [string, GameMode] => [`${m.id}${n}`, n === 1 ? { ...m, name: m.id === "tdm" ? "Deathmatch" : m.name } : { ...m, teams: true, sides: SQUAD_SIDES[n], crew: n, ...(n === ONE_TEAM && m.royale && { summary: "Everybody jumps from the plane as one team, against the closing zone and the zombies if you switch them on. You win if somebody is still alive when the final circle closes." }) }])));
 /** A mode as this room plays it: the host picks how large the teams are. */
 export const rulesOf = (s: { mode: string; squad: number }): GameMode => played.get(`${s.mode}${s.squad}`) ?? MODES[s.mode as GameModeId];
 /** The side somebody is on: their team, or in a match without teams a side of their own. */
 export const sideOf = (m: GameMode, p: { team: number; slot: number }) => (m.teams ? p.team : p.slot);
-/** Every arena can be played in every arena mode. The first ones suit the mode best, and the very first is what it starts out with. */
+/** Every arena can be played in every arena mode, and zombie waves have a map to themselves. The first ones suit the mode best, and the very first is what it starts out with. */
 const ARENA_MAPS: Partial<Record<GameModeId, MapId[]>> = { tdm: ["depot", "ruins"], hold: ["town", "ruins"], gungame: ["library", "depot"], sniper: ["range", "town"], survival: ["depot", "library", "ruins"] };
-const MAPS_OF = Object.fromEntries((Object.keys(MODES) as GameModeId[]).map((m) => [m, MODES[m].royale ? MAP_IDS : [...new Set([...(ARENA_MAPS[m] ?? []), ...ARENA_IDS])]])) as Record<GameModeId, MapId[]>;
+const MAPS_OF = Object.fromEntries((Object.keys(MODES) as GameModeId[]).map((m) => [m, MODES[m].royale ? MAP_IDS : m === "waves" ? [WAVE_MAP] : [...new Set([...(ARENA_MAPS[m] ?? []), ...ARENA_IDS])]])) as Record<GameModeId, MapId[]>;
 export const mapsOf = (mode: GameModeId): MapId[] => MAPS_OF[mode];
 
 export const DURATIONS = [5, 10, 15, 20, 30, 0] as const;
@@ -68,12 +69,14 @@ export const TARGETS = [5, 10, 15, 20, 30, 0] as const;
 export const ROYALE_MINUTES = [15, 20, 25] as const;
 /** The same on the extra large map, which takes longer to cross. */
 const GRAND_MINUTES = [20, 25, 30] as const;
-/** Hold the zone ends on points and nothing else. */
+/** Hold the zone ends on points, zombie waves on a wave or with the last player. */
 const NO_CLOCK = [0] as const;
 /** Hold the zone: points to win. */
 export const HOLD_TARGETS = [50, 100, 150, 200] as const;
-export const durationsOf = (mode: GameModeId, size: MapSize = "L"): readonly number[] => (MODES[mode].royale ? (size === "XL" ? GRAND_MINUTES : ROYALE_MINUTES) : mode === "hold" ? NO_CLOCK : DURATIONS);
-export const targetsOf = (mode: GameModeId): readonly number[] => (mode === "hold" ? HOLD_TARGETS : MODES[mode].hasTarget ? TARGETS : []);
+/** Zombie waves: how many have to be survived, 0 for no end. */
+export const WAVE_TARGETS = [10, 20, 30, 0] as const;
+export const durationsOf = (mode: GameModeId, size: MapSize = "L"): readonly number[] => (MODES[mode].royale ? (size === "XL" ? GRAND_MINUTES : ROYALE_MINUTES) : mode === "hold" || mode === "waves" ? NO_CLOCK : DURATIONS);
+export const targetsOf = (mode: GameModeId): readonly number[] => (mode === "hold" ? HOLD_TARGETS : mode === "waves" ? WAVE_TARGETS : MODES[mode].hasTarget ? TARGETS : []);
 /** How much the zone's schedule is stretched or squeezed. */
 export const zonePace = (s: { duration: number }) => (s.duration * 60) / ZONE_SECONDS;
 /** Seconds until someone is back in an arena. */
@@ -144,7 +147,7 @@ export const carryMax = (mode: string, inv: { slots: ({ w: string; mag: number }
   mode === "sniper" && kind === WEAPONS.scout.ammo ? Math.max(0, SNIPER_ROUNDS - (inv.slots.find((s) => s?.w === "scout")?.mag ?? 0)) : AMMO[kind].max;
 
 /** Whether something carried can be put down. Where the mode hands out the guns, they stay with the player. */
-export const mayDrop = (mode: string, what: string) => !(what.startsWith("slot") && (mode === "gungame" || mode === "sniper"));
+export const mayDrop = (mode: string, what: string) => !(what.startsWith("slot") && (mode === "gungame" || mode === "sniper" || mode === "waves"));
 
 /** Gun game order: easy guns first, the bolt-action rifle last. */
 export const LADDER: GunId[] = ["rifle", "smg", "ak", "scar", "pdw", "lmg", "shotgun", "auto12", "dmr", "magnum", "pistol", "scout", "sniper"];

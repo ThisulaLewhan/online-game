@@ -1,4 +1,4 @@
-import { AWM_ROUNDS, flightAt, EMOTES, crateBox, type EmoteId } from "@dropzone/shared";
+import { BOONS, type BoonId, AWM_ROUNDS, flightAt, EMOTES, crateBox, type EmoteId } from "@dropzone/shared";
 import {
   BREATH_S, DOOR, FLAG, INTERP_DELAY_MS, MODE, MODES, STEP_DT, VEHICLES, driveSpeed, driveStep, getWorld, hasWorld, lerp, nadeStep, throwFrom, newHull, newMoveState, seatAt, setHull, wrapAngle, unpackZombies, type ZombiePose, type ZombieSnap,
   type Box, type BoomMsg, type DriveState, type Nade, type NadeMsg, type KnifeMsg, type SpitMsg, type VehicleDef, type World, type AckMsg, type DamageMsg, type HitMsg, type InvMsg, type InputTuple, type KillMsg, type MapId, type MapSize, type PickedMsg, type MoveState, type ResultMsg, type ShotMsg, type SpawnMsg, type WeaponId,
@@ -325,6 +325,12 @@ class Session implements NetEvents {
   /** What the dead have spat and is still in the air or on the ground. */
   spits: { m: SpitMsg; at: number; hit: boolean }[] = [];
   spit(m: SpitMsg) { this.spits.push({ m, at: performance.now(), hit: false }); }
+  /** Zombie waves: somebody picked something up, the power came on or the crate went somewhere else. */
+  boon(k: string) {
+    const b = k in BOONS ? BOONS[k as BoonId] : null;
+    if (k === "power") sfx.power(); else sfx.chime(null);
+    useGame.getState().toast(b ? `${b.name}. ${b.does}` : k === "power" ? "The power is on" : "The supply crate is somewhere else now", "good");
+  }
   hear(m: Uint8Array) {
     const { time, list } = unpackZombies(m); if (time <= this.hordeAt && this.hordeAt - time < 5000) return;
     this.hordeAt = time; const here = new Set<number>();

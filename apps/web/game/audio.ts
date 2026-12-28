@@ -180,6 +180,14 @@ class Sfx {
     const c = this.ctx; if (!c) return; const d = this.dest(null, 0.4), t = c.currentTime;
     if (k === "refuel") for (let i = 0; i < 9; i++) this.burst(d, t + 0.15 + i * 0.3, 0.26, "bandpass", 420 + (i % 3) * 130, 760, 0.4, 3); else for (let i = 0; i < 5; i++) this.burst(d, t + i * 0.95, 0.35, "bandpass", 1700, 900, 0.22, 0.7);
   }
+  /** A board on a window: torn off, and nailed on again. */
+  crack(at: [number, number, number]) { const c = this.ctx; if (!c) return; const d = this.dest(at, 0.9, 9, 1.1), t = c.currentTime; this.click(d, t, 1500, 0.9); this.burst(d, t + 0.02, 0.16, "bandpass", 900, 260, 0.9, 1.4); this.tone(d, t + 0.3, 0.09, 190, 90, 0.4, "triangle"); }
+  nail(at: [number, number, number]) { const c = this.ctx; if (!c) return; const d = this.dest(at, 0.7, 7, 1.2), t = c.currentTime; for (const k of [0, 0.14]) { this.click(d, t + k, 2300, 0.8); this.tone(d, t + k, 0.06, 420, 240, 0.5, "triangle"); } }
+  /** Something good lies there, or was picked up. */
+  chime(at: [number, number, number] | null) { const c = this.ctx; if (!c) return; const d = this.dest(at, at ? 0.7 : 0.45, 12, 1), t = c.currentTime; [523, 659, 784, 1047].forEach((f, i) => this.tone(d, t + i * 0.07, 0.3, f, f, 0.32, "triangle")); }
+  power() { const c = this.ctx; if (!c) return; const d = this.dest(null, 0.6), t = c.currentTime; this.click(d, t, 700, 1); this.tone(d, t + 0.05, 1.6, 40, 100, 0.5, "sawtooth"); this.tone(d, t + 0.4, 1.8, 100, 200, 0.22, "triangle"); }
+  /** The start of a wave, deep and slow, and its end. */
+  wave(begins: boolean) { const c = this.ctx; if (!c) return; const d = this.dest(null, 0.5), t = c.currentTime; (begins ? [[0, 73], [0.45, 73], [0.9, 98]] : [[0, 196], [0.2, 247], [0.4, 294]]).forEach(([o, f]) => { this.tone(d, t + o, begins ? 0.9 : 0.4, f, f * 0.99, 0.5, begins ? "sawtooth" : "triangle"); this.tone(d, t + o, begins ? 0.9 : 0.4, f * 1.5, f * 1.5, 0.2, "triangle"); }); }
   door(at: [number, number, number], open: boolean) {
     const c = this.ctx; if (!c) return; const d = this.dest(at, 0.55, 4, 1.3), t = c.currentTime;
     this.click(d, t, 900, 0.7); this.tone(d, t + 0.04, 0.24, open ? 210 : 170, open ? 320 : 120, 0.1, "sawtooth"); this.burst(d, t + (open ? 0.24 : 0.2), 0.1, "lowpass", 700, 130, open ? 0.4 : 0.9);

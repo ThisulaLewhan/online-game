@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, type PointerEvent, type RefObject } from "react";
-import { FLAG, MODE, clamp, flightAt, rulesOf } from "@dropzone/shared";
+import { DOOR, PERKS, WEAPONS, type PerkId, FLAG, MODE, clamp, flightAt, rulesOf } from "@dropzone/shared";
 import { input } from "@/game/systems/input";
 import { session } from "@/game/systems/session";
 import { isTouch } from "@/lib/device";
@@ -65,6 +65,19 @@ export default function MapView({ size, span, follow, look, className = "" }: { 
         const lim = S / 2 - 9 * dpr, hx = clamp(px(h.x), S / 2 - lim, S / 2 + lim), hz = clamp(pz(h.z), S / 2 - lim, S / 2 + lim);
         c.beginPath(); c.arc(px(h.x), pz(h.z), h.r * k, 0, 7); c.globalAlpha = 0.45; c.fillStyle = col; c.fill(); c.globalAlpha = 1; c.lineWidth = 2 * dpr; c.strokeStyle = col; c.stroke();
         c.beginPath(); c.moveTo(hx, hz - 6 * dpr); c.lineTo(hx + 6 * dpr, hz); c.lineTo(hx, hz + 6 * dpr); c.lineTo(hx - 6 * dpr, hz); c.closePath(); c.fillStyle = col; c.fill(); c.lineWidth = 1.5 * dpr; c.strokeStyle = "#14170f"; c.stroke();
+      }
+      // The hospital: gates that are shut, machines, and where the crate stands.
+      const site = map.waves;
+      if (site && s.wave) {
+        const spot = (x: number, z: number, col: string, r: number) => { c.fillStyle = "#14170f"; c.fillRect(px(x) - (r + 1) * dpr, pz(z) - (r + 1) * dpr, (r + 1) * 2 * dpr, (r + 1) * 2 * dpr); c.fillStyle = col; c.fillRect(px(x) - r * dpr, pz(z) - r * dpr, r * 2 * dpr, r * 2 * dpr); }, r = follow ? 2.5 : 5;
+        const word = (t: string, x: number, z: number) => { if (follow) return; c.textAlign = "center"; c.font = `600 ${13 * dpr}px ${getComputedStyle(document.body).getPropertyValue("--f-display") || "sans-serif"}`; c.lineWidth = 3 * dpr; c.strokeStyle = "rgba(20,23,15,0.85)"; c.fillStyle = "#f1eee2"; c.strokeText(t, px(x), pz(z) + 18 * dpr); c.fillText(t, px(x), pz(z) + 18 * dpr); };
+        for (const g of site.gates) if (session.world.doors[g.door] !== DOOR.GONE) { const d = map.doors[g.door]; spot(d.x, d.z, "#d9813a", r); word(`Gate ${g.price}`, d.x, d.z); }
+        for (const q of site.stations) {
+          if (q.k === "perk") { spot(q.x, q.z, "#8fe3ea", r); word(PERKS[q.what as PerkId].name, q.x, q.z); }
+          else if (q.k === "bench" || (q.k === "power" && !s.wave.power)) { spot(q.x, q.z, "#ffb35c", r); word(q.k === "bench" ? "Workbench" : "Main switch", q.x, q.z); }
+          else if (q.k === "gun" && !follow && zoom > 1.6) { spot(q.x, q.z, "#c8c4b2", 3); word(WEAPONS[q.what as "rifle"].name, q.x, q.z); }
+          else if (q.k === "crate" && Number(q.what) === s.wave.crate) { spot(q.x, q.z, "#ffe08a", r + 1); word("Supply crate", q.x, q.z); }
+        }
       }
       if (!follow) {
         c.textAlign = "center"; c.font = `600 ${17 * dpr}px ${getComputedStyle(document.body).getPropertyValue("--f-display") || "sans-serif"}`; c.lineWidth = 4 * dpr; c.strokeStyle = "rgba(20,23,15,0.8)"; c.fillStyle = "#f1eee2";

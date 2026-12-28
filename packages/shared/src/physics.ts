@@ -199,7 +199,7 @@ export class World {
   take() { if (!this.news.length) return null; const n = this.news; this.news = []; return n; }
   /** A shut door gives way to whoever walks into it. Being near one is not enough. */
   private shove(b: Box, lx: number, nx: number, nz: number) {
-    if (b.door === undefined || Math.abs(lx) > b.hx || this.wishX * nx + this.wishZ * nz > -0.5) return false;
+    if (b.door === undefined || Math.abs(lx) > b.hx || this.wishX * nx + this.wishZ * nz > -0.5 || this.map.doors[b.door].price) return false;
     this.setDoor(b.door, 1); this.news.push({ door: b.door });
     return true;
   }
@@ -787,7 +787,7 @@ export function sees(w: World, x: number, y: number, z: number, tx: number, ty: 
 /** Whether a door is at hand: near, on this storey, and not behind something else. */
 export function canUseDoor(w: World, p: { x: number; y: number; z: number; stance: number }, i: number, slack = 0) {
   const d = w.map.doors[i];
-  if (!d || w.doors[i] === 2 || Math.abs(d.y - p.y) > 1.3) return false;
+  if (!d || d.price || w.doors[i] === 2 || Math.abs(d.y - p.y) > 1.3) return false;
   const dx = d.x - p.x, dz = d.z - p.z;
   if (Math.hypot(dx, dz) > DOOR_RANGE + slack) return false;
   const y = p.y + heightOf(p.stance) - 0.25, dy = d.y + 1.1 - y, l = Math.hypot(dx, dy, dz) || 1;

@@ -811,10 +811,12 @@ describe("teams in a royale", () => {
     }
   });
   it("comes in every size in every mode, starting out as each mode always was", () => {
-    for (const mode of Object.keys(MODES) as (keyof typeof MODES)[]) for (const squad of SQUADS) {
+    for (const mode of (Object.keys(MODES) as (keyof typeof MODES)[]).filter((m) => m !== "waves")) for (const squad of SQUADS) {
       const m = rulesOf({ mode, squad }); expect(m).toMatchObject({ id: mode, teams: squad !== 1, respawns: MODES[mode].respawns }); if (squad) expect(m.teams ? m.crew : 1).toBe(squad);
       expect(mergeSettings(defaultSettings(mode), { squad }).squad).toBe(squad);
     }
+    // Against the waves everybody is on the same side, whatever is asked for.
+    for (const squad of SQUADS) expect(mergeSettings(defaultSettings("waves"), { squad }).squad).toBe(ONE_TEAM);
     expect((["classic", "tdm", "hold", "gungame", "sniper", "survival"] as const).map((m) => defaultSettings(m).squad)).toEqual([4, 0, 0, 1, 1, 1]);
     expect(mergeSettings(defaultSettings("classic"), { mode: "sniper" }).squad).toBe(1); expect(mergeSettings(defaultSettings("classic"), { mode: "sniper", squad: 3 }).squad).toBe(3);
   });

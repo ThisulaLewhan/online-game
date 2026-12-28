@@ -1,6 +1,6 @@
 import {
   behind, DOOR, MAX_HP, MODE, STEP_HEIGHT, WATER_LEVEL, Z, Z_BREAK, Z_HEAR, Z_KIND_HP, ZK, SPIT_FAR, SPIT_R, SCREAM_AT, SCREAM_MS, Z_LAG_MS, Z_LOSE, Z_LIE_MS, Z_RISE_MS, lerp, packZombies, sees, stepNoise, wrapAngle,
-  type Rng, type World, type ZombiePose, type ZombieSnap,
+  sizeOfKind, type Rng, type World, type ZombiePose, type ZombieSnap,
 } from "@dropzone/shared";
 import { findWay, type Step } from "./way";
 import type { Combatant } from "./player";
@@ -30,7 +30,8 @@ const SHARE = [58, 7, 13, 11, 11];
 /** A sleeper hears steps from this share of the distance the others do. */
 const DEAF = 0.3;
 /** A spitter: from how close it would rather bite, how long it gathers, how often it can, and what a hit costs. */
-const SPIT_NEAR = 4, GATHER = 650, SPIT_MS = 3400, SPIT = 13 * (MAX_HP / 100);
+export const SPIT_NEAR = 4, GATHER = 650, SPIT_MS = 3400;
+const SPIT = 13 * (MAX_HP / 100);
 /** How far a scream carries, how many come, and how long until the next. */
 const SCREAM_R = 75, SCREAM_MOST = 11, SCREAM_GAP = 22000;
 /** Damage one of them does to a door in a second, once there are enough. */
@@ -62,6 +63,8 @@ export interface Zombie extends ZombiePose {
   held: number;
   /** the wall it is about to go up or on: the foot of it, and the place at the top */
   wall: { x: number; y: number; z: number; tx: number; ty: number; tz: number; px: number; pz: number; until: number } | null; nextWall: number;
+  /** zombie waves: the window it still has to get through or -1, how fast it is, and until when it is in a rage */
+  pen: number; rush: number; fury: number;
   /** what the browsers were last told, to judge shots by */
   past: { t: number; x: number; y: number; z: number; yaw: number }[];
 }
@@ -75,6 +78,15 @@ export interface ZombieHost {
   spit(q: Zombie, x: number, y: number, z: number, ms: number): void;
   /** One of them was killed. */
   fell(z: Zombie): void;
+  /** Zombie waves: they always know where everybody is, and this leads them there. */
+  hunt?: Hunt;
+}
+export interface Hunt {
+  think(q: Zombie, now: number, people: Combatant[]): void;
+  climb(q: Zombie, now: number, dt: number): void;
+  scream(q: Zombie, now: number): void;
+  /** how much harder than usual this one bites */
+  bite(q: Zombie): number;
 }
 const low = (c: Combatant) => !c.state.ride && c.move.stance > 0.5;
 const steps = (c: Combatant) => (c.state.ride ? 0 : stepNoise(c.move));
@@ -107,7 +119,7 @@ export class Zombies {
     const { rng, world } = this.host, yaw = rng.next() * Math.PI * 2;
     const q: Zombie = {
       id: (this.id = (this.id % 65000) + 1), k, next: 0, act: 0, did: true, s: quick ? Z.WALK : Z.RISE, hp: Z_KIND_HP[k], pack, x, y: world.map.height(x, z), z, yaw, at: now + (quick ? 0 : Z_RISE_MS), target: null, seen: 0, wx: x, wz: z, speed: 0, pace: 0.86 + rng.next() * 0.28,
-      door: -1, nextThink: now + rng.next() * 250, bite: 0, bitten: true, lx: x, lz: z, stuck: 0, turn: 0, turnUntil: 0, way: null, leg: 0, goal: { x, y: 0, z }, to: -1, wayUntil: 0, nextSearch: 0, slow: 0, called: -1e9, held: 0, wall: null, nextWall: 0, past: [],
+      door: -1, nextThink: now + rng.next() * 250, bite: 0, bitten: true, lx: x, lz: z, stuck: 0, turn: 0, turnUntil: 0, way: null, leg: 0, goal: { x, y: 0, z }, to: -1, wayUntil: 0, nextSearch: 0, slow: 0, called: -1e9, held: 0, wall: null, nextWall: 0, pen: -1, rush: 0, fury: 0, past: [],
     };
     this.all.push(q);
     return q;
@@ -158,7 +170,7 @@ export class Zombies {
 
   /** Something loud: the `most` nearest who hear it come to look, unless they already have somebody in sight. The others stay where they are, so the land never empties. */
   noise(x: number, z: number, r: number, now: number, most = 10, ms = 16000) {
-    if (this.ended) return;
+    if (this.ended || this.host.hunt) return;
     const list: { q: Zombie; d: number }[] = [];
     for (const q of this.all) { const d = Math.hypot(q.x - x, q.z - z); if (q.s === Z.SLEEP) { if (d <= r * DEAF && ms > 5000) this.wake(q, null, now); } else if (q.s !== Z.DEAD && d <= r) list.push({ q, d }); }
     list.sort((a, b) => a.d - b.d);
@@ -175,7 +187,7 @@ export class Zombies {
     if (q.s === Z.DEAD) return false;
     q.hp -= amount; q.slow = now + 260; this.wake(q, by, now);
     // Off the wall it falls, and lies stunned for a moment.
-    if (q.s === Z.CLIMB) { q.s = Z.RUN; q.wall = null; q.speed = 0; q.slow = now + 900; q.nextWall = now + STUNNED; }
+    if (q.s === Z.CLIMB && q.pen < 0) { q.s = Z.RUN; q.wall = null; q.speed = 0; q.slow = now + 900; q.nextWall = now + STUNNED; }
     if (by && !q.target && by.state.alive) {
       if (Math.hypot(by.move.x - q.x, by.move.z - q.z) <= Z_LOSE) { q.target = by; q.seen = now; }
       // Too far off to go for: it only knows where that came from.
@@ -212,7 +224,7 @@ export class Zombies {
     this.searches = SEARCHES;
     if (!all.length) return;
     if (now >= this.nextSteps) { this.nextSteps = now + 500; for (const c of people) { const r = steps(c); if (r) this.noise(c.move.x, c.move.z, r, now); } }
-    if (now >= this.nextSmell) { this.nextSmell = now + 1000; this.sniff(now, people); }
+    if (now >= this.nextSmell && !this.host.hunt) { this.nextSmell = now + 1000; this.sniff(now, people); }
     for (let i = all.length - 1; i >= 0; i--) {
       const q = all[i];
       if (q.s === Z.DEAD ? now >= q.at : people.length && !people.some((c) => Math.hypot(c.move.x - q.x, c.move.z - q.z) < LOST)) { all[i] = all[all.length - 1]; all.pop(); }
@@ -228,8 +240,8 @@ export class Zombies {
         return;
       }
       if (q.s === Z.SPIT || q.s === Z.SCREAM) { this.perform(q, now); return; }
-      if (q.s === Z.CLIMB) { this.climb(q, now, dt); return; }
-      if (now >= q.nextThink) { q.nextThink = now + 230 + rng.next() * 40; this.think(q, now, people); }
+      if (q.s === Z.CLIMB) { if (q.pen >= 0) this.host.hunt!.climb(q, now, dt); else this.climb(q, now, dt); return; }
+      if (now >= q.nextThink) { q.nextThink = now + 230 + rng.next() * 40; if (this.host.hunt) this.host.hunt.think(q, now, people); else this.think(q, now, people); }
       this.fight(q, now);
       // Those that only wander move in every second tick.
       if (q.speed > 2) this.move(q, now, dt); else if ((q.speed || q.y > world.map.height(q.x, q.z) + 0.05) && (i & 1) === half) this.move(q, now, dt * 2);
@@ -245,7 +257,8 @@ export class Zombies {
     q.yaw += wrapAngle(Math.atan2(-(m.x - q.x), -(m.z - q.z)) - q.yaw) * 0.25;
     if (!q.did && now >= q.act - (scream ? SCREAM_MS - SCREAM_AT : 350)) {
       q.did = true;
-      if (scream) {
+      if (scream && this.host.hunt) this.host.hunt.scream(q, now);
+      else if (scream) {
         const near = this.all.filter((o) => o !== q && !o.target && (o.s === Z.WALK || o.s === Z.SLEEP) && Math.hypot(o.x - q.x, o.z - q.z) < (o.s === Z.SLEEP ? 25 : SCREAM_R)).sort((a, b) => Math.hypot(a.x - q.x, a.z - q.z) - Math.hypot(b.x - q.x, b.z - q.z));
         for (const o of near.slice(0, SCREAM_MOST)) { this.wake(o, null, now); o.called = now; o.pack.x = m.x + (rng.next() - 0.5) * 8; o.pack.z = m.z + (rng.next() - 0.5) * 8; o.pack.until = o.pack.loud = now + 14000; }
       } else {
@@ -403,7 +416,7 @@ export class Zombies {
     }
   }
   /** Whether it can walk straight there: nothing knee-high in the way of either shoulder. */
-  private open(q: Zombie, x: number, y: number, z: number, slack: number) {
+  open(q: Zombie, x: number, y: number, z: number, slack: number) {
     const { world } = this.host, dx = x - q.x, dz = z - q.z, d = Math.hypot(dx, dz) || 1, ox = (dz / d) * 0.28, oz = (-dx / d) * 0.28;
     return sees(world, q.x + ox, q.y + 0.6, q.z + oz, x + ox, y + 0.6, z + oz, slack) && sees(world, q.x - ox, q.y + 0.6, q.z - oz, x - ox, y + 0.6, z - oz, slack);
   }
@@ -458,7 +471,7 @@ export class Zombies {
     const c = q.target;
     if (q.s === Z.BITE && now >= q.bite - BITE_MS + 800) q.s = Z.RUN;
     if (!c?.state.alive) { if (q.s === Z.BITE) q.s = Z.WALK; return; }
-    const m = c.move, d = Math.hypot(m.x - q.x, m.z - q.z), reach = c.state.ride ? 2.5 : 1.35, { world } = this.host;
+    const m = c.move, d = Math.hypot(m.x - q.x, m.z - q.z), reach = (c.state.ride ? 2.5 : 1.35) * sizeOfKind(q.k), { world } = this.host;
     const touch = (r: number) => {
       if (d > r || Math.abs(m.y - q.y) > 1.5) return false;
       const was = world.skip; let ok: boolean;
@@ -467,7 +480,7 @@ export class Zombies {
       return ok;
     };
     if (now >= q.bite && touch(reach)) { q.bite = now + BITE_MS; q.bitten = false; q.s = Z.BITE; }
-    if (!q.bitten && now >= q.bite - BITE_MS + BITE_AT) { q.bitten = true; if (touch(reach + 0.45)) this.host.bite(c, BITE, q); }
+    if (!q.bitten && now >= q.bite - BITE_MS + BITE_AT) { q.bitten = true; if (touch(reach + 0.45)) this.host.bite(c, BITE * (this.host.hunt?.bite(q) ?? 1), q); }
   }
   /** Six at one shut door get it down in about five seconds. */
   private batter(dt: number) {
@@ -487,7 +500,7 @@ export class Zombies {
       if (now < q.turnUntil) { const s = Math.sin(q.turn), k = Math.cos(q.turn); [dx, dz] = [dx * k + dz * s, dz * k - dx * s]; }
       q.yaw += wrapAngle(Math.atan2(-dx, -dz) - q.yaw) * Math.min(1, 7 * dt);
     }
-    if (d < 0.2 || (q.target && Math.abs(q.target.move.y - q.y) < 1.5 && Math.hypot(q.target.move.x - q.x, q.target.move.z - q.z) < 0.85)) v = 0;
+    if (d < 0.2 || (q.target && Math.abs(q.target.move.y - q.y) < 1.5 && Math.hypot(q.target.move.x - q.x, q.target.move.z - q.z) < 0.85 * sizeOfKind(q.k))) v = 0;
     const x0 = q.x, z0 = q.z;
     let x = x0 + dx * Math.min(v * dt, d), z = z0 + dz * Math.min(v * dt, d);
     // They jostle, but do not walk through each other.

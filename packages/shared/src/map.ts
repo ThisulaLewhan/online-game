@@ -1,6 +1,7 @@
 import type { MapId, MapSize } from "./maps";
 import { clamp, lerp, type Rng } from "./rng";
 import { rockRoom } from "./rocks";
+import type { WaveSite } from "./waves";
 
 export type MatId = "plaster" | "concrete" | "planks" | "corrugated" | "roof" | "brick" | "metal" | "stone";
 
@@ -26,7 +27,7 @@ export interface Box {
   weak?: number;
 }
 /** A wooden door. `x y z` is the middle of its threshold, the hinge is at local -w/2, and it opens by `swing` quarter turns. */
-export interface Door { x: number; y: number; z: number; yaw: number; w: number; h: number; swing: 1 | -1; tint: number }
+export interface Door { x: number; y: number; z: number; yaw: number; w: number; h: number; swing: 1 | -1; tint: number; /** a gate that stays locked until somebody pays */ price?: number }
 /** How far an open door has turned, in radians. */
 export const DOOR_SWING = 1.5;
 export const DOOR = { SHUT: 0, OPEN: 1, GONE: 2 } as const;
@@ -99,6 +100,8 @@ export interface GameMap {
   /** arena maps: where players start and come back, and the spots of Hold the zone */
   spawns?: Spawn[];
   holds?: [x: number, y: number, z: number][];
+  /** the map of zombie waves: what can be bought, and where the dead come in */
+  waves?: WaveSite;
   height: (x: number, z: number) => number;
 }
 

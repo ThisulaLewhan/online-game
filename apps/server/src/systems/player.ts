@@ -1,7 +1,7 @@
 import type { Client } from "@colyseus/core";
 import {
   FIRST_LOADOUT, type Loadout,
-  AMMO, ARMOR_ABSORB, BTN, FLAG, HELMET_ABSORB, MAX_HP, MODE, STEP_HZ, TICK_HZ, WEAPONS, heightOf, lerp, newMoveState, spareOf,
+  AMMO, reloadShare, ARMOR_ABSORB, BTN, FLAG, HELMET_ABSORB, MAX_HP, MODE, STEP_HZ, TICK_HZ, WEAPONS, heightOf, lerp, newMoveState, spareOf,
   type GunId, type KillCause, type InputTuple, type InvMsg, type MoveState, type WeaponDef, type World,
 } from "@dropzone/shared";
 import type { PlayerState } from "../schemas/state";
@@ -39,6 +39,8 @@ export class Combatant {
   damage = 0;
   /** the dead this player has killed in the match */
   slain = 0;
+  /** zombie waves: when they get up on their own, how often they had that, and boards they were paid for in this wave */
+  windAt = 0; winds = 0; nailed = 0;
   safeUntil = 0;
   /** when they last lost health, and when the next bit of it comes back in an arena */
   hurtAt = -Infinity; mendAt = 0;
@@ -52,7 +54,7 @@ export class Combatant {
   nextMark = 0;
   nextEmote = 0;
   /** what they are holding the use button for */
-  busy: { k: "revive" | "refuel" | "stab"; id: string; until: number; x: number; z: number } | null = null;
+  busy: { k: "revive" | "refuel" | "stab" | "board"; id: string; until: number; x: number; z: number } | null = null;
   /** knocked down: by whom, with what, and the health still owed to bleeding */
   downBy: Combatant | null = null;
   downWith: KillCause = "bleed";
@@ -95,7 +97,8 @@ export class Combatant {
     this.buttons = this.heat = this.shotAt = this.nextFire = this.reloadUntil = this.healUntil = this.safeUntil = this.budget = this.nextThrow = this.nextHelp = this.nextSlash = this.bleed = this.bumped = this.drown = 0;
     this.busy = this.downBy = null;
     this.shun.clear();
-    if (!back) { this.damage = this.slain = 0; this.state.kills = this.state.deaths = this.state.score = 0; }
+    if (!back) { this.damage = this.slain = this.winds = 0; this.state.kills = this.state.deaths = this.state.score = this.state.points = this.state.slain = 0; }
+    this.windAt = this.nailed = this.state.perks = 0;
     this.invDirty = true;
     const s = this.state;
     s.yaw = yaw; s.pitch = 0; s.hp = MAX_HP; s.armor = s.helmet = s.vest = s.lid = 0; s.suit = false; s.ride = ""; s.seat = 0; s.help = 0; s.backAt = 0; s.safe = false; s.alive = true; s.inMatch = true; s.weapon = "fists";
@@ -191,7 +194,7 @@ export class Combatant {
     const s = this.inv.slots[this.inv.active], w = this.weapon;
     if (!s || !w.ammo || this.move.down || this.reloadUntil || s.mag >= w.mag || spareOf(this.inv, this.inv.active) <= 0) return;
     this.healUntil = 0;
-    this.reloadUntil = now + w.reloadMs;
+    this.reloadUntil = now + w.reloadMs * reloadShare(this.state.perks);
     this.invDirty = true;
   }
   finishReload() {

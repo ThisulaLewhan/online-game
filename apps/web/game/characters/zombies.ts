@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { SPIT_R, Z, ZK, Z_LAG_MS, Z_RISE_MS, type ZombiePose, clamp, lerp, unpackBody, wrapAngle } from "@dropzone/shared";
+import { SPIT_R, sizeOfKind, Z, ZK, Z_LAG_MS, Z_RISE_MS, type ZombiePose, clamp, lerp, unpackBody, wrapAngle } from "@dropzone/shared";
 import { sfx } from "../audio";
 import type { Effects } from "../effects/effects";
 import { session } from "../systems/session";
@@ -24,6 +24,7 @@ const SKINS: Record<number, Skin> = {
   [ZK.SCREAMER]: { bone: "#37343a", old: "#29262c", flesh: "#2a2329", rot: "#191619", rag: "#121115" },
   [ZK.SLEEPER]: { bone: "#33362a", old: "#272b20", flesh: "#252e1e", rot: "#1a2116", rag: "#15170f" },
   [ZK.CLIMBER]: { bone: "#42261f", old: "#331c18", flesh: "#3a1814", rot: "#230f0d", rag: "#150b0a" },
+  [ZK.WARDEN]: { bone: "#40392f", old: "#2f2a22", flesh: "#332a24", rot: "#211a16", rag: "#1d1f24" },
   [ZK.SPITTER]: { bone: "#36372a", old: "#2a2b20", flesh: "#303420", rot: "#22261a", rag: "#15150f" },
 };
 
@@ -61,6 +62,14 @@ function figure(kind: number) {
       for (let i = 0; i < 16; i++) { const k = r(), s = r() - 0.5; g.cyl(0.05 + r() * 0.06, 0.02, 0.025, i % 3 ? "#3a3422" : "#454030", s * 0.36, 0.95 + k * 0.45, 0.16 - k * 0.2, -0.5 + r() * 0.5, 0, s, 7); }
       for (let i = 0; i < 14; i++) g.box(0.012, 0.16 + r() * 0.2, 0.012, "#20270f", (r() - 0.5) * 0.4, 1.0 + r() * 0.3, r() * 0.14, 0.3, 0, (r() - 0.5) * 0.6);
     }
+    if (kind === ZK.WARDEN) {
+      // Once in charge of the locked gates: slabs of riot armour rusted onto the bones, chains, and the keys.
+      g.soft(0.5, 0.46, 0.34, flesh, 0, 1.18, -0.06, -0.42, 0, 0, 0.5); g.soft(0.4, 0.34, 0.34, rag, 0, 0.92, -0.02);
+      g.box(0.44, 0.4, 0.05, "#3b3f42", 0, 1.16, -0.27, -0.42); g.box(0.36, 0.05, 0.06, "#50443a", 0, 1.1, -0.27, -0.42); g.box(0.36, 0.05, 0.06, "#50443a", 0, 1.24, -0.32, -0.42); g.box(0.4, 0.42, 0.05, "#34383b", 0, 1.2, 0.12, -0.42);
+      for (const s of [-1, 1]) { g.soft(0.24, 0.14, 0.26, "#3f4346", s * 0.27, 1.4, -0.14, -0.2, 0, s * -0.35, 0.35); g.box(0.2, 0.03, 0.22, "#5a4634", s * 0.29, 1.47, -0.14, -0.2, 0, s * -0.35); for (let i = 0; i < 3; i++) g.cyl(0.004, 0.02, 0.1, "#6b6a62", s * (0.22 + i * 0.05), 1.51 - i * 0.02, -0.14, 0, 0, s * -0.35, 6); }
+      for (let i = 0; i < 9; i++) g.box(0.05, 0.03, 0.03, "#6b6a62", -0.2 + i * 0.05, 1.34 - i * 0.045, -0.33 + i * 0.012, 0, 0, i % 2 ? 0.7 : -0.7);
+      for (let i = 0; i < 4; i++) g.box(0.02, 0.13, 0.012, "#8c7a4c", 0.17 + i * 0.022, 0.8, -0.17, 0.1, 0, (i - 1.5) * 0.2);
+    }
     if (kind === ZK.SPITTER) {
       // A swollen belly and throat, full of what it spits.
       g.soft(0.46, 0.44, 0.42, flesh, 0, 0.98, -0.14, -0.2); g.soft(0.36, 0.34, 0.3, rot, 0, 1.24, -0.14, -0.4);
@@ -69,6 +78,7 @@ function figure(kind: number) {
   });
   as(P.HEAD, () => {
     g.box(0.07, 0.15, 0.08, flesh, 0, 1.43, -0.23, -0.7);
+    if (kind === ZK.WARDEN) { g.soft(0.27, 0.2, 0.3, "#34383b", 0, 1.63, -0.27, 0.12, 0, 0, 0.6); g.box(0.26, 0.03, 0.06, "#50443a", 0, 1.58, -0.42); for (let i = 0; i < 5; i++) g.box(0.014, 0.2, 0.014, "#6b6a62", -0.09 + i * 0.045, 1.49, -0.45); g.box(0.24, 0.02, 0.02, "#6b6a62", 0, 1.41, -0.45); }
     if (kind === ZK.SCREAMER) {
       // The jaw hangs down to the chest. Long wet hair on both sides of it.
       g.box(0.11, 0.2, 0.06, dark, 0, 1.36, -0.39); g.box(0.13, 0.04, 0.11, bone, 0, 1.25, -0.36, 0.3); for (const s of [-1, 1]) g.box(0.018, 0.2, 0.03, flesh, s * 0.062, 1.36, -0.39);
@@ -189,12 +199,12 @@ const flipped = (x: number, y: number, z: number, yaw: number, id: number, k: nu
 /** Kinds standing about in the lobby. */
 const CAST = [0, 3, 1, 4, 0, 2, 0, 1, 3, 0, 4, 2];
 const GLOBS = 10, PUDDLE_MS = 5000;
-const scaleOf = (id: number) => 0.96 + ((id * 13) % 9) / 90;
+const scaleOf = (id: number, k = 0) => (0.96 + ((id * 13) % 9) / 90) * sizeOfKind(k);
 
 export class ZombieView {
   readonly group = new THREE.Group();
   /** one for every kind, and how many of each are drawn */
-  private crowd: { mesh: THREE.InstancedMesh; anim: THREE.InstancedBufferAttribute; n: number }[];
+  private crowd: { mesh: THREE.InstancedMesh; anim: THREE.InstancedBufferAttribute; n: number; most: number }[];
   private globs: THREE.InstancedMesh; private pools: THREE.InstancedMesh;
   private laid: { mesh: THREE.InstancedMesh; anim: THREE.InstancedBufferAttribute; n: number; most: number }[];
   /** limbs as they were when it hit the ground, so nothing moves when its body takes over */
@@ -220,10 +230,10 @@ export class ZombieView {
       this.group.add(mesh);
       return { mesh, anim, n: 0, most };
     };
-    const shapes = [0, 1, 2, 3, 4].map((k) => (k === ZK.CLIMBER ? crawler() : figure(k)));
-    this.crowd = shapes.map((g, k) => many(g, k, MOST));
+    const shapes = [0, 1, 2, 3, 4, 5].map((k) => (k === ZK.CLIMBER ? crawler() : figure(k)));
+    this.crowd = shapes.map((g, k) => many(g, k, k === ZK.WARDEN ? 4 : MOST));
     // The fallen never move, so they are only sorted anew now and then. Far away all kinds share one shape.
-    this.laid = [...shapes.map((g, k) => many(g, k, FULL)), many(plain(), 0, PLAIN)];
+    this.laid = [...shapes.map((g, k) => many(g, k, k === ZK.WARDEN ? 4 : FULL)), many(plain(), 0, PLAIN)];
     const wet = new THREE.MeshStandardMaterial({ color: "#5c6320", emissive: "#2c3208", roughness: 0.25 });
     this.globs = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.11, 1), wet, GLOBS * 3); this.pools = new THREE.InstancedMesh(new THREE.CircleGeometry(SPIT_R * 0.8, 14).rotateX(-Math.PI / 2), wet, GLOBS);
     for (const m of [this.globs, this.pools]) { m.count = 0; m.visible = false; m.frustumCulled = false; this.group.add(m); }
@@ -265,7 +275,7 @@ export class ZombieView {
       const kind = p.k ?? 0, own = this.laid[kind], l = d < FULL_FAR && own.n < own.most ? own : this.laid[this.laid.length - 1]; if (l.n >= l.most) break;
       // Far away a climber is the same plain shape as the others, so it lies as they do.
       const flip = l === own && kind === ZK.CLIMBER, [ph, st, re] = flip ? [0, -1, 0] : this.limbs.get(id) ?? [(id * 1.7) % 6.28, 0, 0.2], [turn, roll, up] = flip ? flipped(p.x, p.y, p.z, p.yaw, id, 1) : (([a, b]) => [a, 0, b])(this.grave(p, id, kind));
-      q.setFromEuler(e.set(turn, p.yaw, roll)); l.mesh.setMatrixAt(l.n, m.compose(v.set(p.x, p.y + up, p.z), q, one.setScalar(scaleOf(id)))); l.anim.setXYZW(l.n, ph, st, re, 0); l.n++;
+      q.setFromEuler(e.set(turn, p.yaw, roll)); l.mesh.setMatrixAt(l.n, m.compose(v.set(p.x, p.y + up, p.z), q, one.setScalar(scaleOf(id, kind)))); l.anim.setXYZW(l.n, ph, st, re, 0); l.n++;
     }
     for (const l of this.laid) this.show(l);
   }
@@ -295,7 +305,7 @@ export class ZombieView {
     let n = 0, near: [number, number, number] | null = null, nearD = 1e9, any: [number, number, number] | null = null, count = 0, runs = false;
     for (const [id, h] of session.horde) {
       if (n >= MOST) break;
-      const b = h.length, last = h[b - 1], kind = Math.min(4, last.k ?? 0), crawls = kind === ZK.CLIMBER; let x = last.x, y = last.y, z = last.z, yaw = last.yaw, s = last.s;
+      const b = h.length, last = h[b - 1], kind = Math.min(5, last.k ?? 0), crawls = kind === ZK.CLIMBER; let x = last.x, y = last.y, z = last.z, yaw = last.yaw, s = last.s;
       for (let i = b - 1; i > 0; i--) { const a = h[i - 1], c = h[i]; if (a.t > t) continue; const k = clamp((t - a.t) / (c.t - a.t), 0, 1); x = lerp(a.x, c.x, k); y = lerp(a.y, c.y, k); z = lerp(a.z, c.z, k); yaw = a.yaw + wrapAngle(c.yaw - a.yaw) * k; s = k < 0.5 ? a.s : c.s; break; }
       let o = this.bodies.get(id);
       if (!o) this.bodies.set(id, (o = { phase: (id * 1.7) % 6.28, stride: 0, reach: 0, blow: 0, blowAt: 0, up: s === Z.RISE ? 0 : 1, fall: s === Z.DEAD ? 1 : 0, deadAt: s === Z.DEAD ? now - 2000 : 0, x, z, speed: 0, s, knock: now + Math.random() * 700, seen: 0, dug: 0, lean: 0, rear: 0, nap: s === Z.SLEEP ? 1 : 0, y, drop: 0 }));
@@ -327,7 +337,7 @@ export class ZombieView {
       const [turn, roll, lift] = dying ? flipped(x, y, z, yaw, id, dying) : down && !crawls ? (([a, b]) => [a * down, 0, b * down])(this.grave({ x, y, z, yaw }, id, kind)) : [0, 0, 0];
       q.setFromEuler(e.set(turn + o.rear * 1.35, yaw, roll));
       const l = this.crowd[kind], out = o.lean - o.rear * 0.2;
-      m.compose(v.set(x + Math.sin(yaw) * out, y - (1 - o.up) * 1.95 + lift, z + Math.cos(yaw) * out), q, one.setScalar(scaleOf(id))); l.mesh.setMatrixAt(l.n, m);
+      m.compose(v.set(x + Math.sin(yaw) * out, y - (1 - o.up) * 1.95 + lift, z + Math.cos(yaw) * out), q, one.setScalar(scaleOf(id, kind))); if (l.n >= l.most) continue; l.mesh.setMatrixAt(l.n, m);
       l.anim.setXYZW(l.n++, o.nap >= 1 ? id : o.phase, dying ? lerp(o.stride, -1, Math.min(1, dying * 1.25)) : o.stride, o.reach * (1 - down * 0.8), o.blow);
       n++;
       if (s === Z.DEAD) continue;

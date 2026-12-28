@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { spareOf,
+  BOARDS, BOON_LASTS_MS, STATION_REACH, WIND_MS, atStation, hasPerk, isWaves, offerAt, type Wallet,
   BREATH_S, BTN, CRATE, FLARE_REACH, crateY, flareAt, DOOR, FLAG, HEAL_MS, MODE, PICKUP_RANGE, REVIVE_MS, REVIVE_RANGE, RIDE_RANGE, THROWS, VEHICLES, WEAPONS, canReach, canUseDoor, seatAt, byRank, clamp, clockText, dayAt, dayOf, hasNight, BOOMS, goalOf, LADDER, MAPS, rulesOf, heightOf, lerp, pelletDirs, heatNow, heatUp, recoilOf, flightAt, shotOrigin, smoothstep, EMOTE_S, type ResultMsg, spreadFor, stanceOf, dialZoom, nextMark, turnDial, submerged, wrapAngle, zoomFov, WATER_LEVEL, isMapSize, mapKey, MAX_HP, SIGHTS,
   hasZombies, sees, hitZombie, behind, sirenOn, stepNoise, STAB_REACH, SLASH_MS, inKnifeReach, Z, ZK, Z_HEAR, DARK, SUNRISE, type DropWhat, type Daytime, type FireMsg, type MapId, type MapSize, type Phase, type SightId, type VehicleKind, type WeaponId,
 } from "@dropzone/shared";
@@ -28,6 +29,7 @@ import { Post } from "./effects/post";
 import { makeEnvironment, makeSky, makeWater, paintSky, time, UNDER } from "./world/env";
 import { LootView } from "./world/loot";
 import { HAUNTED, aimDay, aimHaunt, daylight, paintDay } from "./world/day";
+import { WaveView } from "./world/waves";
 import { hangLamps, type Lamps } from "./world/lamps";
 import { NightLights, type Beacon, type Beam } from "./world/nightlights";
 import { fetchWorld } from "./world/fetchWorld";
@@ -48,7 +50,7 @@ const free = (o: THREE.Vector3, d: THREE.Vector3, max: number) => session.world.
 /** Everything that belongs to one map and goes away with it. */
 interface Built {
   /** map and size in one word */
-  key: string; lamps: Lamps | null; theme: Theme; group: THREE.Group; env: THREE.WebGLRenderTarget; own: { dispose(): void }[];
+  key: string; waves: WaveView | null; lamps: Lamps | null; theme: Theme; group: THREE.Group; env: THREE.WebGLRenderTarget; own: { dispose(): void }[];
   veg: ReturnType<typeof makeVegetation>; grass: ReturnType<typeof makeGrass> | null; structures: { update(x: number, z: number, zoom?: number): void; setWeak(id: number, gone: boolean): void }; doors: ReturnType<typeof makeDoors>; shags: ReturnType<typeof shagsOf>;
 }
 
@@ -170,7 +172,7 @@ export class Engine {
       if (await step(0.6)) return drop();
       const hTex = heightTexture(map, map.grid.n), mask = groundMask(map, map.grid.span, (this.touch ? 1024 : 2048) * (size === "L" || size === "XL" ? 2 : 1));
       own.push(hTex, mask);
-      const lamps = size === "XL" ? hangLamps(map, world) : null;
+      const lamps = size === "XL" || map.waves ? hangLamps(map, world) : null;
       if (lamps) own.push(lamps.tex, lamps.pool);
       group.add(makeTerrain(map, tex, mask, q, theme, lamps));
       group.add(makeWater(hTex, map.grid.span, 5000));
@@ -193,13 +195,14 @@ export class Engine {
       gl.toneMappingExposure = theme.exposure;
       this.turned = -1; this.day = null; aimDay(null, theme); this.light(theme); this.murk(false, theme);
       this.lights.use(lamps, theme.fog);
-      // Made once, on the only map that has a night, so that their shader is ready before the first one rises.
+      // Made once, on the first map that has a night, so that their shader is ready before the first one rises.
       if (lamps && !this.horde) { this.horde = new ZombieView(); scene.add(this.horde.group); }
       scene.environment = env.texture;
       this.post?.theme(theme);
+      const waves = map.waves ? new WaveView(map) : null; if (waves) { scene.add(waves.group); own.push(waves); }
       const old = this.built;
-      if (old) { scene.remove(old.group); this.junk(old.group, old.own); }
-      this.built = { key, lamps, theme, group, env, own, veg, grass, structures, doors, shags: shagsOf(theme, id) };
+      if (old) { scene.remove(old.group); if (old.waves) scene.remove(old.waves.group); this.junk(old.group, old.own); }
+      this.built = { key, waves, lamps, theme, group, env, own, veg, grass, structures, doors, shags: shagsOf(theme, id) };
       this.loot.dye(this.built.shags.ground);
       scene.add(group);
       // Nothing in here ever moves as a whole, so its thousand places are worked out once and not in every frame.
@@ -290,7 +293,7 @@ export class Engine {
     this.hold.update(inMatch ? s.hold : null, inMatch && s.hold?.team >= 0 ? holderOf(roster(s), s.hold.team, net.id)?.color ?? null : null, this.cam);
     this.pins(inMatch ? s : null, me);
     if (!inMatch) { if (!this.haunt) this.horde?.clear(); this.drops.update(dt, undefined, 0, this.cam.position, 1); this.cars.clear(); this.plane.group.visible = false; }
-    this.built.doors.update(dt);
+    this.built.doors.update(dt); this.built.waves?.update(dt, inMatch && s.wave?.n ? s.wave : null, session.serverNow(), session.world.doors, this.fx);
     // shared follow-ups
     const low = this.cam.position.y < WATER_LEVEL && session.world.map.height(this.cam.position.x, this.cam.position.z) < WATER_LEVEL;
     if (low !== this.under) this.murk(low);
@@ -322,7 +325,7 @@ export class Engine {
     this.light(theme);
     sfx.muffle(under);
   }
-  private light(theme = this.built!.theme) { paintDay(this.day, theme, { lift: this.post ? 1 : 1.45, open: this.open, sun: this.sun, hemi: this.hemi, scene: this.scene, sky: this.sky.material as THREE.ShaderMaterial }, this.under, !!this.haunt); }
+  private light(theme = this.built!.theme) { paintDay(this.day, theme, { lift: this.post ? 1 : 1.45, open: this.open, sun: this.sun, hemi: this.hemi, scene: this.scene, sky: this.sky.material as THREE.ShaderMaterial }, this.under, this.haunt ? "lobby" : this.built?.waves ? "mist" : false); }
   /** 1 under the open sky and near a burning lamp, 0 in a dark room. */
   private open = 1; private roofed = false; private feelIn = 0;
   private gloom(dt: number) {
@@ -332,12 +335,14 @@ export class Engine {
       this.roofed = W.raycast(x, y, z, 0, 1, 0, 7, false) < 7 && [0, 1.57, 3.14, 4.71].filter((a) => W.raycast(x, y, z, Math.sin(a), 0, Math.cos(a), 9, false) < 9).length > 2
         && !lamps.near(x, z).some((l) => !l.street && Math.hypot(l.x - x, l.z - z) < 9 && Math.abs(l.y - y) < 3 && sees(W, x, y, z, l.x, l.y - 0.1, l.z, 0.3));
     }
-    this.open += ((this.roofed ? 0 : 1) - this.open) * (1 - Math.exp(-4 * dt));
+    // In the hospital rooms are never pitch dark, and with the power on only a little darker than outside.
+    const s = this.built!.waves ? net.state : null, roof = !this.built!.waves ? 0 : s?.wave?.power ? 0.85 : 0.35;
+    this.open += ((this.roofed ? roof : 1) - this.open) * (1 - Math.exp(-4 * dt));
   }
   /** Lamps go out when the server says they were hit. A new match has all of them back. */
   private bulbs(s: NetState | null) {
     const lamps = this.built!.lamps, n = s?.dark?.size ?? 0; if (!lamps || n === lamps.out.size) return;
-    const late = n > lamps.out.size + 8;
+    const late = n > lamps.out.size + 8 || !!s && isWaves(s) && session.serverNow() - s.startAt < 1500;
     for (const i of [...lamps.out]) if (!s?.dark.has(String(i))) { lamps.set(i, false); this.lights.set(i, false); }
     if (s) for (const k of s.dark.keys()) {
       const i = Number(k), l = lamps.list[i]; if (!l || lamps.out.has(i)) continue;
@@ -373,7 +378,7 @@ export class Engine {
     sfx.night(this.day && !this.under ? daylight.stars.value : 0);
     const me = s?.players.get(net.id);
     // Said once, when it is dark enough to want it.
-    if (this.day && me?.alive && s!.phase === "playing" && this.told2 !== s!.startAt && this.day.t < 0.5 && this.day.night > 0.4) { this.told2 = s!.startAt; if (!me.lamp) useGame.getState().toast(this.touch ? "It is getting dark. The lamp button turns on your light" : "It is getting dark. V turns on your lamp"); }
+    if (this.day && me?.alive && s!.phase === "playing" && this.told2 !== s!.startAt && this.day.t < 0.5 && this.day.night > 0.4) { this.told2 = s!.startAt; if (!me.lamp) useGame.getState().toast(this.touch ? `${isWaves(s!) ? "It is dark inside" : "It is getting dark"}. The lamp button turns on your light` : `${isWaves(s!) ? "It is dark inside" : "It is getting dark"}. V turns on your lamp`); }
   }
   /** The sun moves too little in a second to see, but its shadows would shiver if they followed every frame. */
   private turnSun() {
@@ -1148,13 +1153,15 @@ export class Engine {
   /** A frag grenade has come down so close that it would hurt here. */
   private nadeNear(b: { x: number; y: number; z: number }) { return session.nades.some(({ k, n }) => k === "frag" && n.bounced > 0 && Math.hypot(n.x - b.x, n.y - b.y - 0.8, n.z - b.z) < BOOMS.frag.r); }
 
-  private nextSlash = 0;
+  private nextSlash = 0; private lying = false; private wind = 0; /** second winds bought in this match */ private winds = 0; private hadWind = false; private windsOf = 0; private waveOn = false; private waveOf = 0;
   private use(u: Use) {
     if (u.k === "slash") {
       const now = performance.now(); if (now < this.nextSlash) return;
       this.nextSlash = now + SLASH_MS; this.nextFire = Math.max(this.nextFire, now + SLASH_MS - 50);
       this.stopWind(); input.aim = false; this.actors.get(net.id)?.knife("slash"); sfx.knife(null, false);
     }
+    if (u.why || u.poor) { sfx.dry(); useGame.getState().toast(u.why ?? "Not enough points", "bad"); return; }
+    if (u.k === "buy") sfx.pickup();
     session.flush(); net.send("use", { k: u.k, id: u.id });
   }
 
@@ -1170,10 +1177,10 @@ export class Engine {
   }
   /** What the use key would do here. The thing closest to the middle of the view wins. */
   private uses(s: NetState, me: NetPlayer): [Use | null, Use | null] {
-    const b = session.cur, w = session.world, inv = useGame.getState().inv;
+    const b = session.cur, w = session.world, inv = useGame.getState().inv, nailing = session.busyEnd > performance.now() && session.busyKind === "board";
     if (!me.alive || b.down || b.mode !== MODE.GROUND) return [null, null];
     if (session.ride) return [{ k: "ride", id: session.ride, text: "Get out" }, null];
-    if (session.busyEnd > performance.now()) return session.busyKind === "stab" ? [null, null] : [{ k: session.busyKind === "refuel" ? "refuel" : "revive", id: "", text: "Stop" }, null];
+    if (session.busyEnd > performance.now() && !nailing) return session.busyKind === "stab" ? [null, null] : [{ k: session.busyKind === "refuel" ? "refuel" : "revive", id: "", text: "Stop" }, null];
     this.cam.getWorldDirection(tmp);
     const p = this.cam.position, score = (x: number, y: number, z: number) => { const dx = x - p.x, dy = y - p.y, dz = z - p.z; return 1 - (dx * tmp.x + dy * tmp.y + dz * tmp.z) / (Math.hypot(dx, dy, dz) || 1); };
     let use: Use | null = null, also: Use | null = null, best = 9;
@@ -1185,6 +1192,22 @@ export class Engine {
     for (const q of session.dead) {
       const dx = q.x - b.x, dz = q.z - b.z, d = Math.hypot(dx, dz);
       if (inKnifeReach(q, b) && dx * tmp.x + dz * tmp.z > 0.3 * d * Math.hypot(tmp.x, tmp.z) - 0.1 && canReach(w, b, q, 0.6)) offer({ k: "slash", id: String(q.id), text: "Knife" }, -0.6 + d * 0.1);
+    }
+    if (nailing) return [use ?? { k: "board", id: "", text: "Stop" }, null];
+    const site = w.map.waves;
+    if (site && s.wave && inv && isWaves(s)) {
+      const wave = s.wave, purse: Wallet = { points: me.points, perks: me.perks, power: wave.power, inv, armor: me.armor, helmet: me.helmet, id: net.id, alone: [...s.players.values()].filter((p) => p.inMatch).length < 2, winds: this.winds, crate: { crate: wave.crate, by: wave.by, gun: wave.gun, at: wave.out }, now: session.serverNow() };
+      site.stations.forEach((q, i) => {
+        if (!atStation(b, q)) return;
+        const o = offerAt(q, i, purse); if (o) offer({ k: "buy", id: String(i), text: o.text, price: o.price, why: o.why, poor: o.poor }, score(q.x, q.y + 1.2, q.z));
+      });
+      for (const g of site.gates) {
+        const d = w.map.doors[g.door]; if (w.doors[g.door] === DOOR.GONE || Math.hypot(d.x - b.x, d.z - b.z) > STATION_REACH) continue;
+        offer({ k: "gate", id: String(g.door), text: "Open the gate", price: g.price, poor: me.points < g.price }, score(d.x, d.y + 1.2, d.z));
+      }
+      site.breaches.forEach((q, i) => {
+        if (wave.boards[i] < BOARDS && Math.hypot(b.x - q.x, b.z - q.z) < STATION_REACH && (b.x - q.x) * q.nx + (b.z - q.z) * q.nz > 0) offer({ k: "board", id: String(i), text: "Board up the window" }, score(q.x, q.y + 0.7, q.z));
+      });
     }
     w.map.doors.forEach((d, i) => {
       if (Math.abs(d.x - b.x) > 3 || Math.abs(d.z - b.z) > 3 || !canUseDoor(w, b, i)) return;
@@ -1218,10 +1241,17 @@ export class Engine {
     }
     const [use, also] = this.uses(s, me), car = me.alive && session.ride ? session.cars.get(session.ride) : null;
     const left = Math.max(0, (z.until - sv) / 1000), closed = z.r < 0.5;
+    const waves = isWaves(s), wv = waves && s.wave?.n ? s.wave : null;
+    // On the way up by themselves, and not with the help of somebody.
+    const lying = me.alive && !!(me.flags & FLAG.DOWN); if (lying && !this.lying && waves) this.wind = me.help; this.lying = lying;
+    if (this.windsOf !== s.startAt) { this.windsOf = s.startAt; this.winds = 0; this.hadWind = false; }
+    const has = hasPerk(me.perks, "wind"); if (has && !this.hadWind) this.winds++; this.hadWind = has;
+    const wind = lying && !!me.help && me.help === this.wind;
+    if (wv && phase === "playing") { if (this.waveOn !== !wv.at && this.waveOf === s.startAt) sfx.wave(!wv.at); this.waveOn = !wv.at; this.waveOf = s.startAt; }
     const mode = rulesOf(s), ladder = s.mode === "gungame" ? LADDER : null;
     // The list under the map: own team first, with their health; without teams everyone in order of rank.
     const ours = (p: NetPlayer) => p.id === net.id || (mode.teams && p.team === me.team);
-    const ranks = [...s.players.values()].filter((p) => p.inMatch).map((p) => ({ id: p.id, name: p.name, slot: p.slot, team: p.team, score: mode.royale ? p.kills : p.score, kills: p.kills, deaths: p.deaths, alive: p.alive, damage: 0, hp: ours(p) ? p.hp : null, down: p.alive && !!(p.flags & FLAG.DOWN) })).sort((a, b) => (mode.royale ? Number(b.alive) - Number(a.alive) : 0) || byRank(a, b));
+    const ranks = [...s.players.values()].filter((p) => p.inMatch).map((p) => ({ id: p.id, name: p.name, slot: p.slot, team: p.team, score: waves ? p.points : mode.royale ? p.kills : p.score, kills: waves ? p.slain : p.kills, deaths: p.deaths, alive: p.alive, damage: 0, hp: ours(p) ? p.hp : null, down: p.alive && !!(p.flags & FLAG.DOWN) })).sort((a, b) => (mode.royale ? Number(b.alive) - Number(a.alive) : 0) || byRank(a, b));
     const hud: Hud = {
       mode: s.mode, squad: s.squad, goal: goalOf(s), ranks, teams: [...s.scores], safe: me.safe && phase === "playing", onTarget: input.onTarget, scoped: this.scoped, sighted: this.sighted, sight: w.sight, breath: this.breath, holding: this.calm < 0.5,
       timeLeft: !s.endAt ? null : phase === "ended" ? old.timeLeft : Math.max(0, (s.endAt - Math.max(sv, s.startAt)) / 1000),
@@ -1240,12 +1270,13 @@ export class Engine {
       loot, reload: session.reloadEnd > now ? 1 - (session.reloadEnd - now) / (session.reloadMs || 1) : 0, heal: session.healEnd > now ? 1 - (session.healEnd - now) / HEAL_MS : 0,
       spread: (Math.tan(spreadFor(w, aiming, Math.hypot(b.vx, b.vz), b.stance, !b.grounded, heatNow(w, this.heat, now - session.lastShot))) / Math.tan((this.fov * Math.PI) / 360)) * (window.innerHeight / 2),
       blocked: this.blocked, aiming, stance: input.stance, watching: target ? target.name : null, fps: this.fps, ping: net.ping,
-      vestLevel: me.vest, lidLevel: me.lid, suit: me.suit, use, also, down: me.alive && b.down, help: me.help ? clamp(1 - (me.help - sv) / REVIVE_MS, 0, 1) : null,
-      busy: session.busyEnd > now ? { text: session.busyKind === "refuel" ? "Refuelling" : session.busyKind === "stab" ? "Silent kill" : "Reviving", t: 1 - (session.busyEnd - now) / (session.busyMs || 1) } : null,
+      vestLevel: me.vest, lidLevel: me.lid, suit: me.suit, use, also, down: me.alive && b.down, help: me.help ? clamp(1 - (me.help - sv) / (wind ? WIND_MS : REVIVE_MS), 0, 1) : null, wind,
+      wave: wv ? { n: wv.n, goal: s.target, left: wv.left, wait: wv.at ? Math.max(0, (wv.at - Math.max(sv, s.startAt)) / 1000) : null, boss: wv.boss, points: me.points, perks: me.perks, double: clamp((wv.double - sv) / BOON_LASTS_MS, 0, 1), onehit: clamp((wv.onehit - sv) / BOON_LASTS_MS, 0, 1) } : null,
+      busy: session.busyEnd > now ? { text: session.busyKind === "refuel" ? "Refuelling" : session.busyKind === "stab" ? "Silent kill" : session.busyKind === "board" ? "Boarding up" : "Reviving", t: 1 - (session.busyEnd - now) / (session.busyMs || 1) } : null,
       cook: this.cooking && this.held && this.held !== "flare" ? { k: this.held, p: this.power } : null, held: this.held, pick: this.lastHeld,
       ride: car && car.net ? { kind: car.net.kind, name: car.def.name, speed: Math.round(Math.abs(car.id === session.ride && session.drive ? session.carPose(car).speed : car.net.speed) * 3.6), hp: Math.max(0, car.net.hp / car.def.hp), fuel: car.net.fuel / 100, seat: session.seat, seats: car.def.seats.length, taken: [car.net.s0, car.net.s1, car.net.s2, car.net.s3].slice(0, car.def.seats.length).map(Boolean) } : null,
       day: this.day ? { clock: clockText(this.day.hour), night: Math.round(this.day.night * 20) / 20, lamp: me.lamp } : null,
-      noise: me.alive && phase === "playing" && this.day && this.day.t >= DARK && this.day.t < SUNRISE && hasZombies(s) ? this.loudness(w.ammo !== null) : null,
+      noise: me.alive && phase === "playing" && this.day && this.day.t >= DARK && this.day.t < SUNRISE && hasZombies(s) && !waves ? this.loudness(w.ammo !== null) : null,
       nade: me.alive && phase === "playing" && this.nadeNear(b),
       fallen: mode.teams ? [...s.players.values()].filter((p) => p.id !== net.id && p.alive && p.team === me.team && p.flags & FLAG.DOWN).map((p) => ({ name: p.name, far: Math.round(Math.hypot(p.x - b.x, p.z - b.z)) })) : [],
     };

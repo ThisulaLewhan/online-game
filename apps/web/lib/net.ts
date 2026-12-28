@@ -38,6 +38,8 @@ export interface NetPlayer {
   ride: string; seat: number;
   /** when the revive under way is done, 0 without one */
   help: number;
+  /** zombie waves: points to spend, the dead put down, and machines used (see PERKS) */
+  points: number; slain: number; perks: number;
   /** thrown thing or flare gun in hand instead of the weapon, or "", and whether the arm is back */
   held: "" | InHand; cook: boolean;
 }
@@ -63,6 +65,20 @@ export interface NetState extends MatchSettings {
   smokes: Map<string, NetSmoke>;
   drops: Map<string, AirDrop>;
   flares: Map<string, Flare>;
+  wave: NetWave;
+}
+
+/** Zombie waves. Everything is 0 or empty in other modes. */
+export interface NetWave {
+  /** the wave that is on or comes next, how many of it are left, and room time at which it begins, 0 while it is on */
+  n: number; left: number; at: number;
+  /** health of the warden in percent, 0 without one */
+  boss: number; power: boolean; /** boards on every window */ boards: ArrayLike<number>;
+  /** the supply crate: its place, who paid, what it found and since when it is held out */
+  crate: number; by: string; gun: string; out: number;
+  /** room time until which points count twice, and until which one hit is enough */
+  double: number; onehit: number;
+  boons: Map<string, { k: string; x: number; y: number; z: number; until: number }>;
 }
 
 /** What the running match needs to hear about. Implemented by game/systems/session.ts. */
@@ -80,7 +96,7 @@ export interface NetEvents {
   nade(m: NadeMsg): void; knife(m: KnifeMsg): void; spit(m: SpitMsg): void;
   boom(m: BoomMsg): void; help(id: string): void; mark(m: [string, number, number] | [string]): void;
   emote(id: string, k: number): void;
-  hear(m: Uint8Array): void;
+  hear(m: Uint8Array): void; boon(k: string): void;
   reset(): void;
 }
 
@@ -240,6 +256,7 @@ class Net {
     room.onMessage("boom", (m: BoomMsg) => ev()?.boom(m));
     room.onMessage("help", (id: string) => ev()?.help(id));
     room.onMessage("mark", (m: [string, number, number] | [string]) => ev()?.mark(m));
+    room.onMessage("boon", (k: string) => ev()?.boon(k));
     room.onMessage("dead", (m: Uint8Array) => ev()?.hear(m));
     room.onMessage("emote", ([id, k]: [string, number]) => ev()?.emote(id, k));
     room.onMessage("notice", (t: string) => useGame.getState().toast(t, "bad"));

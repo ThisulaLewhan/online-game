@@ -1,13 +1,14 @@
 import type { Metadata } from "next";
-import { ARENA_IDS, MAPS, MAP_IDS, MODES, RESPAWN_S, ZONE_STAGES, type MapId } from "@dropzone/shared";
+import { ARENA_IDS, WAVE_MAP, MAPS, MAP_IDS, MODES, RESPAWN_S, ZONE_STAGES, type MapId } from "@dropzone/shared";
 import { KEYS, TOUCH } from "@/lib/controlsHelp";
 import ZombieKinds from "@/components/ZombieKinds";
 import { ZOMBIE_GUIDE, ZOMBIE_HOURS } from "@/lib/zombieGuide";
+import { WAVE_GUIDE } from "@/lib/waveGuide";
 import { PREVIEW, SITE_URL, jsonLd } from "@/lib/site";
 
 export const metadata: Metadata = {
   title: "How to play: modes, maps and controls",
-  description: "Six game modes, five islands and five small maps. All controls for keyboard and phone, and how the zone, loot, vehicles and air drops work in DropZone.",
+  description: "Seven game modes, five islands and six small maps. All controls for keyboard and phone, and how the zone, loot, vehicles and air drops work in DropZone.",
   alternates: { canonical: "/how-to-play" },
   openGraph: { ...PREVIEW, title: "How to play DropZone", description: "Modes, maps, controls and the rules of the zone." },
 };
@@ -15,6 +16,7 @@ export const metadata: Metadata = {
 const ASKED: [string, string][] = [
   ["Is DropZone free?", "Yes. There is nothing to buy, no account and no download. Pick a nickname and play."],
   ["How do I play with friends?", "Create a room and send the link, or read out the room code. Up to ten people fit in a room, and one is enough to start."],
+  ["Can I play alone?", "Yes. Zombie waves is made for it: hold a hospital against the dead for as long as you can."],
   ["Does it work on a phone?", "Yes, in the browser, held sideways. Buttons can be moved and resized in Settings, and the game can be added to the home screen."],
   ["What happens outside the zone?", `You lose health, a little at first and a lot by the end. The zone closes ${ZONE_STAGES.length} times and the map shows in white where it goes next.`],
 ];
@@ -58,7 +60,7 @@ export default function HowToPlayPage() {
 
         <h2 className={H2}>Game modes</h2>
         <dl>{Object.values(MODES).map((m) => <div key={m.id} className="grid gap-x-6 border-b border-steel py-3 sm:grid-cols-[12rem_1fr]"><dt className="font-display text-xl font-semibold">{m.name}</dt><dd className="text-ash">{m.summary}</dd></div>)}</dl>
-        <p className="mt-4 text-ash">In every mode except Classic royale you come back {RESPAWN_S} seconds after a death. Every mode can be played solo, as duo, trio or squad, or in two big teams. Classic royale can also be played as one team, everybody together against the zone and, if you like, the zombies. You win if somebody is still alive when the final circle closes.</p>
+        <p className="mt-4 text-ash">In every mode except Classic royale and Zombie waves you come back {RESPAWN_S} seconds after a death. They can be played solo, as duo, trio or squad, or in two big teams. Zombie waves is for one player or everybody together. Classic royale can also be played as one team, everybody together against the zone and, if you like, the zombies. You win if somebody is still alive when the final circle closes.</p>
 
         <h2 className={H2}>A classic match</h2>
         <ol className="list-decimal space-y-3 pl-6 marker:text-ember">
@@ -78,6 +80,10 @@ export default function HowToPlayPage() {
           <li>In teams, a player who runs out of health is knocked down first and can be helped up.</li>
         </ol>
 
+        <h2 className={H2}>Zombie waves</h2>
+        <p className="mb-2 text-ash">{MAPS[WAVE_MAP].blurb} You start with a pistol and 500 points.</p>
+        <dl>{WAVE_GUIDE.map(([what, why]) => <div key={what} className="grid gap-x-6 border-b border-steel py-3 sm:grid-cols-[16rem_1fr]"><dt className="font-display text-xl font-semibold">{what}</dt><dd className="text-ash">{why}</dd></div>)}</dl>
+
         <h2 className={H2}>Surviving a zombie night</h2>
         <p className="mb-2 text-ash">{ZOMBIE_HOURS} on the extra large map, if the host switches them on. A warning comes at 7 PM.</p>
         <ZombieKinds />
@@ -86,7 +92,7 @@ export default function HowToPlayPage() {
         <h2 className={H2}>Islands for Classic royale</h2>
         <Maps ids={MAP_IDS} />
         <h2 className={H2}>Small maps for the other modes</h2>
-        <Maps ids={ARENA_IDS} />
+        <Maps ids={[...ARENA_IDS, WAVE_MAP]} />
 
         <h2 className={H2}>Controls</h2>
         <div className="grid gap-10 md:grid-cols-2"><Keys title="Keyboard and mouse" groups={KEYS} /><Keys title="Phone and tablet" groups={TOUCH} /></div>

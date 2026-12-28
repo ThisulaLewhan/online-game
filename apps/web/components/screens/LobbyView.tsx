@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { LOOKS, MAX_PLAYERS, TEAM_NAMES, hasZombies, nextTeam, rulesOf } from "@dropzone/shared";
+import { LOOKS, MAX_PLAYERS, TEAM_NAMES, hasZombies, isWaves, nextTeam, rulesOf } from "@dropzone/shared";
 import { useCanFullscreen, useTouch } from "@/lib/device";
 import { sfx } from "@/game/audio";
 import { inRows, lineup } from "@/lib/lineup";
@@ -51,7 +51,7 @@ export default function LobbyView({ lobby, me, status, start }: { lobby: LobbySt
         </button>
         {mine && <Looks p={mine} />}
         <nav className="relative z-10 ml-auto flex gap-1.5">
-          {hasZombies(lobby) && <NightGuide />}
+          {hasZombies(lobby) && <NightGuide key={lobby.mode} waves={isWaves(lobby)} />}
           {canFull && <Corner label={touch ? (full ? "Exit full" : "Full") : full ? "Exit full screen" : "Full screen"} onClick={toggleFull}><path d={full ? "M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" : "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"} /></Corner>}
           <Corner label="Settings" onClick={() => go("settings")}><path d="M3 7h10M19 7h2M3 17h2M11 17h10" /><circle cx="16" cy="7" r="3" /><circle cx="8" cy="17" r="3" /></Corner>
           <Corner label="Leave" onClick={() => void net.leave()}><path d="M10 4H4v16h6M9 12h11M16 8l4 4-4 4" /></Corner>

@@ -1,6 +1,6 @@
 # DropZone
 
-A private shooter for up to ten friends with six game modes, five islands for battle royale and five small arenas for the rest, played in the browser on a computer, phone or tablet. No accounts and no database.
+A private shooter for up to ten friends with seven game modes, five islands for battle royale, five small arenas and a hospital full of zombies, played in the browser on a computer, phone or tablet. No accounts and no database.
 
 - `apps/web`: Next.js site and the 3D client
 - `apps/server`: Colyseus game server. It decides movement, hits, loot, the zone and the result
@@ -21,7 +21,7 @@ Open http://localhost:3000. The game server runs on port 2567.
 
 ## Game modes
 
-The host picks the mode and its rules in the lobby. The server checks and applies them. Every mode can be played solo, as duo, trio or squad, or in two teams of any size.
+The host picks the mode and its rules in the lobby. The server checks and applies them. Every mode except Zombie waves can be played solo, as duo, trio or squad, or in two teams of any size.
 
 | Mode | Maps | Wins | Ends |
 | --- | --- | --- | --- |
@@ -31,16 +31,19 @@ The host picks the mode and its rules in the lobby. The server checks and applie
 | Gun game | All five arenas | First to get a kill with every one of the 13 guns on the list, for their team too if they have one | List finished, optional timer |
 | Snipers only | All five arenas | Most kills with a Kar98k | Timer or kill target |
 | Survival | All five arenas | Everyone chooses their weapons. Most kills | Timer or kill target |
+| Zombie waves | Greywater Hospital | Alone or all together against the dead, who get more and tougher every wave | Nobody left standing, or 10, 20 or 30 waves survived |
 
 Every kill is shown to everybody at the top right for six seconds: who did it, a picture of the weapon, a mark for a headshot, and who fell.
 
-Any mode can be started alone. Everywhere except in Classic royale a player comes back 4 seconds after a death, with a short protection that ends when they shoot, and health returns by itself 6 seconds after the last hit, except in Snipers only, where only med kits heal. There they lie inside houses, in other rooms each time, and new ones come every 30 seconds for those that were taken. A tie on kills goes to fewer deaths, then more damage. If those match too, it is a draw.
+Any mode can be started alone. Everywhere except in Classic royale and Zombie waves a player comes back 4 seconds after a death, with a short protection that ends when they shoot, and health returns by itself 6 seconds after the last hit, except in Snipers only, where only med kits heal. There they lie inside houses, in other rooms each time, and new ones come every 30 seconds for those that were taken. A tie on kills goes to fewer deaths, then more damage. If those match too, it is a draw.
 
 In Snipers only everyone starts every life with a Kar98k, 30 bullets, a light vest and a light helmet, and never carries more than 30 bullets for it. Whoever falls leaves their bullets on the ground for a minute. One AWM lies in the middle of the map, once per match, with 20 bullets of its own that nothing refills. It drops where its owner falls and is gone when it is empty. A hit in the head ends it in spite of the helmet.
 
 Team deathmatch, Hold the zone and Survival open with a choice of a main gun and a sidearm, with your last choice already picked. There are 20 seconds for it, and the match starts 3 seconds after everyone here has pressed Ready. Press `L` during the match, or Change weapons on a phone after a death or in the menu, to choose again for your next life.
 
-Rules live in `packages/shared/src/modes.ts`, guns in `packages/shared/src/weapons.ts`.
+**Zombie waves** is the mode to play alone. Everyone starts in the court of a walled hospital with a pistol and 500 points. A hit pays 10 points, a kill 60, a headshot 100 and the knife 130. The dead tear the boards off twelve windows and climb in; `F` at a window nails them back on. Points buy guns, bullets, grenades and armour from the walls, open five gates to the other areas, and pay for four machines that each give one lasting advantage. The main switch in the power house turns on the lamps, three of the machines and the workbench, which makes the gun in your hand better twice. A supply crate under a beam of light gives a random gun and moves after a few uses. Some zombies leave something behind that helps everybody for 30 seconds or at once. Every fifth wave brings the Warden. Whoever is knocked out comes back when the wave is over. Nothing about a match is saved.
+
+Rules live in `packages/shared/src/modes.ts` and `waves.ts`, guns in `packages/shared/src/weapons.ts`.
 
 Aim assist pulls the view slightly toward an opponent who is almost under the crosshair while you aim or shoot. Each player can turn it off in Settings.
 
@@ -80,7 +83,9 @@ The arenas are 50 to 170 m long, walled in, and the same from both ends, so neit
 | Market Town | Houses around a square | Doors, windows and stalls |
 | Dry Gulch | Desert valley with lookouts, huts, ruins and tall grass | Long shots from cover to cover |
 
-The maps are generated by code: islands in `packages/shared/src/maps.ts`, the north island is joined on in `isle.ts`, arenas in `arenas.ts`, buildings in `buildings.ts`, colours and light in `apps/web/game/world/themes.ts`.
+Greywater Hospital belongs to Zombie waves alone: a court with a fountain, a chapel with its graveyard, two wards and a power house on a small island, always at night.
+
+The maps are generated by code: islands in `packages/shared/src/maps.ts`, the north island is joined on in `isle.ts`, arenas in `arenas.ts`, the hospital in `ward.ts`, buildings in `buildings.ts`, colours and light in `apps/web/game/world/themes.ts`.
 
 ## Buildings, vehicles and explosives
 

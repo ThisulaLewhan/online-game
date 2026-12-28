@@ -21,7 +21,7 @@ export const REJOIN_MS = 5 * 60000;
 export const ALONE_MS = 2 * 60000;
 
 /** Bumped whenever client and server must be deployed together. */
-export const PROTOCOL = 19;
+export const PROTOCOL = 20;
 
 export const MAX_HP = 250;
 /**

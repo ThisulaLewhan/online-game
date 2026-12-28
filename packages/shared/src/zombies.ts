@@ -2,17 +2,19 @@ import { hasNight } from "./day";
 import type { MatchSettings } from "./modes";
 import { rayCyl } from "./physics";
 
-/** The dead walk only where there is a night, and only when the host wants them to. */
-export const hasZombies = (s: Pick<MatchSettings, "mode" | "size" | "zombies">) => s.zombies && hasNight(s);
+/** The dead walk only where there is a night, and only when the host wants them to. Zombie waves are about nothing else. */
+export const hasZombies = (s: Pick<MatchSettings, "mode" | "size" | "zombies">) => s.mode === "waves" || (s.zombies && hasNight(s));
 
 /** What one of them is doing. */
 export const Z = { RISE: 0, WALK: 1, RUN: 2, BITE: 3, POUND: 4, DEAD: 5, CLIMB: 6, SLEEP: 7, SPIT: 8, SCREAM: 9 } as const;
-/** The kinds of them. The hollow are most of them. A screamer calls the others, a sleeper lies still until somebody is heard close by, a climber runs up walls, a spitter keeps its distance. */
-export const ZK = { HOLLOW: 0, SCREAMER: 1, SLEEPER: 2, CLIMBER: 3, SPITTER: 4 } as const;
-export const ZK_NAMES = ["Hollow", "Screamer", "Sleeper", "Climber", "Spitter"];
+/** The kinds of them. The hollow are most of them. A screamer calls the others, a sleeper lies still until somebody is heard close by, a climber runs up walls, a spitter keeps its distance. The warden comes in zombie waves only: one great brute. */
+export const ZK = { HOLLOW: 0, SCREAMER: 1, SLEEPER: 2, CLIMBER: 3, SPITTER: 4, WARDEN: 5 } as const;
+export const ZK_NAMES = ["Hollow", "Screamer", "Sleeper", "Climber", "Spitter", "Warden"];
+/** How much larger a kind is than the others. */
+export const sizeOfKind = (k = 0) => (k === ZK.WARDEN ? 1.6 : 1);
 /** Health, where a player has MAX_HP. */
 export const Z_HP = 100;
-export const Z_KIND_HP = [Z_HP, 70, 130, 80, 80];
+export const Z_KIND_HP = [Z_HP, 70, 130, 80, 80, 1700];
 /** How close somebody has to be for a spitter to spit, how wide it splashes in metres, and how long a scream takes until the others have heard it. */
 export const SPIT_FAR = 18, SPIT_R = 1.3, SCREAM_MS = 1700, SCREAM_AT = 800;
 /** Milliseconds they take to climb out of the ground, and that a fallen one is still sent along with the others. After that its body in the match state stands for it. */
@@ -71,10 +73,11 @@ export const Z_HEAD = { ahead: 0.3, up: 1.5, r: 0.2 };
 const SHAPES = { lying: { head: [1.45, 0.24], body: [[0.35, 0.5], [0.95, 0.5]], r: 0.36 }, crawl: { head: [0.72, 0.86], body: [[0.25, 0.95]], r: 0.42 } } as const;
 /** Ray against one of them. */
 export function hitZombie(p: ZombiePose, ox: number, oy: number, oz: number, dx: number, dy: number, dz: number): { t: number; head: boolean } | null {
+  const big = sizeOfKind(p.k);
   const low = p.s === Z.SLEEP ? SHAPES.lying : p.k === ZK.CLIMBER && p.s !== Z.CLIMB ? SHAPES.crawl : null, fx = -Math.sin(p.yaw), fz = -Math.cos(p.yaw), ahead = low ? low.head[0] : Z_HEAD.ahead, up = low ? low.head[1] : Z_HEAD.up;
-  const hx = ox - (p.x + fx * ahead), hy = oy - (p.y + up), hz = oz - (p.z + fz * ahead);
-  const b = hx * dx + hy * dy + hz * dz, q = b * b - (hx * hx + hy * hy + hz * hz - Z_HEAD.r ** 2), head = q >= 0 && -b - Math.sqrt(q) >= 0 ? -b - Math.sqrt(q) : Infinity;
-  const body = low ? Math.min(...low.body.map(([a, h]) => rayCyl(p.x + fx * a, p.z + fz * a, low.r, p.y, p.y + h, ox, oy, oz, dx, dy, dz))) : rayCyl(p.x, p.z, 0.34, p.y, p.y + 1.45, ox, oy, oz, dx, dy, dz);
+  const hx = ox - (p.x + fx * ahead * big), hy = oy - (p.y + up * big), hz = oz - (p.z + fz * ahead * big);
+  const b = hx * dx + hy * dy + hz * dz, q = b * b - (hx * hx + hy * hy + hz * hz - (Z_HEAD.r * big) ** 2), head = q >= 0 && -b - Math.sqrt(q) >= 0 ? -b - Math.sqrt(q) : Infinity;
+  const body = low ? Math.min(...low.body.map(([a, h]) => rayCyl(p.x + fx * a, p.z + fz * a, low.r, p.y, p.y + h, ox, oy, oz, dx, dy, dz))) : rayCyl(p.x, p.z, 0.34 * big, p.y, p.y + 1.45 * big, ox, oy, oz, dx, dy, dz);
   if (head === Infinity && body === Infinity) return null;
   // The bent back is close to the head, so a shot that finds both counts for the head.
   return head < body + 0.35 ? { t: Math.min(head, body), head: true } : { t: body, head: false };

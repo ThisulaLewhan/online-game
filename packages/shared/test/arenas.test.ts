@@ -22,7 +22,7 @@ function flood(id: ArenaId, from: [number, number, number], up: number) {
 }
 const near = (all: [number, number, number][], x: number, y: number, z: number, r = 1.3) => all.some((p) => Math.hypot(p[0] - x, p[2] - z) < r && Math.abs(p[1] - y) < 1.2);
 
-describe.each(ARENA_IDS)("the arena %s", (id) => {
+describe.each(ARENA_IDS)("the arena %s", (id: ArenaId) => {
   const w = getWorld(id, "A"), m = w.map, edge = edgeOf(id), spawns = m.spawns!, holds = m.holds!;
   it("has room to stand at every start, six of them in the base of each team", () => {
     const bad = spawns.filter((s) => !w.clear(s.x, s.z, R, s.y + 0.3, s.y + STAND_HEIGHT) || Math.abs(w.groundAt(s.x, s.z, s.y + 0.5, 0.1) - s.y) > 0.3 || insideOf(edge, s.x, s.z) < 0.6);
@@ -53,8 +53,8 @@ describe.each(ARENA_IDS)("the arena %s", (id) => {
 });
 it("every mode has maps that hold what it needs", () => {
   for (const mode of Object.keys(MODES) as GameModeId[]) for (const id of mapsOf(mode)) {
-    expect(MODES[mode].royale).toBe(!ARENA_IDS.includes(id as ArenaId));
-    if (!MODES[mode].royale) expect([...mapsOf(mode)].sort()).toEqual([...ARENA_IDS].sort());
+    expect(MODES[mode].royale).toBe(!ARENA_IDS.includes(id as ArenaId) && mode !== "waves");
+    if (!MODES[mode].royale && mode !== "waves") expect([...mapsOf(mode)].sort()).toEqual([...ARENA_IDS].sort());
     if (mode === "hold") expect(getWorld(id, "A").map.holds!.length).toBeGreaterThanOrEqual(4);
   }
 });

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Vector3 } from "three";
-import { AMMO, ARMOR_VALUE, BREATH_S, DOWN_HP, MAX_CANS, MAX_FLARES, MAX_FRAGS, MAX_HP, MAX_MEDKITS, MAX_SMOKES, MAX_STONES, REJOIN_MS, carryMax, spareOf, hasZombies, mayDrop, rulesOf, isAmmo, lootLabel, shown, WEAPONS, type DropWhat, type InvMsg, type KillMsg } from "@dropzone/shared";
+import { AMMO, ARMOR_VALUE, BREATH_S, DOWN_HP, MAX_CANS, MAX_FLARES, MAX_FRAGS, MAX_HP, MAX_MEDKITS, MAX_SMOKES, MAX_STONES, REJOIN_MS, carryMax, spareOf, hasZombies, tunedName, mayDrop, rulesOf, isAmmo, lootLabel, shown, WEAPONS, type DropWhat, type InvMsg, type KillMsg } from "@dropzone/shared";
 import { eye } from "@/game/systems/glass";
 import { BAG, BAG_KEYS, input } from "@/game/systems/input";
 import { numberOf } from "@/game/systems/pins";
@@ -24,6 +24,7 @@ import { ItemImage, PickupCard, Taken } from "./items";
 import LoadoutPanel from "./LoadoutPanel";
 import MapView, { FullMap } from "./MapView";
 import { Board, Leaderboard, Progress } from "./Scores";
+import { Gain, UseText, WaveCall, WaveLine, WaveState } from "./Waves";
 import { Dot, Scope } from "./Scope";
 import TouchBar from "./TouchBar";
 import TouchControls from "./TouchControls";
@@ -82,7 +83,7 @@ export default function Hud() {
               <span className={hud.shrinking ? "text-[#7cc4ff]" : hud.zoneTime <= 30 && hud.zoneText !== "Zone closed" ? "text-ember" : ""}>{hud.zoneText}{hud.zoneText === "Zone closed" ? "" : ` ${clock(Math.ceil(hud.zoneTime))}`}</span>
               <span className="text-ash">{clock(hud.elapsed)}</span>
             </>
-          ) : (
+          ) : hud.wave ? <WaveLine w={hud.wave} /> : (
             <>
               <span className="text-ash">{mode.name}</span>
               {hud.mode !== "hold" && <b className={`text-2xl touch:text-lg ${hud.timeLeft !== null && hud.timeLeft < 30 ? "text-ember" : ""}`} data-testid="time">{clock(hud.timeLeft === null ? hud.elapsed : Math.ceil(hud.timeLeft))}</b>}
@@ -90,6 +91,7 @@ export default function Hud() {
             </>
           )}
         </div>
+        {hud.wave && <WaveState w={hud.wave} />}
         {hud.hold && (
           <p className="mt-1 flex items-center gap-2 bg-ink/70 py-0.5 pl-1 pr-3 text-lg font-semibold tabular-nums touch:text-sm" data-testid="hold">
             <i className="h-5 w-2 touch:h-4" style={{ background: hud.hold.fight ? "#fff" : holder?.color ?? "#6b705f" }} />
@@ -112,7 +114,7 @@ export default function Hud() {
       {/* top left: map, and under it who is with you */}
       <div className="absolute left-4 top-4 w-[212px] touch:left-[calc(var(--sl)+8px)] touch:top-[calc(var(--st)+6px)] touch:w-[108px]" data-testid="map-corner">
         {touch ? <button type="button" aria-label="Open map" className="pointer-events-auto block touch-none border border-ink/80" onPointerDown={() => useGame.getState().set({ mapOpen: true })}><MapView size={106} span={royale ? 250 : 120} follow /></button> : <div className="border border-ink/80"><MapView size={210} span={royale ? 330 : 150} follow /></div>}
-        {hud.day && <p className="bg-ink/60 px-2 text-base font-medium leading-7 tabular-nums touch:px-1.5 touch:text-sm touch:leading-5" data-testid="clock">{hud.day.clock}</p>}
+        {hud.day && !hud.wave && <p className="bg-ink/60 px-2 text-base font-medium leading-7 tabular-nums touch:px-1.5 touch:text-sm touch:leading-5" data-testid="clock">{hud.day.clock}</p>}
         <Leaderboard hud={hud} touch={touch} />
       </div>
       {showFps && <span className="absolute bottom-3 left-4 text-base text-ash tabular-nums touch:bottom-auto touch:left-[calc(var(--sl)+124px)] touch:top-[calc(var(--st)+6px)] touch:text-sm">{hud.fps} fps, {hud.ping} ms</span>}
@@ -131,6 +133,7 @@ export default function Hud() {
       {alive && phase !== "countdown" && hud.altitude === null && !driving && !hud.down && !hud.scoped && !hud.sighted && <Crosshair spread={hud.spread} aiming={hud.aiming} blocked={hud.blocked} />}
       <HitMark />
       <Hurt />
+      {hud.wave && phase === "playing" && <><WaveCall w={hud.wave} />{alive && <Gain total={hud.wave.points} />}</>}
       {alive && hud.nade && <div role="img" aria-label="Grenade close by" data-testid="nade" className="absolute left-1/2 top-[30%] size-8 -translate-x-1/2 text-ember touch:size-7"><Icon id="frag" size="100%" /></div>}
 
       {phase === "countdown" && !kitOpen && (
@@ -155,7 +158,7 @@ export default function Hud() {
         <div className="absolute left-1/2 top-[56%] ml-12 flex flex-col items-start gap-1.5">
           {hud.loot && <div className="flex items-center gap-3 bg-ink/80 pr-5" data-testid="loot"><PickupCard /></div>}
           {([[hud.use, "F", "use"], [hud.also, "B", "also"]] as const).map(([u, key, id]) => u && (
-            <p key={id} className="flex items-stretch bg-ink/80 text-xl font-semibold" data-testid={id}><kbd className="flex w-10 items-center justify-center bg-bone py-1.5 font-bold text-ink [text-shadow:none]">{key}</kbd><span className="px-4 py-1.5">{u.text}</span></p>
+            <p key={id} className="flex items-stretch bg-ink/80 text-xl font-semibold" data-testid={id}><kbd className="flex w-10 items-center justify-center bg-bone py-1.5 font-bold text-ink [text-shadow:none]">{key}</kbd><span className="px-4 py-1.5"><UseText u={u} /></span></p>
           ))}
         </div>
       )}
@@ -164,7 +167,7 @@ export default function Hud() {
       {alive && hud.down && (
         <div className="absolute inset-x-0 top-[24%] text-center" role="alert" data-testid="down">
           <p className="font-stencil text-6xl leading-none touch:text-4xl">KNOCKED DOWN</p>
-          <p className="mt-2 text-2xl font-semibold touch:text-base">{hud.help !== null ? "Hold still, help is here" : touch ? "Crawl to cover and call for help" : "Crawl to cover. Press F to call for help"}</p>
+          <p className="mt-2 text-2xl font-semibold touch:text-base">{hud.wind ? "Your second wind brings you back" : hud.help !== null ? "Hold still, help is here" : touch ? "Crawl to cover and call for help" : "Crawl to cover. Press F to call for help"}</p>
         </div>
       )}
 
@@ -198,9 +201,10 @@ export default function Hud() {
       {dead && (
         <div className="absolute inset-x-0 top-[16%] px-4 text-center">
           <p className="font-stencil text-7xl leading-none touch:text-5xl">ELIMINATED</p>
-          <p className="mt-2 text-2xl font-semibold touch:text-lg">{dead.weapon === "left" ? "You were out while the connection was gone" : dead.weapon === "zone" ? "The zone got you" : dead.weapon === "fall" ? "You fell" : dead.weapon === "bleed" ? "Nobody reached you in time" : dead.weapon === "water" ? "You drowned" : dead.weapon === "zombie" && !dead.by ? "The dead got you" : dead.by ? (dead.weapon === "crash" ? `${dead.by} ran you over` : `${dead.by} got you with ${causeName(dead.weapon)}`) : dead.weapon === "crash" ? "You crashed" : `You were caught by ${causeName(dead.weapon)}`}. {dead.place > 0 && <>You placed {ordinal(dead.place)}.</>}</p>
+          <p className="mt-2 text-2xl font-semibold touch:text-lg">{dead.weapon === "left" ? "You were out while the connection was gone" : dead.weapon === "zone" ? "The zone got you" : dead.weapon === "fall" ? "You fell" : dead.weapon === "bleed" ? "Nobody reached you in time" : dead.weapon === "water" ? "You drowned" : dead.weapon === "zombie" && !dead.by ? "The dead got you" : dead.by ? (dead.weapon === "crash" ? `${dead.by} ran you over` : `${dead.by} got you with ${causeName(dead.weapon)}`) : dead.weapon === "crash" ? "You crashed" : `You were caught by ${causeName(dead.weapon)}`}. {dead.place > 0 && !hud.wave && <>You placed {ordinal(dead.place)}.</>}</p>
           {dead.back && phase === "playing" && <p className="mt-6 text-3xl font-semibold tabular-nums touch:mt-2 touch:text-xl" data-testid="back">Back in {Math.max(1, Math.ceil(hud.back))}</p>}
           {dead.back && phase === "playing" && mode.loadout && <ChangeWeapons touch={touch} className="mt-4 touch:mt-2" />}
+          {hud.wave && phase === "playing" && <p className="mt-4 text-2xl font-semibold touch:mt-1 touch:text-lg" data-testid="wave-back">You come back when this wave is over</p>}
           {hud.watching && !dead.back && phase === "playing" && <p className="mt-6 text-xl touch:mt-2 touch:text-lg">Watching <b>{hud.watching}</b>.{!touch && " Press A or D to switch."}</p>}
         </div>
       )}
@@ -227,7 +231,7 @@ const causeName = (w: KillMsg["weapon"]) => w in WEAPONS ? WEAPONS[w as "rifle"]
 
 /** One bar for whatever takes time: reloading, healing, helping, being helped, winding up a throw. */
 function Doing({ hud, touch }: { hud: HudState; touch: boolean }) {
-  const [text, t, col] = hud.cook ? [touch ? "Let go to throw, X to cancel" : "Let go to throw, right click cancels", hud.cook.p, "bg-ember"] as const : hud.help !== null ? ["You are being revived", hud.help, "bg-olive"] as const : hud.busy ? [hud.busy.text, hud.busy.t, "bg-olive"] as const
+  const [text, t, col] = hud.cook ? [touch ? "Let go to throw, X to cancel" : "Let go to throw, right click cancels", hud.cook.p, "bg-ember"] as const : hud.help !== null ? [hud.wind ? "Second wind" : "You are being revived", hud.help, "bg-olive"] as const : hud.busy ? [hud.busy.text, hud.busy.t, "bg-olive"] as const
     : hud.heal > 0 ? ["Using med kit", hud.heal, "bg-olive"] as const : hud.reload > 0 ? ["Reloading", hud.reload, "bg-bone"] as const : [null, 0, ""] as const;
   if (!text) return null;
   return (
@@ -339,7 +343,7 @@ function Weapons({ inv, held, riding }: { inv: InvMsg; held: Held | null; riding
         const on = inv.active === i && !held, w = s && WEAPONS[s.w];
         return (
           <div key={i} className={`flex-1 px-3 py-1 ${on ? "border-b-2 border-ember bg-ink/75" : "border-b-2 border-transparent bg-ink/45 text-ash"}`}>
-            <p className="flex justify-between text-base font-medium"><span className="truncate">{w?.name ?? "Empty"}</span><span className="text-ash">{i + 1}</span></p>
+            <p className="flex justify-between text-base font-medium"><span className="truncate">{w ? tunedName(w.name, s.up) : "Empty"}</span><span className="text-ash">{i + 1}</span></p>
             <div className="flex h-8 items-center justify-between">
               <p className="whitespace-nowrap text-3xl font-bold leading-8 tabular-nums" data-testid={on ? "mag" : undefined}>{w?.ammo ? <>{session.mags[i]}<span className="text-xl font-medium text-ash"> / {spareOf(inv, i)}</span></> : ""}</p>
               {w && w.id !== "fists" && <ItemImage kind={w.id} className={`h-8 w-14 min-w-0 ${on ? "" : "opacity-60"}`} />}

@@ -1,10 +1,10 @@
-import { ZOMBIE_KINDS } from "@/lib/zombieGuide";
+import { WAVE_KINDS, ZOMBIE_KINDS } from "@/lib/zombieGuide";
 
-/** The five kinds with a picture each. `small` leaves out how to deal with them, for the panel in the lobby. */
-export default function ZombieKinds({ small }: { small?: boolean }) {
+/** The kinds with a picture each, in `waves` the ones that come there. `small` leaves out how to deal with them, for the panel in the lobby. */
+export default function ZombieKinds({ small, waves }: { small?: boolean; waves?: boolean }) {
   if (small) return (
     <ul className="space-y-1 pr-3">
-      {ZOMBIE_KINDS.map((z) => (
+      {(waves ? WAVE_KINDS : ZOMBIE_KINDS).map((z) => (
         <li key={z.id} className="flex items-center gap-2.5">
           <img src={`/zombies/${z.id}.webp`} alt="" width={320} height={320} draggable={false} className="size-11 shrink-0 bg-steel object-cover object-top desk:size-[4.5rem]" />
           <p className="text-sm leading-tight desk:text-base desk:leading-snug"><b className="font-display text-base font-semibold desk:text-lg">{z.name}.</b> <span className="text-ash">{z.brief}</span></p>

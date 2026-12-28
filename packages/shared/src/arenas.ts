@@ -3,6 +3,7 @@ import { GRID } from "./constants";
 import { Builder, sampleGrid, type GameMap, type Grid, type MatId, type Spawn } from "./map";
 import { MAPS, mapKey, type ArenaId } from "./maps";
 import { fbm, lerp, makeRng, noise2, smoothstep } from "./rng";
+import { buildWard, WARD_X, WARD_Z } from "./ward";
 import { arch, broken, buildSite } from "./sites";
 
 /**
@@ -30,6 +31,8 @@ interface Arena {
   base: number;
   /** spots for Hold the zone */
   holds: [number, number][];
+  /** built once and not alike on both halves, with its own outer wall and starts. Nothing above but `edge` and `paved` counts then. */
+  whole?(b: Builder, map: GameMap): void;
 }
 
 /** Ground level of every arena. */
@@ -62,7 +65,9 @@ function stall(b: Builder, x: number, z: number, yaw: number, tint: number) {
   for (let i = 0; i < 5; i++) c.box(-1.36 + i * 0.68, 2.25, 0, 0.68, 0.1, 2.3, "plaster", i % 2 ? 0xe9e2d0 : tint, { soft: true });
 }
 
+const nothing = () => {};
 const PLANS: Record<ArenaId, Arena> = {
+  ward: { edge: [[-WARD_X, -WARD_Z], [WARD_X, -WARD_Z], [WARD_X, WARD_Z], [-WARD_X, WARD_Z]], wall: { mat: "brick", tint: 0, h: 0 }, paved: 0.55, half: nothing, middle: nothing, starts: [], base: 0, holds: [], whole: buildWard },
   depot: {
     edge: [[-40, -26], [27, -26], [40, -13], [40, 26], [-27, 26], [-40, 13]], wall: { mat: "corrugated", tint: 0x8d9a94, h: 4.6 }, paved: 1,
     middle(b) { B.hangar(b, 0x8fa0a6); for (const s of [-1, 1]) { b.loot(s * 3, 0.12, -s * 1.6); B.lamp(b, s * 14, s * 9.6); } },
@@ -215,6 +220,7 @@ export function* arenaSteps(id: ArenaId): Generator<number, GameMap> {
     height: (x, z) => sampleGrid(grid, heights, x, z),
   };
   const rng = makeRng(seed), b = new Builder(map, rng, 0, LEVEL, 0, 0), centre = dusty ? b.up(map.height(0, 0) - LEVEL) : b;
+  plan.whole?.(b, map);
   plan.middle(centre);
   yield 0.5;
   // The same random numbers for both halves, so both really are alike.
@@ -230,7 +236,7 @@ export function* arenaSteps(id: ArenaId): Generator<number, GameMap> {
 
   // The wall: solid to well above anything that can be climbed, though only its lower part is drawn.
   const { mat, tint, h } = plan.wall, n = plan.edge.length;
-  for (let i = 0; i < n; i++) {
+  if (!plan.whole) for (let i = 0; i < n; i++) {
     const [ax, az] = plan.edge[i], [bx, bz] = plan.edge[(i + 1) % n], len = Math.hypot(bx - ax, bz - az), parts = Math.max(1, Math.round(len / 8)), yaw = Math.atan2(-(bz - az), bx - ax), l = len / parts;
     for (let k = 0; k < parts; k++) {
       const t = (k + 0.5) / parts, x = lerp(ax, bx, t), z = lerp(az, bz, t), y = map.height(x, z) - LEVEL;
@@ -244,11 +250,11 @@ export function* arenaSteps(id: ArenaId): Generator<number, GameMap> {
   // Trees and stones on the shore outside, to look at.
   for (let i = 0, trees = 0; i < 900 && trees < 60; i++) {
     const a = rng.next() * Math.PI * 2, r = rng.range(radius * 0.5, radius + 34), x = Math.cos(a) * r, z = Math.sin(a) * r, d = insideOf(plan.edge, x, z), y = map.height(x, z);
-    if (d > -5 || y < 2 || map.trees.some((q) => Math.hypot(q.x - x, q.z - z) < 3.4)) continue;
+    if (d > -5 || y < 2 || map.waves?.breaches.some((q) => Math.hypot(q.x - q.nx * 5 - x, q.z - q.nz * 5 - z) < 5) || map.trees.some((q) => Math.hypot(q.x - x, q.z - z) < 3.4)) continue;
     if (rng.chance(0.16)) b.rock(x, z, rng.range(0.9, 2.4)); else if (rng.chance(dusty ? 0.35 : 1)) b.tree(x, z, dusty ? 2 : rng.chance(0.4) ? 0 : 1, rng.range(0.85, 1.3));
     trees++;
   }
-  for (const side of [0, 1] as const) plan.starts.forEach(([x, z, up], i) => {
+  if (!plan.whole) for (const side of [0, 1] as const) plan.starts.forEach(([x, z, up], i) => {
     const s = side ? -1 : 1, px = x * s, pz = z * s, spawn: Spawn = { x: px, y: map.height(px, pz) + (up ?? 0) + (id === "library" ? 0.06 : 0), z: pz, team: i < plan.base ? side : -1 };
     map.spawns!.push(spawn);
   });

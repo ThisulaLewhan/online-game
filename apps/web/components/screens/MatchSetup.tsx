@@ -1,6 +1,6 @@
 "use client";
 
-import { MODES, RESPAWN_S, SQUAD_NAMES, goalOf, hasNight, rulesOf, type GameModeId, type MatchSettings } from "@dropzone/shared";
+import { MODES, RESPAWN_S, SQUAD_NAMES, goalOf, hasNight, isWaves, rulesOf, type GameModeId, type MatchSettings } from "@dropzone/shared";
 import { SLOT_COLORS } from "../ui";
 
 export const TEAM_COLORS = [SLOT_COLORS[0], SLOT_COLORS[1], SLOT_COLORS[2], SLOT_COLORS[3], SLOT_COLORS[5]];
@@ -9,19 +9,19 @@ export function ModeImage({ id, className = "" }: { id: GameModeId; className?: 
   // eslint-disable-next-line @next/next/no-img-element -- already sized and compressed
   return <img src={`/modes/${id}.webp`} alt="" draggable={false} className={`bg-steel object-cover ${className}`} />;
 }
-export const targetLabel = (s: { mode: GameModeId; squad: number }) => (s.mode === "hold" ? "Points to win" : rulesOf(s).teams ? "Team kills to win" : "Kills to win");
+export const targetLabel = (s: { mode: GameModeId; squad: number }) => (s.mode === "waves" ? "Waves to survive" : s.mode === "hold" ? "Points to win" : rulesOf(s).teams ? "Team kills to win" : "Kills to win");
 const label = (n: number, none: string) => (n ? String(n) : none);
 
 export function Facts({ s }: { s: MatchSettings }) {
   const m = MODES[s.mode];
   const rows: [string, string][] = [];
-  rows.push(["Team size", SQUAD_NAMES[s.squad]]);
+  if (!isWaves(s)) rows.push(["Team size", SQUAD_NAMES[s.squad]]);
   if (m.royale && s.duration) rows.push(["Match length", `Up to ${s.duration} min`]);
-  if (hasNight(s)) rows.push(["Zombies at night", s.zombies ? "On" : "Off"]);
+  if (hasNight(s) && !isWaves(s)) rows.push(["Zombies at night", s.zombies ? "On" : "Off"]);
   if (!m.royale) {
-    rows.push(["Match length", s.duration ? `${s.duration} min` : "No limit"]);
+    if (!isWaves(s)) rows.push(["Match length", s.duration ? `${s.duration} min` : "No limit"]);
     if (s.mode === "gungame") rows.push(["Weapons to clear", String(goalOf(s))]);
-    else if (m.hasTarget) rows.push([targetLabel(s), label(s.target, "No limit")]);
+    else if (m.hasTarget) rows.push([targetLabel(s), label(s.target, isWaves(s) ? "No end" : "No limit")]);
     if (m.respawns) rows.push(["Respawn", `After ${RESPAWN_S} s`]);
   }
   return (
