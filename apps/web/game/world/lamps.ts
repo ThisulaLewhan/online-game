@@ -81,6 +81,15 @@ export function hangLamps(map: GameMap, world: World): Lamps {
   };
 }
 
+// Every material is compiled for all lights of the night, and most of the time most of them are off or out of reach. Without this
+// each pixel would work out the full shine of every one of them anyway, in broad daylight too.
+for (const kind of ["point", "spot"]) {
+  const from = `${kind}Light = ${kind}Lights[ i ];`, shine = "RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );";
+  const all = THREE.ShaderChunk.lights_fragment_begin, a = all.indexOf(from), b = all.indexOf(shine, a);
+  if (a < 0 || b < 0) continue; // another version of three: slower, but right
+  THREE.ShaderChunk.lights_fragment_begin = `${all.slice(0, a)}${from}\n\t\tif ( dot( ${kind}Light.color, vec3( 1.0 ) ) > 0.0 ) {${all.slice(a + from.length, b)}if ( directLight.visible ) ${shine}\n\t\t}${all.slice(b + shine.length)}`;
+}
+
 /** The bulbs only light what moves. Walls, ground and plants have their own, cheaper light from them. */
 const LIGHTS = THREE.ShaderChunk.lights_fragment_begin.replace("#if ( NUM_POINT_LIGHTS > 0 ) && defined( RE_Direct )", "#if 0");
 /** The one light that reaches far across the land: a flare, or the crate of the night. `at.w` is its strength, and nothing is worked out while that is 0. */
@@ -104,7 +113,7 @@ export function lampLight(s: Shader, lamps: Lamps) {
       vec4 lampAt(float i){ if (i < 0.5 || uLamps <= 0.0) return vec4(0.0); vec4 l = texelFetch(tLamp, ivec2(int(i+0.5), 0), 0); return vec4((viewMatrix*vec4(l.xyz,1.0)).xyz, smoothstep((l.w-1.0)*0.9, (l.w-1.0)*0.9+0.1, uLamps)); }`)
     .replace("#include <begin_vertex>", "#include <begin_vertex>\nvLa = lampAt(aLamp.x); vLb = lampAt(aLamp.y);");
   s.fragmentShader = s.fragmentShader.replace("#include <common>", `#include <common>
-      uniform vec3 uWarm; varying vec4 vLa, vLb;
+      uniform vec3 uWarm; uniform float uLamps; varying vec4 vLa, vLb;
       float bulb(vec4 l, vec3 n){ vec3 d = l.xyz + vViewPosition; float r = length(d), c = dot(n, d)/max(r, 0.01); return l.w*smoothstep(0.0, 0.12, c)*(0.25 + 0.75*c)*smoothstep(${(REACH + 2).toFixed(1)}, 4.0, r)/(0.55 + 0.11*r*r); }`)
-    .replace("#include <lights_fragment_end>", "#include <lights_fragment_end>\nif (vLa.w + vLb.w > 0.0) reflectedLight.directDiffuse += diffuseColor.rgb*uWarm*(bulb(vLa, nonPerturbedNormal) + bulb(vLb, nonPerturbedNormal))*2.1;");
+    .replace("#include <lights_fragment_end>", "#include <lights_fragment_end>\nif (uLamps > 0.0 && vLa.w + vLb.w > 0.0) reflectedLight.directDiffuse += diffuseColor.rgb*uWarm*(bulb(vLa, nonPerturbedNormal) + bulb(vLb, nonPerturbedNormal))*2.1;");
 }

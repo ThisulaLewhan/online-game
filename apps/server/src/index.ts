@@ -6,7 +6,7 @@ import { CODE_LENGTH, ARENA_IDS, royaleMaps, MAX_PLAYERS, PROTOCOL, ROOM_NAME, S
 import { BattleRoom } from "./rooms/BattleRoom";
 
 // A city full of loot is bigger than the 8 KB the encoder starts with.
-Encoder.BUFFER_SIZE = 64 * 1024;
+Encoder.BUFFER_SIZE = 256 * 1024;
 const port = Number(process.env.PORT) || 2567;
 
 const server = new Server({

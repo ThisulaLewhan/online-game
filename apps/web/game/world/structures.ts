@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { gableWalls, type Box, type Gable, type GameMap, type MatId, type Prop } from "@dropzone/shared";
-import { Floats, Geo } from "./geo";
+import { Floats, Geo, letGo } from "./geo";
 import { lampLight, noBulbs, type Lamps } from "./lamps";
 import type { TexName, Textures } from "./textures";
 
@@ -230,7 +230,11 @@ export function* makeStructures(map: GameMap, tex: Textures, detailRange: number
     group.add(mesh);
     if (small) { const s = g.boundingSphere!; details.push({ mesh, x: s.center.x, z: s.center.z, r: s.radius }); }
   }
-  for (const l of weak.values()) for (const w of l) { w.at = where.get(w.buf); w.buf = NONE; }
+  // Only what can break is written to again. The scratch buffers go: the functions below would keep them all, as large as the map itself.
+  const kept = new Set<THREE.BufferAttribute>();
+  for (const l of weak.values()) for (const w of l) { w.at = where.get(w.buf)!; w.buf = NONE; kept.add(w.at); }
+  for (const m of group.children) letGo((m as THREE.Mesh).geometry, kept);
+  bufs.clear(); where.clear();
 
   let lx = 1e9, lz = 1e9, last = 1;
   const update = (x: number, z: number, zoom = 1) => {

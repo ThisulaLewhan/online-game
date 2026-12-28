@@ -17,6 +17,14 @@ export class Floats {
   done(items: number) { return new THREE.BufferAttribute(this.a.slice(0, this.n), items); }
 }
 
+const NOTHING = new Float32Array(0);
+function gone(this: THREE.BufferAttribute) { this.array = NOTHING; }
+/** For shapes that never change: once the graphics card has them, the copy in memory is dropped. Together they are some 250 MB on the largest map. */
+export function letGo(g: THREE.BufferGeometry, except?: Set<THREE.BufferAttribute>) {
+  if (!g.boundingSphere) g.computeBoundingSphere();
+  for (const a of [g.index, ...Object.values(g.attributes)]) if (a instanceof THREE.BufferAttribute && !except?.has(a)) a.onUpload(gone);
+}
+
 /** A shape as loose triangles. */
 interface Raw { p: ArrayLike<number>; n: ArrayLike<number>; u: ArrayLike<number> | null; count: number }
 function raw(g: THREE.BufferGeometry): Raw {

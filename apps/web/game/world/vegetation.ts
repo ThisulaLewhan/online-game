@@ -5,6 +5,7 @@ import { time } from "./env";
 import { isTouch } from "@/lib/device";
 import { foliageTexture, type Textures } from "./textures";
 import { noBulbs } from "./lamps";
+import { Wedge } from "./wedge";
 import type { Theme } from "./themes";
 
 /**
@@ -240,6 +241,8 @@ export function makeVegetation(map: GameMap, tex: Textures, q: QualitySpec, them
     const leaves = new THREE.InstancedMesh(g.leaves, skin, N), wood = new THREE.InstancedMesh(g.trunk, bark, N);
     for (const m of [leaves, wood]) { m.count = 0; m.frustumCulled = false; m.castShadow = lod === 0; m.receiveShadow = lod === 0; group.add(m); }
     leaves.renderOrder = LATE;
+    // Behind those on screen, the list goes on with trees that only throw their shadow into it.
+    for (const m of [leaves, wood]) { let seen = 0; m.onBeforeShadow = () => { seen = m.count; m.count = m.userData.all; }; m.onAfterShadow = () => { m.count = seen; }; }
     leaves.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(N * 3), 3);
     return { leaves, wood };
   }))(skins[k]()));
@@ -254,15 +257,18 @@ export function makeVegetation(map: GameMap, tex: Textures, q: QualitySpec, them
   const rockMat = new THREE.MeshStandardMaterial({ map: tex.d.boulder, normalMap: tex.n.boulder ?? null, roughness: 0.94, color: theme.stone }); rockMat.onBeforeCompile = noBulbs;
   for (let v = 0; v < 3 && map.rocks.length; v++) scatter(map.rocks.filter((r) => r.v === v), rockGeo(v), rockMat, q.view, (r) => new THREE.Matrix4().compose(new V(r.x, r.y, r.z), turn(r.yaw), new V(r.sx, r.sy, r.sz)), true);
 
-  let last = new V(1e9, 0, 0), fwd = new V(), lastZoom = 1;
+  let last = new V(1e9, 0, 0), fwd = new V(), lastZoom = 1, lastFov = 0, lastAspect = 0;
+  const wedge = new Wedge(), aside: number[] = [];
   const dir = new V();
   /** Re-sorts trees into near and far detail, dropping the ones behind the camera beyond shadow reach. */
-  const update = (cam: THREE.Camera, force = false, zoom = 1) => {
+  const update = (cam: THREE.PerspectiveCamera, force = false, zoom = 1) => {
     cam.getWorldDirection(dir);
     // Through a scope, distant trees in view need the detail of near ones.
     zoom = zoom > 1.9 ? Math.min(6, Math.round(zoom)) : 1;
-    if (!force && zoom === lastZoom && cam.position.distanceToSquared(last) < 6 && dir.dot(fwd) > (zoom > 1 ? 0.9995 : 0.985)) return;
-    lastZoom = zoom;
+    if (!force && zoom === lastZoom && cam.fov < lastFov + 3 && cam.aspect === lastAspect && cam.position.distanceToSquared(last) < 6 && dir.dot(fwd) > (zoom > 1 ? 0.9995 : 0.985)) return;
+    lastZoom = zoom; lastFov = cam.fov; lastAspect = cam.aspect;
+    // Room to the sides for a turn of ten degrees and a slightly wider view, the most that goes by without another look.
+    wedge.aim(cam, 0.26); aside.length = 0;
     last.copy(cam.position); fwd.copy(dir);
     for (const p of patches) p.m.visible = Math.hypot(p.x - last.x, p.z - last.z) < p.far;
     const near2 = q.treeNear * q.treeNear, far2 = (q.view * 1.1) ** 2, count = [[0, 0], [0, 0], [0, 0]];
@@ -270,11 +276,15 @@ export function makeVegetation(map: GameMap, tex: Textures, q: QualitySpec, them
       const t = map.trees[i], dx = t.x - last.x, dz = t.z - last.z, d2 = dx * dx + dz * dz;
       if (d2 > far2) continue;
       if (d2 > 1600 && dx * dir.x + dz * dir.z < -Math.abs(dir.y) * 200 - 10) continue;
-      const lod = d2 < near2 || (zoom > 1 && d2 < near2 * zoom * zoom && (dx * dir.x + dz * dir.z) ** 2 > d2 * 0.93 && dx * dir.x + dz * dir.z > 0) ? 0 : 1, s = kinds[t.kind]![lod], j = count[t.kind][lod]++;
+      const lod = d2 < near2 || (zoom > 1 && d2 < near2 * zoom * zoom && (dx * dir.x + dz * dir.z) ** 2 > d2 * 0.93 && dx * dir.x + dz * dir.z > 0) ? 0 : 1, s = kinds[t.kind]![lod];
+      if (!wedge.sees(t.x, t.z, 5 * t.scale + 3)) { if (!lod && q.shadow) aside.push(i); continue; }
+      const j = count[t.kind][lod]++;
       s.leaves.setMatrixAt(j, M[i]); s.wood.setMatrixAt(j, M[i]); s.leaves.setColorAt(j, tint[i]);
     }
+    kinds.forEach((k, a) => k?.forEach((s, b) => { s.leaves.count = s.wood.count = count[a][b]; }));
+    for (const i of aside) { const { kind } = map.trees[i], s = kinds[kind]![0], j = count[kind][0]++; s.leaves.setMatrixAt(j, M[i]); s.wood.setMatrixAt(j, M[i]); }
     kinds.forEach((k, a) => k?.forEach((s, b) => {
-      s.leaves.count = s.wood.count = count[a][b];
+      s.leaves.userData.all = s.wood.userData.all = count[a][b];
       // Thousands of trees, a few hundred in view: send only those.
       if (count[a][b]) for (const at of [s.leaves.instanceMatrix, s.wood.instanceMatrix, s.leaves.instanceColor!]) { at.clearUpdateRanges(); at.addUpdateRange(0, count[a][b] * at.itemSize); at.needsUpdate = true; }
     }));

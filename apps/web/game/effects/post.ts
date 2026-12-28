@@ -77,6 +77,14 @@ export class Post {
     this.quad.frustumCulled = false; this.stage.add(this.quad);
   }
 
+  /** Takes the next step that is hardly seen but saves time: first the contact shading, then half the smoothing of edges. False once there is none left. */
+  ease() {
+    if (this.rich) { this.rich = false; return true; }
+    if (this.main.samples > 2) { this.main.samples = 2; this.main.dispose(); return true; }
+    return false;
+  }
+  get eased() { return !this.rich && this.main.samples <= 2; }
+
   /** draw calls of the last scene, read by the performance tests */
   calls = 0;
   /** The target the scene is drawn to. Shaders have to be compiled for it, not for the screen. */

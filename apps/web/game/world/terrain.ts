@@ -4,8 +4,10 @@ import type { QualitySpec } from "@/stores/settings";
 import { daylight } from "./day";
 import { time as grassTime } from "./env";
 import { WARM, noBulbs, type Lamps } from "./lamps";
+import { letGo } from "./geo";
 import { TERRAIN_LAYERS, noiseGLSL, type Textures } from "./textures";
 import { type Theme } from "./themes";
+import { Wedge } from "./wedge";
 
 /** The safe zone drawn on the ground: middle, radius and whether it is on. Where the next one goes is only shown on the maps. */
 export const zoneRing = { now: { value: new THREE.Vector4() } };
@@ -99,6 +101,10 @@ export function makeTerrain(map: GameMap, tex: Textures, mask: THREE.Texture, q:
   mat.customProgramCacheKey = () => `terrain-${!!lamps}-${q.terrainNormals}-${TERRAIN_LAYERS.length}-${span}`;
 
   const n = (N - 1) / CHUNKS;
+  // Every piece is the same net of triangles, so they share one list. Its diagonal matches sampleGrid() in the shared map code.
+  const idx: number[] = [];
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const a = j * (n + 1) + i, b = a + 1, c = a + n + 1, d = c + 1; idx.push(a, c, b, b, c, d); }
+  const net = new THREE.BufferAttribute((n + 1) ** 2 > 65535 ? new Uint32Array(idx) : new Uint16Array(idx), 1);
   for (let cz = 0; cz < CHUNKS; cz++) for (let cx = 0; cx < CHUNKS; cx++) {
     const v = n + 1, pos = new Float32Array(v * v * 3), nor = new Float32Array(v * v * 3), fo = new Float32Array(v * v * 2);
     let high = -99, swims = false;
@@ -111,16 +117,15 @@ export function makeTerrain(map: GameMap, tex: Textures, mask: THREE.Texture, q:
       fo.set([map.forest[gz * N + gx], map.pad[gz * N + gx]], k * 2);
     }
     if (high < -8 && !swims) continue; // nobody gets to see the open sea bed
-    const idx: number[] = [];
-    // Diagonal matches sampleGrid() in the shared map code.
-    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const a = j * v + i, b = a + 1, c = a + v, d = c + 1; idx.push(a, c, b, b, c, d); }
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
     g.setAttribute("normal", new THREE.BufferAttribute(nor, 3));
     g.setAttribute("aForest", new THREE.BufferAttribute(fo, 2));
-    g.setIndex(idx);
+    g.setIndex(net); letGo(g);
     const m = new THREE.Mesh(g, mat);
     m.receiveShadow = true; m.matrixAutoUpdate = false;
+    // After the buildings and rocks, so that ground hidden behind them costs nothing.
+    m.renderOrder = 0.4;
     group.add(m);
   }
   return group;
@@ -128,7 +133,7 @@ export function makeTerrain(map: GameMap, tex: Textures, mask: THREE.Texture, q:
 
 /** Real blades around the camera. Instances wrap as the camera moves, so the field is endless but cheap. */
 export function makeGrass({ span, n: N, cell }: GameMap["grid"], heightTex: THREE.Texture, mask: THREE.Texture, count: number, range: number, theme: Theme, lamps: Lamps | null = null) {
-  const g = new THREE.InstancedBufferGeometry();
+  const g = new THREE.BufferGeometry();
   const pos: number[] = [], tip: number[] = [];
   let seed = 11;
   const r = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
@@ -146,8 +151,6 @@ export function makeGrass({ span, n: N, cell }: GameMap["grid"], heightTex: THRE
   g.setAttribute("aTip", new THREE.Float32BufferAttribute(tip, 1));
   const off = new Float32Array(count * 4);
   for (let i = 0; i < count; i++) off.set([r() * range * 2, r() * range * 2, r() * 6.283, 0.65 + r() * 0.8], i * 4);
-  g.setAttribute("aOff", new THREE.InstancedBufferAttribute(off, 4));
-  g.instanceCount = count;
   const cam = { value: new THREE.Vector3() };
   const mat = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide });
   mat.onBeforeCompile = (s) => {
@@ -189,7 +192,26 @@ export function makeGrass({ span, n: N, cell }: GameMap["grid"], heightTex: THRE
     noBulbs(s);
   };
   mat.customProgramCacheKey = () => `grass-${!!lamps}-${span}-${range}`;
-  const m = new THREE.Mesh(g, mat);
-  m.frustumCulled = false; m.receiveShadow = true;
-  return { mesh: m, cam };
+  // The field in squares, so that those behind the camera or out of reach are left out. All blades together are a million triangles.
+  const S = range * 2, size = S / SQUARES, squares: number[][] = Array.from({ length: SQUARES * SQUARES }, () => []), mesh = new THREE.Group();
+  for (let i = 0; i < count; i++) squares[Math.min(SQUARES - 1, Math.floor(off[i * 4 + 1] / size)) * SQUARES + Math.min(SQUARES - 1, Math.floor(off[i * 4] / size))].push(i);
+  for (const list of squares) {
+    const part = new THREE.InstancedBufferGeometry(), own = new Float32Array(list.length * 4);
+    list.forEach((i, k) => own.set(off.subarray(i * 4, i * 4 + 4), k * 4));
+    for (const k of ["position", "normal", "aTip"]) part.setAttribute(k, g.getAttribute(k));
+    part.setAttribute("aOff", new THREE.InstancedBufferAttribute(own, 4)); part.instanceCount = list.length;
+    const m = new THREE.Mesh(part, mat); m.frustumCulled = false; m.receiveShadow = true; mesh.add(m);
+  }
+  const wedge = new Wedge(), xs: number[] = [], zs: number[] = [];
+  /** Where a square lies now, as middles around the camera. One across the seam, where the field wraps, lies on both sides. */
+  const lie = (out: number[], i: number, at: number) => { const a = (((i * size - at) % S) + S) % S - range + size / 2; out.length = 0; out.push(a); if (a > range - size / 2) out.push(a - S); };
+  const aim = (view: THREE.PerspectiveCamera) => {
+    const { x, z } = view.position, r = size * 0.7072 + 0.5; cam.value.copy(view.position); wedge.aim(view, 0.03);
+    mesh.children.forEach((m, i) => {
+      lie(xs, i % SQUARES, x); lie(zs, Math.floor(i / SQUARES), z); m.visible = false;
+      for (const a of xs) for (const b of zs) if (Math.hypot(a, b) < range + r && wedge.sees(x + a, z + b, r)) m.visible = true;
+    });
+  };
+  return { mesh, aim };
 }
+const SQUARES = 6;

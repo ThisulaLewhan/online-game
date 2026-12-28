@@ -304,7 +304,7 @@ export class Engine {
     const zoom = this.through ? Math.tan((FOV * Math.PI) / 360) / Math.tan((this.fov * Math.PI) / 360) : 1;
     this.loot.near(this.cam.position, zoom, this.touch ? 70 : 130); this.built.doors.near(this.cam.position, zoom, this.touch ? 40 : 80);
     veg.update(this.cam, false, zoom); structures.update(this.cam.position.x, this.cam.position.z, zoom);
-    if (grass) { grass.cam.value.copy(this.cam.position); grass.mesh.visible = !low && this.cam.position.y - session.world.map.height(this.cam.position.x, this.cam.position.z) < 45; }
+    if (grass) { grass.aim(this.cam); grass.mesh.visible = !low && this.cam.position.y - session.world.map.height(this.cam.position.x, this.cam.position.z) < 45; }
     this.cam.getWorldDirection(tmp);
     const air = session.cur.mode === MODE.FREEFALL ? 1 : session.cur.mode === MODE.CHUTE ? 0.45 : session.cur.mode === MODE.PLANE ? 0.3 : 0;
     sfx.listener(this.cam.position.x, this.cam.position.y, this.cam.position.z, tmp.x, tmp.y, tmp.z, inMatch && phase === "playing" && me.alive ? air : 0);
@@ -448,8 +448,10 @@ export class Engine {
     const max = Math.min(this.q.dpr, window.devicePixelRatio);
     if (this.fps > goal * 1.25) return; // the limit just changed
     if (!cfg.adaptive) { if (this.scale !== 1) { this.scale = 1; setDpr(max); } return; }
-    this.slow = this.fps < goal * 0.75 ? this.slow + 1 : this.fps > goal * 0.94 ? this.slow - 0.25 : this.slow * 0.5;
-    if (this.slow >= 2 && this.post?.rich) { this.post.rich = false; this.slow = 0; }
+    // Steps that are hardly seen are taken as soon as frames go missing, the others only for a machine that is well behind.
+    const mild = !!this.post && !this.post.eased;
+    this.slow = this.fps < goal * (mild ? 0.9 : 0.75) ? this.slow + 1 : this.fps > goal * 0.94 ? this.slow - 0.25 : this.slow * 0.5;
+    if (this.slow >= 2 && mild) { this.post!.ease(); this.slow = 0; }
     // A blurry picture is only worth it for a machine that is far behind.
     else if (this.slow >= 2 && this.scale > (this.fps < goal * 0.55 ? 0.56 : 0.71)) {
       // Too much again right after going up: this is as sharp as it gets here, and going back and forth would show.
