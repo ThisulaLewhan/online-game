@@ -12,6 +12,12 @@ export async function until(fn: () => unknown, ms = 5000, what: string | (() => 
   while (!fn()) { if (Date.now() > end) throw new Error(`timed out waiting for ${typeof what === "string" ? what : what()}`); await sleep(15); }
 }
 
+/** The same for something that has to be asked for. */
+export async function poll(fn: () => Promise<unknown>, ms: number, what: string) {
+  const end = Date.now() + ms;
+  while (!(await fn())) { if (Date.now() > end) throw new Error(`timed out waiting for ${what}`); await sleep(150); }
+}
+
 export async function startServer(port: number, env: Record<string, string> = {}): Promise<ChildProcess> {
   const p = spawn(process.execPath, ["--import", "tsx", "src/index.ts"], {
     cwd: fileURLToPath(new URL("..", import.meta.url)), env: { ...process.env, PORT: String(port), ...env }, stdio: ["ignore", "pipe", "inherit"],

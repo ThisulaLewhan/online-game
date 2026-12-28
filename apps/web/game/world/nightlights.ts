@@ -72,7 +72,7 @@ export class NightLights {
   set(i: number, broken: boolean) {
     const a = this.house?.geometry.attributes.aGlow as THREE.BufferAttribute | undefined, l = this.lamps?.list[i];
     if (!a || !l) return;
-    a.setY(i, broken ? 0 : l.street ? 1.5 : 1.1); a.needsUpdate = true; this.look = this.hung = 0;
+    a.setY(i, broken ? 0 : l.street ? 2.4 : 1.1); a.needsUpdate = true; this.look = this.hung = 0;
   }
   /** The lamps of the map that is up now, or none for maps without a night. */
   use(lamps: Lamps | null, fog: number) {
@@ -81,7 +81,7 @@ export class NightLights {
     for (const b of this.bulbs) { b.lamp = null; b.k = b.light.intensity = 0; }
     if (!lamps) return;
     const n = lamps.list.length, p = new Float32Array(n * 3), c = new Float32Array(n * 4), g = new THREE.BufferGeometry();
-    lamps.list.forEach((l, i) => { p.set([l.x, l.y - 0.04, l.z], i * 3); c.set([l.at, l.street ? 1.5 : 1.1, 0, l.street ? 1.9 : 1.1], i * 4); });
+    lamps.list.forEach((l, i) => { p.set([l.x, l.y - 0.04, l.z], i * 3); c.set([l.at, l.street ? 2.4 : 1.1, 0, l.street ? 2.9 : 1.1], i * 4); });
     g.setAttribute("position", new THREE.BufferAttribute(p, 3)); g.setAttribute("aGlow", new THREE.BufferAttribute(c, 4));
     this.house = new THREE.Points(g, glowMaterial(true)); this.house.frustumCulled = false; this.house.renderOrder = 9;
     (this.house.material as THREE.ShaderMaterial).uniforms.uFog.value = (this.glow.material as THREE.ShaderMaterial).uniforms.uFog.value = fog;
@@ -154,20 +154,20 @@ export class NightLights {
       const want: Lamp[] = [];
       if (lamps > 0) for (const p of people) {
         if (want.length >= free.length) break;
-        let best: Lamp | null = null, near = 9.5;
+        let best: Lamp | null = null, near = 13;
         for (const l of this.lamps.near(p.x, p.z)) {
           const x = l.x - p.x, y = l.y - p.y - 1, z = l.z - p.z, d = Math.hypot(x, y, z);
-          if (d < near && !want.includes(l) && session.world.raycast(p.x, p.y + 1, p.z, x / d, y / d, z / d, d, false) >= d - 0.1) { near = d; best = l; }
+          if (d < (l.street ? near : Math.min(near, 9.5)) && !want.includes(l) && session.world.raycast(p.x, p.y + 1, p.z, x / d, y / d, z / d, d, false) >= d - 0.1) { near = d; best = l; }
         }
         if (best) want.push(best);
       }
       for (const b of this.bulbs) if (b.lamp && !want.includes(b.lamp) && b.k < 0.02) b.lamp = null;
-      for (const l of want) if (!this.bulbs.some((b) => b.lamp === l)) { const b = free.find((x) => !x.lamp); if (b) { b.lamp = l; b.light.position.set(l.x, l.y, l.z); } }
+      for (const l of want) if (!this.bulbs.some((b) => b.lamp === l)) { const b = free.find((x) => !x.lamp); if (b) { b.lamp = l; b.light.position.set(l.x, l.y, l.z); b.light.distance = l.street ? 15 : 11; } }
       this.wanted = want;
     }
     for (const b of free) {
       const to = b.lamp && this.wanted.includes(b.lamp) ? THREE.MathUtils.smoothstep(lamps, b.lamp.at * 0.9, b.lamp.at * 0.9 + 0.1) : 0;
-      b.k += (to - b.k) * (1 - Math.exp(-9 * dt)); b.light.intensity = b.k * 3.2;
+      b.k += (to - b.k) * (1 - Math.exp(-9 * dt)); b.light.intensity = b.k * (b.lamp?.street ? 8 : 3.2);
     }
   }
   private wanted: Lamp[] = []; private lent = false;

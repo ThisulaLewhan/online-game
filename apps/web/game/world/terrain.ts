@@ -95,7 +95,7 @@ export function makeTerrain(map: GameMap, tex: Textures, mask: THREE.Texture, q:
         }`)
       .replace("#include <aomap_fragment>", "reflectedLight.indirectDiffuse *= gShade; reflectedLight.indirectSpecular *= gShade*gShade;");
     if (lamps) s.fragmentShader = s.fragmentShader.replace("#include <lights_fragment_end>", `#include <lights_fragment_end>
-        if (uLamps > 0.0) reflectedLight.directDiffuse += diffuseColor.rgb*uWarm*texture2D(tPool, vWp.xz/${span.toFixed(1)}+0.5).r*uLamps*1.3;`);
+        if (uLamps > 0.0) reflectedLight.directDiffuse += diffuseColor.rgb*uWarm*texture2D(tPool, vWp.xz/${span.toFixed(1)}+0.5).r*uLamps*2.5;`);
     noBulbs(s);
   };
   mat.customProgramCacheKey = () => `terrain-${!!lamps}-${q.terrainNormals}-${TERRAIN_LAYERS.length}-${span}`;
@@ -187,7 +187,7 @@ export function makeGrass({ span, n: N, cell }: GameMap["grid"], heightTex: THRE
       .replace("#include <normal_fragment_begin>", "vec3 normal = normalize((viewMatrix*vec4(0.0,1.0,0.0,0.0)).xyz); vec3 nonPerturbedNormal = normal;");
     if (lamps) {
       s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nuniform sampler2D tPool; uniform float uLamps; varying float vPool;").replace("float gust =", "vPool = uLamps > 0.0 ? uLamps*texture2D(tPool, uv).r : 0.0;\n        float gust =");
-      s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\nuniform vec3 uWarm; varying float vPool;").replace("#include <lights_fragment_end>", "#include <lights_fragment_end>\nreflectedLight.directDiffuse += diffuseColor.rgb*uWarm*vPool*1.3;");
+      s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\nuniform vec3 uWarm; varying float vPool;").replace("#include <lights_fragment_end>", "#include <lights_fragment_end>\nreflectedLight.directDiffuse += diffuseColor.rgb*uWarm*vPool*2.5;");
     }
     noBulbs(s);
   };

@@ -16,6 +16,12 @@ export const PlayerState = schema({
   connected: t.boolean().default(true),
   /** took part in the current match */
   inMatch: t.boolean().default(false),
+  /** left the running match for the lobby of the same room, and may go back in */
+  out: t.boolean().default(false),
+  /** jumps from the plane together with this player: the id of whoever leads, which can be their own, or "" */
+  lead: t.string().default(""),
+  /** in the air beside that leader, who does the flying for both */
+  tow: t.boolean().default(false),
   alive: t.boolean().default(false),
   x: t.float32().default(0),
   y: t.float32().default(0),
@@ -47,6 +53,8 @@ export const PlayerState = schema({
   /** what the mode ranks by: kills, or guns completed in gun game */
   score: t.uint8().default(0),
   team: t.uint8().default(0),
+  /** zombie nights: 2 while a zombie is on to them, 1 while they only search */
+  hunt: t.uint8().default(0),
   /** zombie waves: points to spend, the dead put down so far, and which machines were used (see PERKS) */
   points: t.uint32().default(0),
   slain: t.uint16().default(0),

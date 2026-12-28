@@ -138,7 +138,7 @@ export function buildWard(b: Builder, map: GameMap) {
   }
   for (const [x, z, s] of [[-13.9, -14, 1.2], [14, -27.6, 1.05], [-13.6, -29.6, 1], [13.9, -1.4, 0.9]]) b.tree(x, z, 1, s);
   B.lamp(b, -3.4, -4.4, QUARTER); B.lamp(b, -12.4, -20.4, 0); B.lamp(b, 12.6, -18, Math.PI);
-  put("gun", "lmg", -9.4, 2 - PART / 2, Math.PI, 3600); put("gun", "dmr", -IN + PART / 2, -26.4, QUARTER, 2600); perk("hard", IN - PART / 2 - 0.42, -24.4, -QUARTER); put("gear", "medkit", 11.2, 2 - PART / 2, Math.PI, 400); crate(3, 5.6, -31, 0);
+  put("gun", "scar", -9.4, 2 - PART / 2, Math.PI, 2300); put("gun", "dmr", -IN + PART / 2, -26.4, QUARTER, 2600); perk("hard", IN - PART / 2 - 0.42, -24.4, -QUARTER); put("gear", "medkit", 11.2, 2 - PART / 2, Math.PI, 400); crate(3, 5.6, -31, 0);
   put("bench", "bench", 5.6, -19.05, 0, 0, 0.3); b.hid(5.6, 0.3, -19.05, 2.1, 0.95, 0.85);
   site.graves.push([-20.4, map.height(-20.4, 27), 27, 1], [-34, map.height(-34, 16), 16, 1], [21, map.height(21, -20), -20, 2], [38, map.height(38, 23), 23, 2]);
   map.waves = site;

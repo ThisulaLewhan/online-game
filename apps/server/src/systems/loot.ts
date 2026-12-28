@@ -18,7 +18,7 @@ export function dropLoot(state: RoomState, world: World, kind: LootKind, n: numb
 }
 
 const TABLE: [LootKind, number][] = [
-  ["rifle", 6], ["scar", 6], ["ak", 6], ["smg", 7], ["pdw", 6], ["shotgun", 6], ["auto12", 3], ["pistol", 7], ["magnum", 4], ["lmg", 4], ["dmr", 4], ["scout", 3], ["sniper", 2],
+  ["rifle", 6], ["scar", 6], ["ak", 6], ["smg", 7], ["pdw", 6], ["shotgun", 6], ["auto12", 3], ["pistol", 7], ["magnum", 4], ["lmg", 2], ["dmr", 4], ["scout", 3], ["sniper", 2],
   ["ammo556", 8], ["ammo762", 6], ["ammo9", 8], ["ammo50", 3], ["shells", 5], ["medkit", 15], ["frag", 7], ["smoke", 5], ["fuelcan", 9], ["vest1", 9], ["vest2", 5], ["helmet1", 8], ["helmet2", 4],
 ];
 const ARENA_TABLE: [LootKind, number][] = [...TABLE.filter(([k]) => isWeapon(k)), ["medkit", 20], ["frag", 7], ["smoke", 5], ["vest1", 10], ["vest2", 6], ["helmet1", 9], ["helmet2", 5]];
@@ -208,10 +208,10 @@ const LIMITS = { medkit: ["medkits", MAX_MEDKITS, "Med kits"], frag: ["frags", M
  * Whether this is something nobody would leave behind: rounds for a gun they carry, better armour, medicine and
  * grenades up to the limit, and a gun for an empty hand. Fuel cans and swapping guns stay the player's choice.
  */
-export function wants(mode: string, p: Combatant, l: { kind: string; n: number }) {
+export function wants(mode: string, p: Combatant, l: { kind: string; n: number }, horde = false) {
   const kind = l.kind as LootKind, inv = p.inv;
   if (isWeapon(kind)) return inv.slots.includes(null) && !inv.slots.some((s) => s?.w === kind) && !p.healUntil && !p.busy;
-  if (isAmmo(kind)) return inv.ammo[kind] < carryMax(mode, inv, kind) && inv.slots.some((s) => s && WEAPONS[s.w].ammo === kind);
+  if (isAmmo(kind)) return inv.ammo[kind] < carryMax(mode, inv, kind, horde) && inv.slots.some((s) => s && WEAPONS[s.w].ammo === kind);
   if (kind === "fuelcan") return false;
   if (kind === "ghillie") return !p.state.suit;
   if (kind in LIMITS) { const [slot, max] = LIMITS[kind as keyof typeof LIMITS]; return inv[slot] < max; }
@@ -221,7 +221,7 @@ export function wants(mode: string, p: Combatant, l: { kind: string; n: number }
 export function gather(state: RoomState, world: World, p: Combatant, crate?: Set<string>) {
   const m = p.move, out: PickedMsg[] = [];
   for (const [id, l] of [...state.loot.entries()]) {
-    if (Math.abs(l.x - m.x) > AUTO_RANGE || Math.abs(l.z - m.z) > AUTO_RANGE || Math.hypot(l.x - m.x, l.z - m.z) > AUTO_RANGE || p.shun.has(id) || crate?.has(id) || !wants(state.mode, p, l) || !canReach(world, m, l)) continue;
+    if (Math.abs(l.x - m.x) > AUTO_RANGE || Math.abs(l.z - m.z) > AUTO_RANGE || Math.hypot(l.x - m.x, l.z - m.z) > AUTO_RANGE || p.shun.has(id) || crate?.has(id) || !wants(state.mode, p, l, state.zombies) || !canReach(world, m, l)) continue;
     out.push(takeLoot(state, world, p, id));
   }
   return out;
@@ -272,7 +272,7 @@ export function takeLoot(state: RoomState, world: World, p: Combatant, id: strin
     inv.slots[slot] = state.mode === "sniper" && kind === "sniper" ? { w: kind, mag, own: l.n - mag } : { w: kind, mag: l.n };
     if (wasEmpty || slot === inv.active) { inv.active = slot; p.cancelActions(); }
   } else if (isAmmo(kind)) {
-    const took = p.addAmmo(kind, l.n, carryMax(state.mode, inv, kind));
+    const took = p.addAmmo(kind, l.n, carryMax(state.mode, inv, kind, state.zombies));
     if (!took) return { why: `${AMMO[kind].name} is full` };
     n = took;
     if (took < l.n) { l.n -= took; p.invDirty = true; return { kind, n }; }

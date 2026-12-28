@@ -3,19 +3,21 @@ export const KEYS: [string, Row[]][] = [
   ["On foot", [
     ["W A S D", "Move"], ["Shift", "Sprint, up from a crouch too. In a scope: hold breath"], ["Space", "Jump, climb over, swim up"], ["C", "Crouch on or off, dive in water"], ["Z", "Lie down or get up"],
     ["Left click", "Shoot"], ["Right click", "Aim"], ["Wheel or Q", "Zoom a sniper scope, 2x to 8x"], ["R", "Reload"], ["1 / 2", "Switch weapon, put a grenade away"],
-    ["E", "Pick up"], ["F", "Doors, vehicles, revive, call for help. Near a zombie: knife"], ["G", "Take a grenade, smoke, stone or flare gun. Press again for the next. Then hold left click to aim, let go to throw. Right click cancels"], ["H", "Use med kit"], ["V", "Head lamp on or off, on the extra large map"], ["I", "Bag, to drop things or share bullets"], ["M", "Map: drag to move it, wheel to zoom"], ["Tab", "Scores"], ["K", "Show or hide the list of keys"], ["L", "Team deathmatch: change weapons for your next life"], ["Esc", "Menu"],
+    ["E", "Pick up"], ["F", "Doors, vehicles, revive, call for help. Near a zombie: knife"], ["G", "Take a grenade, smoke, stone or flare gun. Press again for the next. Then hold left click to aim, let go to throw. Right click cancels"], ["H", "Use med kit"], ["V", "Head lamp on or off, in matches with a night"], ["I", "Bag, to drop things or share bullets"], ["M", "Map: drag to move it, wheel to zoom"], ["Tab", "Scores"], ["K", "Show or hide the list of keys"], ["L", "Team deathmatch: change weapons for your next life"], ["Esc", "Menu"],
   ]],
-  ["In a vehicle", [["W / S", "Accelerate, brake and reverse"], ["A / D", "Steer"], ["Space", "Handbrake"], ["X", "Change seat"], ["V", "Headlights, on the extra large map"], ["F", "Get out"], ["B", "Refuel, standing next to it with a fuel can"]]],
+  ["In a vehicle", [["W / S", "Accelerate, brake and reverse"], ["A / D", "Steer"], ["Space", "Handbrake"], ["X", "Change seat"], ["V", "Headlights, in matches with a night"], ["F", "Get out"], ["B", "Refuel, standing next to it with a fuel can"]]],
 ];
 
 /** The same in a word or two, for the corner of the screen. */
-export const HINTS: Record<"foot" | "driver" | "rider", Row[]> = {
+export const HINTS: Record<"foot" | "driver" | "rider" | "air" | "watching", Row[]> = {
   foot: [
     ["W A S D", "Move"], ["Shift", "Sprint"], ["Space", "Jump"], ["C", "Crouch"], ["Z", "Lie down"], ["R", "Reload"], ["1 / 2", "Switch gun"], ["Q", "Scope zoom"], ["E", "Pick up"],
-    ["F", "Use, doors"], ["H", "Heal"], ["G", "Grenades"], ["I", "Open bag"], ["M", "Map"], ["Tab", "Scores"], ["Esc", "Menu"], ["K", "Hide keys"],
+    ["F", "Use, doors"], ["H", "Heal"], ["G", "Grenades"], ["I", "Open bag"], ["M", "Map"], ["Tab", "Scores"], ["Esc", "Menu"],
   ],
-  driver: [["W / S", "Drive, brake"], ["A / D", "Steer"], ["Space", "Handbrake"], ["X", "Change seat"], ["F", "Get out"], ["K", "Hide keys"]],
-  rider: [["X", "Change seat"], ["F", "Get out"], ["M", "Map"], ["K", "Hide keys"]],
+  driver: [["W / S", "Drive, brake"], ["A / D", "Steer"], ["Space", "Handbrake"], ["X", "Change seat"], ["F", "Get out"]],
+  rider: [["X", "Change seat"], ["F", "Get out"], ["M", "Map"]],
+  air: [["Space", "Jump, open parachute"], ["W A S D", "Steer"], ["M", "Map"]],
+  watching: [["A / D", "Watch someone else"], ["M", "Map"], ["Tab", "Scores"], ["Esc", "Menu"]],
 };
 
 export const TOUCH: [string, Row[]][] = [

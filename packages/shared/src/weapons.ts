@@ -148,7 +148,7 @@ export type LootKind = GunId | AmmoId | GearId | ArmorId | "ghillie";
 /** How much damage each piece soaks up before it is gone. */
 export const ARMOR_VALUE: Record<ArmorId, number> = { vest1: 60, vest2: 120, vest3: 180, helmet1: 40, helmet2: 80, helmet3: 125 };
 /** Found only in hidden spots and air drops of a battle royale. The ghillie suit comes by air only. */
-export const RARE: LootKind[] = ["vest3", "helmet3", "sniper", "ghillie"];
+export const RARE: LootKind[] = ["vest3", "helmet3", "sniper", "lmg", "ghillie"];
 /** Worth pointing out on the ground. The flare gun is as rare, but there are only some where nights are. */
 export const isRare = (k: string) => k === "flare" || RARE.includes(k as LootKind);
 export const isHelmet = (k: string) => k.startsWith("helmet");

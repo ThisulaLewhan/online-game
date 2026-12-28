@@ -25,6 +25,14 @@ export default function Lobby() {
 
   const ready = here.filter((p) => p.ready || p.id === lobby.hostId).length;
   const size = touch ? "h-14 w-full px-3 text-2xl" : "h-16 w-full text-3xl";
+  const inside = lobby.players.filter((p) => p.playing).length;
+  // A match is on, and this player stepped out of it or came later.
+  if (lobby.running) {
+    const back = lobby.back && <Btn main className={size} onClick={() => { void enterGameView(); net.send("in"); }} data-testid="back-in">Rejoin match</Btn>;
+    const end = host && !inside && <Btn main={!back} className={back ? "w-full" : size} onClick={() => net.send("endMatch")} data-testid="end-match">End match</Btn>;
+    return <LobbyView lobby={lobby} me={me} start={<>{back}{end || (!back && <Btn className={size} disabled><span className="text-lg normal-case leading-tight short:text-base short:leading-none">You play in the next match</span></Btn>)}</>}
+      status={inside ? `Match running, ${inside} ${inside === 1 ? "player" : "players"} in it` : "Match running, nobody in it"} />;
+  }
   const start = host
         ? <Btn main className={size} disabled={!!blocker} onClick={() => { void enterGameView(); net.send("start"); }}>{blocker ? <span className="text-lg normal-case leading-tight short:text-base short:leading-none">{blocker}</span> : "Start match"}</Btn>
         : <Btn main={!mine?.ready} className={`${size} ${mine?.ready ? "!border-olive !bg-[#39452a]" : ""}`} onClick={() => { if (!mine?.ready) void enterGameView(); net.send("ready", !mine?.ready); }}>{mine?.ready ? <span className="leading-none">Ready<span className="mt-1 block text-sm font-medium normal-case text-ash short:mt-0.5 short:text-xs">{touch ? "Tap" : "Click"} to cancel</span></span> : "Ready up"}</Btn>;

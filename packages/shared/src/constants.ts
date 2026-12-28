@@ -2,7 +2,7 @@ export const ROOM_NAME = "dropzone";
 export const MAX_PLAYERS = 10;
 export const CODE_LENGTH = 5;
 /** No 0/O/1/I/L: codes get read out loud. */
-export const CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+export const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ";
 
 /** Movement is simulated in fixed steps on both client and server. */
 export const STEP_HZ = 60;
@@ -19,9 +19,11 @@ export const MATCH_RECONNECT_S = 45;
 export const REJOIN_MS = 5 * 60000;
 /** A match without opponents, or without anybody, waits this long for somebody to return. */
 export const ALONE_MS = 2 * 60000;
+/** An empty room stays open this long, so that whoever left finds the same lobby again. */
+export const ROOM_KEEP_MS = 15 * 60000;
 
 /** Bumped whenever client and server must be deployed together. */
-export const PROTOCOL = 20;
+export const PROTOCOL = 21;
 
 export const MAX_HP = 250;
 /**

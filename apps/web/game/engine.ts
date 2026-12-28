@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { spareOf,
   BOARDS, BOON_LASTS_MS, STATION_REACH, WIND_MS, atStation, hasPerk, isWaves, offerAt, type Wallet,
   BREATH_S, BTN, CRATE, FLARE_REACH, crateY, flareAt, DOOR, FLAG, HEAL_MS, MODE, PICKUP_RANGE, REVIVE_MS, REVIVE_RANGE, RIDE_RANGE, THROWS, VEHICLES, WEAPONS, canReach, canUseDoor, seatAt, byRank, clamp, clockText, dayAt, dayOf, hasNight, BOOMS, goalOf, LADDER, MAPS, rulesOf, heightOf, lerp, pelletDirs, heatNow, heatUp, recoilOf, flightAt, shotOrigin, smoothstep, EMOTE_S, type ResultMsg, spreadFor, stanceOf, dialZoom, nextMark, turnDial, submerged, wrapAngle, zoomFov, WATER_LEVEL, isMapSize, mapKey, MAX_HP, SIGHTS,
-  hasZombies, sees, hitZombie, behind, sirenOn, stepNoise, STAB_REACH, SLASH_MS, inKnifeReach, Z, ZK, Z_HEAR, DARK, SUNRISE, type DropWhat, type Daytime, type FireMsg, type MapId, type MapSize, type Phase, type SightId, type VehicleKind, type WeaponId,
+  hasLamps, hasZombies, sees, hitZombie, behind, sirenOn, stepNoise, STAB_REACH, SLASH_MS, inKnifeReach, Z, ZK, Z_HEAR, DARK, SUNRISE, type DropWhat, type Daytime, type FireMsg, type MapId, type MapSize, type Phase, type SightId, type VehicleKind, type WeaponId,
 } from "@dropzone/shared";
 import { nextHeld, throwables, type Held } from "@/lib/throwables";
 import { mapImage } from "@/components/hud/mapImage";
@@ -172,7 +172,7 @@ export class Engine {
       if (await step(0.6)) return drop();
       const hTex = heightTexture(map, map.grid.n), mask = groundMask(map, map.grid.span, (this.touch ? 1024 : 2048) * (size === "L" || size === "XL" ? 2 : 1));
       own.push(hTex, mask);
-      const lamps = size === "XL" || map.waves ? hangLamps(map, world) : null;
+      const lamps = hasLamps(id) || map.waves ? hangLamps(map, world) : null;
       if (lamps) own.push(lamps.tex, lamps.pool);
       group.add(makeTerrain(map, tex, mask, q, theme, lamps));
       group.add(makeWater(hTex, map.grid.span, 5000));
@@ -250,7 +250,7 @@ export class Engine {
     const want = this.wanted;
     this.settled = want === this.lastWanted ? this.settled + dt : 0; this.lastWanted = want;
     // Someone flicking through the list should not start a build for every map on the way.
-    if (want !== this.built?.key && !this.building && (this.settled > 0.35 || s?.phase !== "lobby")) void this.loadMap(want);
+    if (want !== this.built?.key && !this.building && (this.settled > 0.35 || net.phase !== "lobby")) void this.loadMap(want);
     const me = s?.players?.get(net.id);
     this.told -= dt;
     if (me && !me.loaded && want === this.built?.key && !this.building && this.told <= 0) { this.told = 1; net.send("loaded", want); }
@@ -273,7 +273,7 @@ export class Engine {
     const dt = Math.min(rawDt, 0.1);
     time.value += dt;
     this.perf(rawDt, setDpr);
-    const s = net.state, me = s?.players?.get(net.id), phase = (s?.phase ?? "lobby") as Phase;
+    const s = net.state, me = s?.players?.get(net.id), phase = net.phase as Phase;
     this.follow(s, dt);
     // Someone who joined back on another map waits behind the loading screen.
     const result = useGame.getState().result;
@@ -445,7 +445,7 @@ export class Engine {
     const cfg = useSettings.getState(), goal = this.target || 60;
     if (document.hidden || !useGame.getState().worldReady) return;
     // Every map gets a fresh chance: what was too slow on the last one, or while this one was being prepared, does not count.
-    const key = this.built?.key ?? "", moment = `${key} ${net.state?.phase}`;
+    const key = this.built?.key ?? "", moment = `${key} ${net.phase}`;
     if (moment !== this.moment) {
       if (!this.moment.startsWith(`${key} `)) { this.steady = false; this.best = 1; this.raised = false; if (this.scale !== 1) { this.scale = 1; setDpr(Math.min(this.q.dpr, window.devicePixelRatio)); } }
       this.moment = moment; this.settling = 6; this.slow = 0;
@@ -606,7 +606,7 @@ export class Engine {
     // local player
     const alive = me.alive, car = alive && session.ride ? session.cars.get(session.ride) ?? null : null, armed = this.armed;
     if (car || session.cur.down) { if (car) input.stand(); if (session.cur.down || session.seat === 0) { input.aim = false; this.putAway(); } }
-    session.board();
+    session.board(); session.tow();
     this.autoAim(now, armed && alive && play && input.locked);
     let k = 1;
     const c0 = session.cur;
@@ -1108,7 +1108,7 @@ export class Engine {
 
   private action(a: Action) {
     const s = net.state, me = s?.players?.get(net.id), g = useGame.getState();
-    if (!s || !me || s.phase !== "playing") return;
+    if (!s || !me || (net.phase !== "playing" && !(a === "lead" && net.phase === "countdown"))) return;
     if (!me.alive) {
       if (a === "next" || a === "prev") {
         const live = [...s.players.values()].filter((p) => p.alive).map((p) => p.id);
@@ -1116,7 +1116,8 @@ export class Engine {
       }
       return;
     }
-    if (a === "jump") { if (session.cur.mode === MODE.PLANE) { session.flush(); net.send("jump"); } }
+    if (a === "jump") { if (session.cur.mode === MODE.PLANE || session.towed) { session.flush(); net.send("jump"); } }
+    else if (a === "lead") { if (session.cur.mode === MODE.PLANE) net.send("lead", me.lead !== me.id); }
     else if (a === "lamp") { if (hasNight(s)) { net.send("lamp", !me.lamp); sfx.lamp(); } }
     else if (a === "hand") {
       const list = this.inHand, seated = session.ride && session.seat === 0;
@@ -1153,6 +1154,13 @@ export class Engine {
   /** A frag grenade has come down so close that it would hurt here. */
   private nadeNear(b: { x: number; y: number; z: number }) { return session.nades.some(({ k, n }) => k === "frag" && n.bounced > 0 && Math.hypot(n.x - b.x, n.y - b.y - 0.8, n.z - b.z) < BOOMS.frag.r); }
 
+  private hunted = 0; private lostAt = -1e9;
+  /** Tells whoever is chased whether they are seen, and for three seconds that they got away. */
+  private hunt(now: number, level: number) {
+    if (!level && this.hunted) this.lostAt = now;
+    this.hunted = level;
+    return level === 2 ? "seen" : level ? "search" : now - this.lostAt < 3000 ? "lost" : "";
+  }
   private nextSlash = 0; private lying = false; private wind = 0; /** second winds bought in this match */ private winds = 0; private hadWind = false; private windsOf = 0; private waveOn = false; private waveOf = 0;
   private use(u: Use) {
     if (u.k === "slash") {
@@ -1223,6 +1231,12 @@ export class Engine {
     return [use, also];
   }
 
+  /** Who jumps with whom, for as long as that matters. */
+  private jumpTeam(s: NetState, me: NetPlayer, at: number): Hud["jump"] {
+    if (!me.alive || !rulesOf(s).teams || (at !== MODE.PLANE && !session.towed)) return null;
+    const mates = [...s.players.values()].filter((p) => p.id !== me.id && p.alive && p.team === me.team && (session.towed || p.flags & FLAG.PLANE)).length;
+    return mates || session.towed ? { mates, lead: me.lead && s.players.get(me.lead)?.name || null, mine: me.lead === me.id, tow: session.towed } : null;
+  }
   private pushHud(s: NetState, me: NetPlayer, phase: Phase, w: (typeof WEAPONS)[WeaponId], aiming: boolean, watch: string | null, old: Hud) {
     const now = performance.now(), b = session.cur, z = s.zone, sv = session.serverNow();
     const target = watch ? s.players.get(watch) : null, x = target?.x ?? b.x, zz = target?.z ?? b.z;
@@ -1263,7 +1277,7 @@ export class Engine {
       way: { far: Math.max(1, Math.round(Math.hypot(x - z.x, zz - z.z) - z.r)), turn: Math.atan2(-(z.x - x), -(z.z - zz)) - input.yaw },
       hold: s.hold?.r > 0 ? { team: s.hold.team, fight: s.hold.fight, left: s.hold.left, far: Math.max(0, Math.round(Math.hypot(x - s.hold.x, zz - s.hold.z) - s.hold.r)), turn: Math.atan2(-(s.hold.x - x), -(s.hold.z - zz)) - input.yaw } : null,
       elapsed: phase === "countdown" ? 0 : phase === "ended" ? old.elapsed : Math.max(0, (sv - s.startAt) / 1000),
-      plane: me.alive && b.mode === MODE.PLANE ? { left: Math.max(0, (s.flight.from + s.flight.ms - sv) / 1000), aboard: [...s.players.values()].filter((p) => p.alive && p.flags & FLAG.PLANE).length } : null, falling: me.alive && b.mode === MODE.FREEFALL,
+      plane: me.alive && b.mode === MODE.PLANE ? { left: Math.max(0, (s.flight.from + s.flight.ms - sv) / 1000), aboard: [...s.players.values()].filter((p) => p.alive && p.flags & FLAG.PLANE).length } : null, falling: me.alive && b.mode === MODE.FREEFALL, jump: this.jumpTeam(s, me, b.mode),
       altitude: me.alive && b.mode !== MODE.GROUND ? Math.round(b.y - session.world.map.height(b.x, b.z)) : null,
       heading: ((Math.round((-input.yaw * 180) / Math.PI) % 360) + 360) % 360,
       swim: me.alive && b.swim && !session.ride, air: clamp(b.air / BREATH_S, 0, 1), worn: me.alive && !session.ride ? Math.round(b.worn * 50) / 50 : 0,
@@ -1277,6 +1291,7 @@ export class Engine {
       ride: car && car.net ? { kind: car.net.kind, name: car.def.name, speed: Math.round(Math.abs(car.id === session.ride && session.drive ? session.carPose(car).speed : car.net.speed) * 3.6), hp: Math.max(0, car.net.hp / car.def.hp), fuel: car.net.fuel / 100, seat: session.seat, seats: car.def.seats.length, taken: [car.net.s0, car.net.s1, car.net.s2, car.net.s3].slice(0, car.def.seats.length).map(Boolean) } : null,
       day: this.day ? { clock: clockText(this.day.hour), night: Math.round(this.day.night * 20) / 20, lamp: me.lamp } : null,
       noise: me.alive && phase === "playing" && this.day && this.day.t >= DARK && this.day.t < SUNRISE && hasZombies(s) && !waves ? this.loudness(w.ammo !== null) : null,
+      hunt: me.alive && phase === "playing" && !waves ? this.hunt(now, me.hunt) : "",
       nade: me.alive && phase === "playing" && this.nadeNear(b),
       fallen: mode.teams ? [...s.players.values()].filter((p) => p.id !== net.id && p.alive && p.team === me.team && p.flags & FLAG.DOWN).map((p) => ({ name: p.name, far: Math.round(Math.hypot(p.x - b.x, p.z - b.z)) })) : [],
     };

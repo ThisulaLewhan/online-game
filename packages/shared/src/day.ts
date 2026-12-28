@@ -2,8 +2,8 @@ import { MODES, type MatchSettings } from "./modes";
 import { clamp, lerp } from "./rng";
 import { WAVE_HOUR } from "./waves";
 
-/** A match on the extra large map runs from the afternoon through a night into the next morning. Zombie waves are played in the middle of a night that never ends. Every other match stays in daylight. */
-export const hasNight = (s: Pick<MatchSettings, "mode" | "size">) => s.mode === "waves" || (s.size === "XL" && MODES[s.mode].royale);
+/** A match on the extra large map runs from the afternoon through a night into the next morning, and so does one with zombies on the smaller sizes of that island. Zombie waves are played in the middle of a night that never ends. Every other match stays in daylight. */
+export const hasNight = (s: Pick<MatchSettings, "mode" | "size" | "zombies">) => s.mode === "waves" || ((s.size === "XL" || s.zombies) && MODES[s.mode].royale);
 
 /** Hours of the clock, counted on past midnight: 28 is 4 AM. The clock runs evenly, so a third of a match and a little more is full night. */
 export const START_H = 14, DARK_H = 20, PALE_H = 28, END_H = 35;

@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import { CONTROL_IDS, cleanPlace, defaultLayout, type Layout, type Shape } from "@/lib/controls";
+import { CONTROL_IDS, cleanPlace, defaultLayout, mirror, type Frame, type Layout, type Shape } from "@/lib/controls";
 
 /** What the player moved, per screen shape. Anything not in here follows the defaults. Kept on this device only. */
 type Moved = Partial<Record<Shape, Partial<Layout>>>;
@@ -14,7 +14,7 @@ export const useControls = create<Controls>()(
       save: (shape, left, l) => {
         const moved: Moved = { ...get().moved };
         // Changing hands turns the other screen shapes around too, custom places included.
-        if (left !== get().left) for (const s of SHAPES) if (moved[s]) moved[s] = Object.fromEntries(Object.entries(moved[s]!).map(([k, v]) => [k, { ...v, side: v.side === "l" ? "r" : "l" }]));
+        if (left !== get().left) for (const s of SHAPES) if (moved[s]) moved[s] = mirror(moved[s]!);
         if (l) moved[shape] = l; else delete moved[shape];
         set({ left, moved });
       },
@@ -31,4 +31,4 @@ export const useControls = create<Controls>()(
     },
   ),
 );
-export const layoutFor = (shape: Shape, left: boolean, moved: Moved): Layout => ({ ...defaultLayout(shape, left), ...moved[shape] });
+export const layoutFor = (shape: Shape, left: boolean, moved: Moved, f: Frame): Layout => ({ ...defaultLayout(shape, left, f), ...moved[shape] });

@@ -27,17 +27,20 @@ import { Board, Leaderboard, Progress } from "./Scores";
 import { Gain, UseText, WaveCall, WaveLine, WaveState } from "./Waves";
 import { Dot, Scope } from "./Scope";
 import TouchBar from "./TouchBar";
-import TouchControls from "./TouchControls";
+import TouchControls, { Moved, useLayout } from "./TouchControls";
 
-/** What the keys do, small in the corner, for people who are new to the game. */
-function Keys({ of, loadout, dark }: { of: keyof typeof HINTS; loadout?: boolean; dark?: boolean }) {
-  const own = HINTS[of], more = [...(loadout && of === "foot" ? [["L", "Next guns"]] : []), ...(dark ? [["V", of === "driver" ? "Headlights" : "Head lamp"]] : [])], rows = [...own.slice(0, -1), ...more, own[own.length - 1]], half = rows.length > 8 ? Math.ceil(rows.length / 2) : rows.length;
+/** The key map: always one line in the corner that says K opens it, and above that what the keys do right now. */
+function Keys({ of, open, loadout, dark, team }: { of: keyof typeof HINTS; open: boolean; loadout?: boolean; dark?: boolean; /** jumps with others */ team?: boolean }) {
+  const rows = [...HINTS[of], ...(team && of === "air" ? [["F", "Lead the jump"]] : []), ...(loadout && of === "foot" ? [["L", "Next guns"]] : []), ...(dark ? [["V", of === "driver" ? "Headlights" : "Head lamp"]] : [])], half = rows.length > 8 ? Math.ceil(rows.length / 2) : rows.length;
   return (
-    <dl className="absolute bottom-4 right-4 grid grid-flow-col gap-x-4 bg-ink/35 px-2.5 py-2 text-sm font-medium leading-none opacity-80" style={{ gridTemplateRows: `repeat(${half}, auto)` }} data-testid="keys">
+    <div className="absolute bottom-4 right-4 flex flex-col items-end gap-1.5">
+    {open && <dl className="grid grid-flow-col gap-x-4 bg-ink/45 px-2.5 py-2 text-sm font-medium leading-none" style={{ gridTemplateRows: `repeat(${half}, auto)` }} data-testid="keys">
       {rows.map(([key, does]) => (
         <div key={key} className="flex items-center gap-2 py-[2.5px]"><dt className="min-w-[1.6rem] bg-bone/15 px-1 py-0.5 text-center text-[0.8125rem]">{key}</dt><dd className="whitespace-nowrap">{does}</dd></div>
       ))}
-    </dl>
+    </dl>}
+    <p className="flex items-stretch bg-ink/70 text-base font-semibold leading-none" data-testid="key-map"><kbd className="flex w-8 items-center justify-center bg-bone font-bold text-ink [text-shadow:none]">K</kbd><span className="px-2.5 py-2">Key map</span></p>
+    </div>
   );
 }
 
@@ -63,19 +66,13 @@ export default function Hud() {
   const showFps = useSettings((s) => s.showFps), keyHints = useSettings((s) => s.keyHints);
   const touch = useTouch(), portrait = usePortrait();
   const board = useGame((s) => s.board), bag = useGame((s) => s.bag);
+  const probe = useRef<HTMLDivElement>(null), l = useLayout(probe, touch && !portrait);
   const alive = !dead, mode = rulesOf(hud), royale = mode.royale;
   if (touch && portrait) return <TurnPhone text="DropZone is played in landscape. The match is running." />;
+  const follows = !!hud.jump?.lead && !hud.jump.mine;
   const driving = hud.ride?.seat === 0, holder = hud.hold && holderOf({ mode: hud.mode, squad: hud.squad, players: hud.ranks }, hud.hold.team, me ?? "");
-  return (
-    <div className="hud-shadow pointer-events-none absolute inset-0 z-10 font-display">
-      {/* the air turns blue outside, so there is no missing it when the wall passes */}
-      <div className="absolute inset-0 transition-opacity duration-500" style={{ opacity: hud.outside && alive ? 1 : 0, background: "radial-gradient(circle at center, rgb(24 92 200 / 0.1) 35%, rgb(18 78 190 / 0.5) 100%)" }} data-testid="blue" data-on={hud.outside && alive} aria-hidden />
-      <Pins />
-      {alive && <Scope />}
-      {alive && hud.sighted && <Dot sight={hud.sight} />}
-      {touch && <TouchControls alive={alive} playing={phase === "playing"} />}
-      {/* top centre: match */}
-      <div className="absolute inset-x-0 top-4 flex flex-col items-center touch:top-[calc(var(--st)+6px)]">
+  const top = (
+    <>
         <div className="flex items-center gap-5 bg-ink/60 px-5 py-1.5 text-xl font-semibold tabular-nums touch:gap-3 touch:px-3 touch:py-0.5 touch:text-base">
           {royale ? (
             <>
@@ -104,29 +101,71 @@ export default function Hud() {
         {hud.outside && alive && <p className="mt-2 bg-blood/85 px-4 py-1 text-xl font-semibold touch:mt-1 touch:px-3 touch:py-0.5 touch:text-base" role="alert">Outside the safe zone<svg viewBox="0 0 12 12" className="ml-3 mr-1.5 inline size-4 touch:size-3.5" style={{ rotate: `${-hud.way.turn}rad` }} aria-hidden><path d="M6 0l4.500 11L6 8.500 1.500 11z" fill="currentColor" /></svg>{hud.way.far} m</p>}
         {haunted && phase === "playing" && hud.day?.clock === "7:00 PM" && <Dusk />}
         {hud.fallen.map((p) => <p key={p.name} className="mt-1 flex items-center gap-2 bg-ink/70 px-3 py-0.5 text-lg font-semibold text-ember touch:text-sm" data-testid="fallen"><Icon id="heal" className="size-5 touch:size-4" />{p.name} is down, {p.far} m away</p>)}
-      </div>
-
-      {/* top right: feed, kills */}
-      <div className="absolute right-4 top-4 flex flex-col items-end gap-1.5 touch:right-[calc(var(--sr)+64px)] touch:top-[calc(var(--st)+6px)]">
+        {touch && alive && hud.ride && !driving && <div className="mt-1 w-60"><Dash hud={hud} touch /></div>}
+        {touch && alive && hud.nextGun && <p className="mt-1 text-sm font-medium">Next: {hud.nextGun}</p>}
+    </>
+  );
+  const news = (
+    <>
         {royale && <span className="bg-ink/60 px-4 py-1.5 text-xl font-semibold tabular-nums touch:px-3 touch:py-0.5 touch:text-base"><b className="text-2xl touch:text-lg">{hud.kills}</b> {touch ? (hud.kills === 1 ? "kill" : "kills") : hud.kills === 1 ? "elimination" : "eliminations"}</span>}
         <KillFeed />
-      </div>
-      {/* top left: map, and under it who is with you */}
-      <div className="absolute left-4 top-4 w-[212px] touch:left-[calc(var(--sl)+8px)] touch:top-[calc(var(--st)+6px)] touch:w-[108px]" data-testid="map-corner">
+    </>
+  );
+  const corner = (
+    <>
         {touch ? <button type="button" aria-label="Open map" className="pointer-events-auto block touch-none border border-ink/80" onPointerDown={() => useGame.getState().set({ mapOpen: true })}><MapView size={106} span={royale ? 250 : 120} follow /></button> : <div className="border border-ink/80"><MapView size={210} span={royale ? 330 : 150} follow /></div>}
         {hud.day && !hud.wave && <p className="bg-ink/60 px-2 text-base font-medium leading-7 tabular-nums touch:px-1.5 touch:text-sm touch:leading-5" data-testid="clock">{hud.day.clock}</p>}
         <Leaderboard hud={hud} touch={touch} />
-      </div>
-      {showFps && <span className="absolute bottom-3 left-4 text-base text-ash tabular-nums touch:bottom-auto touch:left-[calc(var(--sl)+124px)] touch:top-[calc(var(--st)+6px)] touch:text-sm">{hud.fps} fps, {hud.ping} ms</span>}
+    </>
+  );
+  const vitals = (
+    <>
+          {!(touch && hud.ride) && (hud.armor > 0 || hud.helmet > 0) && (
+            <div className="mb-1 flex gap-2">
+              <Wear label="Helmet" value={hud.helmet} max={hud.lidLevel > 2 ? ARMOR_VALUE.helmet3 : ARMOR_VALUE.helmet2} />
+              <Wear label="Vest" value={hud.armor} max={hud.vestLevel > 2 ? ARMOR_VALUE.vest3 : ARMOR_VALUE.vest2} />
+            </div>
+          )}
+          <div className="relative flex items-stretch gap-2 touch:h-[24px]">
+            {/* Outside the row, so that nothing moves when it comes and goes. */}
+            {alive && hud.hunt && <p className={`absolute bottom-0 right-[calc(100%+8px)] whitespace-nowrap bg-ink/65 px-2 text-lg font-semibold leading-8 touch:px-1.5 touch:text-sm touch:leading-6 ${hud.hunt === "seen" ? "text-ember" : ""}`} role="status" data-testid="hunt">{HUNT[hud.hunt]}</p>}
+            {alive && <Stance stance={hud.stance} />}
+            {alive && hud.noise !== null && <Noise far={hud.noise} />}
+            <div className="relative h-8 flex-1 touch:h-[24px] border border-bone/40 bg-ink/65" role="meter" aria-label="Health" aria-valuenow={hud.down ? hud.hp : shown(hud.hp)} aria-valuemin={0} aria-valuemax={hud.down ? DOWN_HP : 100}>
+              <div className={`h-full transition-[width] duration-150 ${hud.down ? "bg-blood" : hud.hp > MAX_HP * 0.6 ? "bg-bone" : hud.hp > MAX_HP * 0.25 ? "bg-ember" : "bg-blood"}`} style={{ width: `${(hud.hp / (hud.down ? DOWN_HP : MAX_HP)) * 100}%` }} />
+              <span className="absolute inset-0 flex items-center justify-center text-lg touch:text-sm font-bold tabular-nums text-ink mix-blend-normal [text-shadow:0_0_4px_#e9e6da,0_0_2px_#e9e6da]" data-testid="hp">{hud.down ? hud.hp : shown(hud.hp)}</span>
+              {/* strength left for running: a line that gets shorter with a long run */}
+              {alive && !hud.down && <div className={`absolute inset-x-0 -bottom-[6px] h-[3px] bg-ink/50 transition-opacity duration-300 ${hud.worn > 0.03 ? "" : "opacity-0"}`} role="meter" aria-label="Strength for running" aria-valuenow={Math.round((1 - hud.worn) * 100)} aria-valuemin={0} aria-valuemax={100} data-testid="worn"><i className={`block h-full transition-[width] duration-150 ${hud.worn > 0.8 ? "bg-ember" : "bg-[#d9c36a]"}`} style={{ width: `${(1 - hud.worn) * 100}%` }} /></div>}
+            </div>
+          </div>
+    </>
+  );
+  return (
+    <div className="hud-shadow pointer-events-none absolute inset-0 z-10 font-display">
+      {/* the air turns blue outside, so there is no missing it when the wall passes */}
+      <div className="absolute inset-0 transition-opacity duration-500" style={{ opacity: hud.outside && alive ? 1 : 0, background: "radial-gradient(circle at center, rgb(24 92 200 / 0.1) 35%, rgb(18 78 190 / 0.5) 100%)" }} data-testid="blue" data-on={hud.outside && alive} aria-hidden />
+      <Pins />
+      {alive && <Scope />}
+      {alive && hud.sighted && <Dot sight={hud.sight} />}
+      {touch && <div ref={probe} className="touch-frame" aria-hidden />}
+      {touch && <TouchControls alive={alive} playing={phase === "playing"} l={l} />}
+      {/* top centre: match */}
+      {touch ? <Moved id="info" l={l} className="flex flex-col items-center whitespace-nowrap">{top}</Moved> : <div className="absolute inset-x-0 top-4 flex flex-col items-center">{top}</div>}
 
-      {!touch && keyHints && alive && !hud.down && !bag && !board && !kitOpen && !hud.plane && !hud.falling && <Keys of={hud.ride ? (driving ? "driver" : "rider") : "foot"} loadout={mode.loadout} dark={!!hud.day} />}
+      {/* top right: feed, kills */}
+      {touch ? <Moved id="feed" l={l} className={`flex flex-col gap-1.5 ${l?.feed.side === "l" ? "items-start" : l?.feed.side === "c" ? "items-center" : "items-end"}`}>{news}</Moved> : <div className="absolute right-4 top-4 flex flex-col items-end gap-1.5">{news}</div>}
+      {/* top left: map, and under it who is with you */}
+      {touch ? <Moved id="map" l={l} testid="map-corner">{corner}</Moved> : <div className="absolute left-4 top-4 w-[212px]" data-testid="map-corner">{corner}</div>}
+      {showFps && <span className="absolute bottom-3 left-4 text-base text-ash tabular-nums touch:bottom-0 touch:left-[calc(var(--sl)+8px)] touch:text-xs">{hud.fps} fps, {hud.ping} ms</span>}
+
+      {!touch && <Keys open={keyHints && !bag && !board && !kitOpen && !mapOpen} of={!alive ? "watching" : hud.plane || hud.falling ? "air" : hud.ride ? (driving ? "driver" : "rider") : "foot"} loadout={mode.loadout} team={!!hud.jump} dark={!!hud.day && alive && !hud.plane && !hud.falling} />}
 
       {touch && (
         <>
-          <button type="button" aria-label="Menu" className="pointer-events-auto absolute right-[calc(var(--sr)+8px)] top-[calc(var(--st)+6px)] flex size-12 flex-col items-center justify-center gap-1.5 bg-ink/60" onClick={() => input.pauseTouch()}>
+          <Moved id="menu" l={l}><button type="button" aria-label="Menu" className="pointer-events-auto flex size-[48px] flex-col items-center justify-center gap-1.5 bg-ink/60" onClick={() => input.pauseTouch()}>
             <i className="h-0.5 w-5 bg-bone" /><i className="h-0.5 w-5 bg-bone" /><i className="h-0.5 w-5 bg-bone" />
-          </button>
-          {alive && !hud.down && hud.day && (hud.day.night > 0.08 || hud.day.lamp) && <button type="button" aria-label={hud.ride ? "Headlights" : "Head lamp"} aria-pressed={hud.day.lamp} data-testid="lamp" className={`pointer-events-auto absolute right-[calc(var(--sr)+8px)] top-[calc(var(--st)+60px)] flex size-12 touch-none items-center justify-center ${hud.day.lamp ? "bg-bone text-ink" : "bg-ink/60"}`} onPointerDown={() => input.onAction?.("lamp")}><Icon id="lamp" className="size-7" /></button>}
+          </button></Moved>
+          {alive && !hud.down && hud.day && (hud.day.night > 0.08 || hud.day.lamp) && <Moved id="lamp" l={l}><button type="button" aria-label={hud.ride ? "Headlights" : "Head lamp"} aria-pressed={hud.day.lamp} data-testid="lamp" className={`pointer-events-auto flex size-[48px] touch-none items-center justify-center ${hud.day.lamp ? "bg-bone text-ink" : "bg-ink/60"}`} onPointerDown={() => input.onAction?.("lamp")}><Icon id="lamp" className="size-7" /></button></Moved>}
         </>
       )}
 
@@ -142,17 +181,19 @@ export default function Hud() {
           <p className="font-stencil text-[10rem] leading-none touch:text-8xl">{Math.max(1, Math.ceil(hud.zoneTime))}</p>
           {mode.loadout && crew && <p className="text-xl font-semibold touch:text-base" data-testid="chosen">{crew.filter((p) => p.ready).length} of {crew.length} ready</p>}
           {mode.loadout && <ChangeWeapons touch={touch} className="mt-3 touch:mt-2" />}
+          {hud.jump && <div className="mt-2 flex justify-center"><LeadJump jump={hud.jump} touch={touch} /></div>}
         </div>
       )}
       {phase === "playing" && alive && hud.safe && <p className="absolute inset-x-0 top-[60%] text-center text-xl font-semibold touch:text-base" data-testid="safe">Protected until you shoot</p>}
-      {phase === "playing" && alive && (hud.plane || hud.falling) && (
+      {phase === "playing" && alive && (hud.plane || hud.falling || hud.jump?.tow) && (
         <div className="absolute inset-x-0 bottom-[22%] flex flex-col items-center gap-2 text-center touch:bottom-[calc(var(--sb)+64px)]" data-testid={hud.plane ? "plane" : "falling"}>
           {hud.plane && <p className={`text-xl font-semibold tabular-nums touch:text-base ${hud.plane.left < 6 ? "text-ember" : ""}`}>{hud.plane.left < 6 ? `Everyone out in ${Math.ceil(hud.plane.left)}` : `${hud.plane.aboard} still aboard`}</p>}
-          {touch ? <button type="button" className={`pointer-events-auto touch-none px-10 py-3 font-display text-2xl font-bold [text-shadow:none] ${hud.plane ? "bg-ember text-ink" : "bg-ink/75 text-bone"}`} onPointerDown={(e) => { try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* it lifted before this ran */ } input.jumpPad(true); }} onPointerUp={() => input.jumpPad(false)} onPointerCancel={() => input.jumpPad(false)}>{hud.plane ? "Jump" : "Open parachute"}</button>
-            : <p className="flex items-stretch bg-ink/80 text-2xl font-semibold"><kbd className="flex items-center bg-bone px-3 py-2 font-bold text-ink [text-shadow:none]">Space</kbd><span className="px-4 py-2">{hud.plane ? "Jump" : "Open the parachute early"}</span></p>}
+          {hud.jump && <LeadJump jump={hud.jump} touch={touch} />}
+          {touch ? <button type="button" className={`pointer-events-auto touch-none px-10 py-3 font-display text-2xl font-bold [text-shadow:none] ${hud.plane && !follows ? "bg-ember text-ink" : "bg-ink/75 text-bone"}`} onPointerDown={(e) => { try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* it lifted before this ran */ } input.jumpPad(true); }} onPointerUp={() => input.jumpPad(false)} onPointerCancel={() => input.jumpPad(false)}>{hud.jump?.tow ? "Fly on your own" : hud.plane ? (follows ? "Jump alone" : "Jump") : "Open parachute"}</button>
+            : <p className="flex items-stretch bg-ink/80 text-2xl font-semibold"><kbd className="flex items-center bg-bone px-3 py-2 font-bold text-ink [text-shadow:none]">Space</kbd><span className="px-4 py-2">{hud.jump?.tow ? "Fly on your own" : hud.plane ? (follows ? "Jump alone" : "Jump") : "Open the parachute early"}</span></p>}
         </div>
       )}
-      {phase === "playing" && alive && hud.altitude !== null && !hud.plane && <p className="absolute left-1/2 top-[64%] touch:top-[24%] -translate-x-1/2 text-3xl font-semibold tabular-nums">{hud.altitude} m</p>}
+      {phase === "playing" && alive && hud.altitude !== null && !hud.plane && <p className="absolute left-1/2 top-[24%] -translate-x-1/2 text-3xl font-semibold tabular-nums">{hud.altitude} m</p>}
 
       {alive && !touch && !hud.heal && !hud.cook && !hud.ride && !hud.aiming && (hud.loot || hud.use || hud.also) && (
         <div className="absolute left-1/2 top-[56%] ml-12 flex flex-col items-start gap-1.5">
@@ -162,8 +203,10 @@ export default function Hud() {
           ))}
         </div>
       )}
-      {alive && <Doing hud={hud} touch={touch} />}
-      {alive && hud.swim && !hud.down && <Air left={hud.air} touch={touch} />}
+      {alive && !touch && <Doing hud={hud} touch={false} />}
+      {alive && !touch && hud.swim && !hud.down && <Air left={hud.air} touch={false} />}
+      {/* On a phone one strip above the guns for whatever takes time. */}
+      {alive && touch && <Moved id="progress" l={l} className="flex flex-col items-center justify-end gap-1 whitespace-nowrap"><Doing hud={hud} touch />{hud.swim && !hud.down && <Air left={hud.air} touch />}</Moved>}
       {alive && hud.down && (
         <div className="absolute inset-x-0 top-[24%] text-center" role="alert" data-testid="down">
           <p className="font-stencil text-6xl leading-none touch:text-4xl">KNOCKED DOWN</p>
@@ -175,28 +218,15 @@ export default function Hud() {
 
       {/* bottom: health and weapons */}
       {(alive || hud.watching) && (
-        <div className="absolute bottom-5 left-1/2 w-[30rem] -translate-x-1/2 touch:bottom-[calc(var(--sb)+8px)] touch:w-[var(--bar)]">
-          {alive && hud.nextGun && <p className="mb-1 text-center text-lg font-medium touch:text-sm">Next: {hud.nextGun}</p>}
-          {alive && hud.ride && <Dash hud={hud} touch={touch} />}
-          {alive && inv && !driving && !hud.down && !hud.plane && !hud.falling && (touch ? <TouchBar inv={inv} held={hud.held} riding={!!hud.ride} /> : <Weapons inv={inv} held={hud.held} riding={!!hud.ride} />)}
-          {!(touch && hud.ride) && (hud.armor > 0 || hud.helmet > 0) && (
-            <div className="mb-1 flex gap-2">
-              <Wear label="Helmet" value={hud.helmet} max={hud.lidLevel > 2 ? ARMOR_VALUE.helmet3 : ARMOR_VALUE.helmet2} />
-              <Wear label="Vest" value={hud.armor} max={hud.vestLevel > 2 ? ARMOR_VALUE.vest3 : ARMOR_VALUE.vest2} />
-            </div>
-          )}
-          <div className="flex items-stretch gap-2">
-            {alive && <Stance stance={hud.stance} />}
-            {alive && hud.noise !== null && <Noise far={hud.noise} />}
-            <div className="relative h-8 flex-1 touch:h-6 border border-bone/40 bg-ink/65" role="meter" aria-label="Health" aria-valuenow={hud.down ? hud.hp : shown(hud.hp)} aria-valuemin={0} aria-valuemax={hud.down ? DOWN_HP : 100}>
-              <div className={`h-full transition-[width] duration-150 ${hud.down ? "bg-blood" : hud.hp > MAX_HP * 0.6 ? "bg-bone" : hud.hp > MAX_HP * 0.25 ? "bg-ember" : "bg-blood"}`} style={{ width: `${(hud.hp / (hud.down ? DOWN_HP : MAX_HP)) * 100}%` }} />
-              <span className="absolute inset-0 flex items-center justify-center text-lg touch:text-sm font-bold tabular-nums text-ink mix-blend-normal [text-shadow:0_0_4px_#e9e6da,0_0_2px_#e9e6da]" data-testid="hp">{hud.down ? hud.hp : shown(hud.hp)}</span>
-              {/* strength left for running: a line that gets shorter with a long run */}
-              {alive && !hud.down && <div className={`absolute inset-x-0 -bottom-[6px] h-[3px] bg-ink/50 transition-opacity duration-300 ${hud.worn > 0.03 ? "" : "opacity-0"}`} role="meter" aria-label="Strength for running" aria-valuenow={Math.round((1 - hud.worn) * 100)} aria-valuemin={0} aria-valuemax={100} data-testid="worn"><i className={`block h-full transition-[width] duration-150 ${hud.worn > 0.8 ? "bg-ember" : "bg-[#d9c36a]"}`} style={{ width: `${(1 - hud.worn) * 100}%` }} /></div>}
-            </div>
-          </div>
+        touch ? <Moved id="health" l={l} className="flex flex-col justify-end">{vitals}</Moved> : <div className="absolute bottom-5 left-1/2 w-[30rem] -translate-x-1/2">
+          {alive && hud.nextGun && <p className="mb-1 text-center text-lg font-medium">Next: {hud.nextGun}</p>}
+          {alive && hud.ride && <Dash hud={hud} touch={false} />}
+          {alive && inv && !driving && !hud.down && !hud.plane && !hud.falling && <Weapons inv={inv} held={hud.held} riding={!!hud.ride} />}
+          {vitals}
         </div>
       )}
+      {touch && alive && inv && !driving && !hud.down && !hud.plane && !hud.falling && <TouchBar l={l} inv={inv} held={hud.held} riding={!!hud.ride} />}
+      {touch && alive && driving && <Moved id="guns" l={l} className="flex flex-col justify-end"><Dash hud={hud} touch /></Moved>}
 
       {dead && (
         <div className="absolute inset-x-0 top-[16%] px-4 text-center">
@@ -213,6 +243,18 @@ export default function Hud() {
       {mapOpen && <FullMap touch={touch} />}
       {kitOpen && <LoadoutPanel start={phase === "countdown" ? hud.zoneTime : null} back={dead?.back ? hud.back : null} touch={touch} />}
       <Pause touch={touch} />
+    </div>
+  );
+}
+
+/** Jumping as a team: one leads, the others leave the plane and open their parachutes in the same moment. */
+function LeadJump({ jump, touch }: { jump: NonNullable<HudState["jump"]>; touch: boolean }) {
+  const { lead, mine, mates, tow } = jump, offer = lead ? "Lead instead" : "Lead the jump";
+  return (
+    <div className="flex items-stretch bg-ink/80 text-xl font-semibold touch:text-base" data-testid="lead">
+      {(lead || tow) && <p className="px-4 py-2 touch:px-3">{tow ? <><b className="text-ember">{lead}</b> flies for you</> : mine ? <>You lead. {mates} {mates === 1 ? "follows" : "follow"} you</> : <><b className="text-ember">{lead}</b> leads. You jump together</>}</p>}
+      {!mine && !tow && (touch ? <button type="button" className="pointer-events-auto min-h-11 touch-none bg-bone px-4 font-bold text-ink [text-shadow:none] active:bg-ember" onPointerDown={() => input.onAction?.("lead")}>{offer}</button>
+        : <><kbd className="flex w-10 items-center justify-center bg-bone py-1.5 font-bold text-ink [text-shadow:none]">F</kbd><span className="px-4 py-2">{offer}</span></>)}
     </div>
   );
 }
@@ -235,9 +277,9 @@ function Doing({ hud, touch }: { hud: HudState; touch: boolean }) {
     : hud.heal > 0 ? ["Using med kit", hud.heal, "bg-olive"] as const : hud.reload > 0 ? ["Reloading", hud.reload, "bg-bone"] as const : [null, 0, ""] as const;
   if (!text) return null;
   return (
-    <div className="absolute left-1/2 top-[69%] w-80 -translate-x-1/2 text-center text-lg font-semibold touch:top-[62%] touch:w-56 touch:text-base" data-testid="doing">
+    <div className={touch ? "text-center text-sm font-semibold leading-tight" : "absolute left-1/2 top-[69%] w-80 -translate-x-1/2 text-center text-lg font-semibold"} data-testid="doing">
       {text}
-      <div className="mx-auto mt-1 h-1.5 w-52 bg-ink/70"><div className={`h-full ${col}`} style={{ width: `${Math.min(100, t * 100)}%`, transition: "width 100ms linear" }} /></div>
+      <div className="mx-auto mt-1 h-1.5 w-52 bg-ink/80 touch:mt-0.5 touch:w-[200px]"><div className={`h-full ${col}`} style={{ width: `${Math.min(100, t * 100)}%`, transition: "width 100ms linear" }} /></div>
     </div>
   );
 }
@@ -245,9 +287,9 @@ function Doing({ hud, touch }: { hud: HudState; touch: boolean }) {
 /** Under water: seconds of air left. At the surface: how to get under. */
 function Air({ left, touch }: { left: number; touch: boolean }) {
   const s = Math.ceil(left * BREATH_S), low = left < 0.3;
-  if (left > 0.995) return <p className="absolute inset-x-0 top-[74%] text-center text-lg font-semibold touch:top-[66%] touch:text-sm" data-testid="swim">{touch ? "Crouch to dive, jump to come up" : "C dives, Space comes up"}</p>;
+  if (left > 0.995) return <p className={touch ? "text-sm font-semibold leading-tight" : "absolute inset-x-0 top-[74%] text-center text-lg font-semibold"} data-testid="swim">{touch ? "Crouch to dive, jump to come up" : "C dives, Space comes up"}</p>;
   return (
-    <div className={`absolute left-1/2 top-[74%] w-80 -translate-x-1/2 text-center text-lg font-semibold touch:top-[64%] touch:w-56 touch:text-base ${low ? "text-ember" : ""}`} data-testid="air" role="meter" aria-label="Air" aria-valuenow={s} aria-valuemin={0} aria-valuemax={BREATH_S}>
+    <div className={`${touch ? "text-center text-sm font-semibold leading-tight" : "absolute left-1/2 top-[74%] w-80 -translate-x-1/2 text-center text-lg font-semibold"} ${low ? "text-ember" : ""}`} data-testid="air" role="meter" aria-label="Air" aria-valuenow={s} aria-valuemin={0} aria-valuemax={BREATH_S}>
       {left <= 0 ? "Out of air. Swim up!" : low ? `Air for ${s} s. Swim up` : `Air for ${s} s`}
       <div className="mx-auto mt-1 h-2 w-52 bg-ink/70"><div className={`h-full ${low ? "bg-ember" : "bg-[#7cc4ff]"}`} style={{ width: `${left * 100}%`, transition: "width 100ms linear" }} /></div>
     </div>
@@ -260,7 +302,7 @@ function Dash({ hud, touch }: { hud: HudState; touch: boolean }) {
     <div className="flex items-center gap-2" role="meter" aria-label={label} aria-valuenow={Math.round(v * 100)} aria-valuemin={0} aria-valuemax={100}><span className="w-12 text-base font-medium leading-5 touch:w-8 touch:text-xs touch:leading-4">{label}</span><div className="h-2 flex-1 bg-ink/80 touch:h-1.5"><div className={`h-full ${v < 0.2 ? "bg-blood" : col}`} style={{ width: `${v * 100}%` }} /></div></div>
   );
   return (
-    <div className="mb-2 bg-ink/65 px-4 py-2 touch:mb-1 touch:px-2 touch:py-1" data-testid="dash">
+    <div className="mb-2 bg-ink/65 px-4 py-2 touch:mb-0 touch:px-2 touch:py-1" data-testid="dash">
       <div className="flex items-center gap-5 touch:gap-2">
         <p className="w-24 text-right font-bold leading-none tabular-nums touch:w-14"><span className="text-4xl touch:text-xl" data-testid="speed">{r.speed}</span><span className="ml-1 text-base font-medium text-ash touch:text-xs">km/h</span></p>
         <div className="flex-1">{bar("Body", r.hp, "bg-bone")}{bar("Fuel", r.fuel, "bg-ember")}</div>
@@ -275,13 +317,13 @@ const BAG_NAME: Partial<Record<DropWhat, string>> = { medkit: "Med kits", frag: 
 const BAG_MAX: Partial<Record<DropWhat, number>> = { medkit: MAX_MEDKITS, frag: MAX_FRAGS, smoke: MAX_SMOKES, fuelcan: MAX_CANS, flare: MAX_FLARES, stone: MAX_STONES };
 /** Everything carried. Bullets go down a box at a time, for a teammate to walk over. On a keyboard the number row drops things, so the mouse stays on the fight. */
 function Bag({ inv, hud, touch }: { inv: InvMsg; hud: HudState; touch: boolean }) {
-  const can = !hud.ride;
+  const can = !hud.ride, horde = useGame((s) => !!s.lobby && hasZombies(s.lobby));
   const count: Partial<Record<DropWhat, number>> = { medkit: inv.medkits, frag: inv.frags, smoke: inv.smokes, fuelcan: inv.cans, flare: inv.flares, stone: inv.stones };
   const rows = BAG.map((what, i) => {
     if (what === "slot0" || what === "slot1") { const s = inv.slots[what === "slot0" ? 0 : 1]; return s && s.w !== "fists" ? { what, i, pic: s.w as string, name: WEAPONS[s.w].name, n: s.own === undefined ? `${s.mag} loaded` : `${s.mag} loaded, ${s.own} more` } : null; }
     if (what === "vest" || what === "helmet") { const v = what === "vest" ? hud.armor : hud.helmet, lv = what === "vest" ? hud.vestLevel : hud.lidLevel; return v > 0 && lv ? { what, i, pic: `${what}${lv}`, name: lootLabel(`${what}${lv}`), n: `${v} left` } : null; }
     if (what === "ghillie") return hud.suit ? { what, i, pic: what as string, name: lootLabel(what), n: "worn" } : null;
-    if (isAmmo(what)) return inv.ammo[what] > 0 ? { what, i, pic: what as string, name: touch ? AMMO[what].name : `${AMMO[what].name} bullets`.replace("gauge bullets", "gauge shells"), n: `${inv.ammo[what]} of ${carryMax(hud.mode, inv, what)}` } : null;
+    if (isAmmo(what)) return inv.ammo[what] > 0 ? { what, i, pic: what as string, name: touch ? AMMO[what].name : `${AMMO[what].name} bullets`.replace("gauge bullets", "gauge shells"), n: `${inv.ammo[what]} of ${carryMax(hud.mode, inv, what, horde)}` } : null;
     return count[what] ? { what, i, pic: what as string, name: BAG_NAME[what]!, n: `${count[what]} of ${BAG_MAX[what]}` } : null;
   }).filter((r) => r !== null);
   return (
@@ -322,6 +364,7 @@ function Stance({ stance }: { stance: 0 | 1 | 2 }) {
     </span>
   );
 }
+const HUNT = { search: "They search. Stay low", seen: "Zombies see you", lost: "You lost them" };
 /** How far away zombies hear this player, while they are about. */
 function Noise({ far }: { far: number }) {
   return (
@@ -499,7 +542,7 @@ function Pause({ touch }: { touch: boolean }) {
             {touch && loadout && <Btn className="w-full" onClick={() => { input.lock(); useGame.getState().set({ kitOpen: true }); }}>Change weapons</Btn>}
             <Btn className="w-full" onClick={() => setSettings(true)}>Settings</Btn>
             <FullscreenBtn className="w-full" />
-            {sure ? <Btn className="w-full !border-blood !bg-blood" onClick={() => void net.leave()}>{gone ? "Leave now? You cannot rejoin" : "Leave now? You can rejoin from the menu"}</Btn> : <Btn className="w-full" onClick={() => setSure(true)}>Leave match</Btn>}
+            {sure ? <Btn className="w-full !border-blood !bg-blood" onClick={() => net.toLobby()}>{gone ? "Leave now? You cannot go back in" : "Leave now? You can go back in from the lobby"}</Btn> : <Btn className="w-full" onClick={() => setSure(true)}>Leave to the lobby</Btn>}
           </>
         )}
       </div>

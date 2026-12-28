@@ -1,4 +1,4 @@
-import { ARENA_IDS, MAP_IDS, WAVE_MAP, sizesOf, type MapId, type MapSize } from "./maps";
+import { ARENA_IDS, MAP_IDS, WAVE_MAP, hasLamps, sizesOf, type MapId, type MapSize } from "./maps";
 import { ZONE_SECONDS } from "./zone";
 import { SNIPER_ROUNDS } from "./constants";
 import { AMMO, GUNS, WEAPONS, type AmmoId, type GunId } from "./weapons";
@@ -91,9 +91,12 @@ export interface MatchSettings {
   target: number;
   /** players in a team, one of SQUADS */
   squad: number;
-  /** the dead rise at night; only ever true on a map that has one */
+  /** the dead rise at night; only ever true where `mayHaunt` */
   zombies: boolean;
 }
+
+/** Whether the host can switch zombies on: in a royale on Military Island, at any size. */
+export const mayHaunt = (s: Pick<MatchSettings, "mode" | "map">) => MODES[s.mode].royale && hasLamps(s.map);
 
 export const defaultSettings = (mode: GameModeId): MatchSettings => {
   const m = MODES[mode], map = mapsOf(mode)[0];
@@ -119,7 +122,7 @@ export function mergeSettings(cur: MatchSettings, raw: unknown): MatchSettings {
   // The extra large map brings its half hour along, and takes it away again.
   if (MODES[s.mode].royale && s.size !== was) { if (s.size === "XL") s.duration = 30; else if (!durationsOf(s.mode, s.size).includes(s.duration)) s.duration = MODES[s.mode].duration; }
   if (typeof o.zombies === "boolean") s.zombies = o.zombies;
-  if (!MODES[s.mode].royale || s.size !== "XL") s.zombies = false;
+  if (!mayHaunt(s)) s.zombies = false;
   const m = MODES[s.mode], one = (list: readonly number[], v: unknown): v is number => list.includes(v as number);
   if (one(squadsOf(s.mode), o.squad)) s.squad = o.squad;
   if (one(durationsOf(s.mode, s.size), o.duration)) s.duration = o.duration;
@@ -142,9 +145,11 @@ export const FIRST_LOADOUT: Loadout = ["rifle", "pistol"];
 export const cleanLoadout = (raw: unknown): Loadout | null =>
   Array.isArray(raw) && raw.length === 2 && MAIN_GUNS.includes(raw[0]) && SIDEARMS.includes(raw[1]) ? [raw[0], raw[1]] : null;
 
-/** The most somebody can carry of a kind of ammunition, besides what is loaded. With snipers only the loaded rounds count too. */
-export const carryMax = (mode: string, inv: { slots: ({ w: string; mag: number } | null)[] }, kind: AmmoId) =>
-  mode === "sniper" && kind === WEAPONS.scout.ammo ? Math.max(0, SNIPER_ROUNDS - (inv.slots.find((s) => s?.w === "scout")?.mag ?? 0)) : AMMO[kind].max;
+/** How much more ammunition everybody can carry while there are zombies to fight. */
+export const HORDE_POCKETS = 2;
+/** The most somebody can carry of a kind of ammunition, besides what is loaded. With snipers only the loaded rounds count too. `horde`: there are zombies in this match. */
+export const carryMax = (mode: string, inv: { slots: ({ w: string; mag: number } | null)[] }, kind: AmmoId, horde = false) =>
+  mode === "sniper" && kind === WEAPONS.scout.ammo ? Math.max(0, SNIPER_ROUNDS - (inv.slots.find((s) => s?.w === "scout")?.mag ?? 0)) : AMMO[kind].max * (horde || mode === "waves" ? HORDE_POCKETS : 1);
 
 /** Whether something carried can be put down. Where the mode hands out the guns, they stay with the player. */
 export const mayDrop = (mode: string, what: string) => !(what.startsWith("slot") && (mode === "gungame" || mode === "sniper" || mode === "waves"));

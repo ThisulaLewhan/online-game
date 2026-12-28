@@ -4,6 +4,7 @@ import { AMMO, BOARDS, DOOR, MAX_HP, MODE, Z, ZK, areaAt, defaultSettings, getWo
 import { WaveState } from "../src/schemas/state";
 import type { Combatant } from "../src/systems/player";
 import { Waves } from "../src/systems/waves";
+import type { Cloud } from "../src/systems/zombies";
 import { Bot, sleep, startServer, until } from "./harness";
 
 const base = getWorld("ward", "A"), site = base.map.waves!;
@@ -11,10 +12,10 @@ const inv = (): InvMsg => ({ slots: [{ w: "pistol", mag: 5 }, null], active: 0, 
 const person = (id: string, x: number, z: number, y = base.groundAt(x, z, 6)) => ({ state: { id, alive: true, ride: "", flags: 0, points: 0, perks: 0, slain: 0, armor: 0, helmet: 0, vest: 0, lid: 0 }, move: { x, y, z, vx: 0, vz: 0, mode: MODE.GROUND, stance: 0, swim: false, down: false }, inv: inv(), winds: 0, nailed: 0, nextFire: 0, cancelActions() {}, publish() {} }) as unknown as Combatant;
 /** A match without a network, as fast as it can be worked out. */
 function stage(who: Combatant[], goal = 0, seed = 3) {
-  const world = base.fork(), state = new WaveState(), said: string[] = [], gone: number[] = []; let now = 0, bites = 0, won = 0, rests = 0, most = 0;
-  const w = new Waves({ world, rng: makeRng(seed), state, now: () => now, crew: () => who, zombies: { world, rng: makeRng(seed + 1), bite: () => { bites++; }, pound() {}, fell: (q) => gone.push(q.k), spit() {} },
+  const world = base.fork(), clouds: Cloud[] = [], state = new WaveState(), said: string[] = [], gone: number[] = []; let now = 0, bites = 0, won = 0, rests = 0, most = 0;
+  const w = new Waves({ world, rng: makeRng(seed), state, now: () => now, crew: () => who, zombies: { world, rng: makeRng(seed + 1), clouds: () => clouds, bite: () => { bites++; }, pound() {}, fell: (q) => gone.push(q.k), spit() {} },
     openGate: (i) => world.setDoor(i, DOOR.GONE), power() {}, tell: (k) => said.push(k), rest: () => { rests++; }, won: () => { won++; } }, goal);
-  return { world, state, w, said, gone, stat: () => ({ bites, won, rests, most }), now: () => now,
+  return { world, clouds, state, w, said, gone, stat: () => ({ bites, won, rests, most }), now: () => now,
     run(s: number, each?: () => boolean | void) { for (let i = 0; i < s * 30; i++) { now += 1000 / 30; w.tick(now, 1000 / 30); most = Math.max(most, w.dead.all.filter((q) => q.s !== Z.DEAD).length); if (each?.()) return true; } return false; } };
 }
 
@@ -28,6 +29,12 @@ describe("a wave", () => {
     // Only through the windows of the court, since every gate is shut.
     expect([...s.state.boards].every((n, i) => n === BOARDS || site.breaches[i].region === 0)).toBe(true);
     for (const q of s.w.dead.all) if (q.pen < 0 && q.s !== Z.DEAD) expect(areaAt(site, q.x, q.z)).toBe(0);
+  });
+  it("loses somebody in smoke and finds them again once it is gone", () => {
+    const p = person("a", 0, 22), s = stage([p]), near = () => Math.min(99, ...s.w.dead.all.filter((q) => q.pen < 0 && q.s !== Z.RISE && q.s !== Z.DEAD).map((q) => Math.hypot(q.x - p.move.x, q.z - p.move.z)));
+    expect(s.run(60, () => near() < 9)).toBe(true); s.clouds.push({ x: 0, y: p.move.y + 0.9, z: 22, r: 6.2 });
+    s.run(5); const inside = s.w.dead.all.filter((q) => q.pen < 0 && q.s !== Z.DEAD); expect(inside.length).toBeGreaterThan(0); expect(inside.every((q) => !q.target)).toBe(true); expect(s.stat().bites).toBe(0);
+    s.clouds.length = 0; expect(s.run(25, () => s.stat().bites > 0)).toBe(true);
   });
   it("comes to an end when all of them are dead, and the next one is larger", () => {
     const p = person("a", 0, 22), s = stage([p]), sizes: number[] = [];
@@ -69,7 +76,7 @@ describe("points", () => {
   const find = (k: string, what?: string) => site.stations.findIndex((q) => q.k === k && (what === undefined || q.what === what));
   it("buy guns, bullets, machines and the workbench, and never go below nothing", () => {
     const p = person("a", 0, 22), s = stage([p]), smg = find("gun", "smg"); p.state.points = 1200; front(p, smg); s.w.buy(p, smg); expect(p.inv.slots[1]).toBeNull();
-    p.state.points = 2000; s.w.buy(p, smg); expect(p.inv.slots[1]).toMatchObject({ w: "smg" }); expect(p.inv.active).toBe(1); expect(p.state.points).toBe(700); expect(p.inv.ammo.ammo9).toBe(AMMO.ammo9.max);
+    p.state.points = 2000; s.w.buy(p, smg); expect(p.inv.slots[1]).toMatchObject({ w: "smg" }); expect(p.inv.active).toBe(1); expect(p.state.points).toBe(700); expect(p.inv.ammo.ammo9).toBe(AMMO.ammo9.max * 2);
     s.w.buy(p, smg); expect(p.state.points).toBe(700); p.inv.ammo.ammo9 = 0; s.w.buy(p, smg); expect(p.state.points).toBe(50);
     const far = find("gun", "ak"); p.state.points = 9e4; s.w.buy(p, far); expect(p.state.points).toBe(9e4);
     const skin = find("perk", "skin"); front(p, skin); s.w.buy(p, skin); expect(p.state.perks).toBe(0);

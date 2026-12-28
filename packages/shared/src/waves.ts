@@ -1,6 +1,7 @@
 import type { GameMap } from "./map";
 import { MAX_SMOKES, MAX_FRAGS, MAX_MEDKITS } from "./constants";
-import { AMMO, ARMOR_VALUE, WEAPONS, isWeapon, lootLabel, type GunId } from "./weapons";
+import { ARMOR_VALUE, WEAPONS, isWeapon, lootLabel, type GunId } from "./weapons";
+import { carryMax } from "./modes";
 import type { InvMsg } from "./protocol";
 import { Z_KIND_HP, ZK } from "./zombies";
 
@@ -102,7 +103,7 @@ export interface Wallet { points: number; perks: number; power: boolean; inv: In
 /** `why` is set when it cannot be had right now. Only points can be missing: then `poor`. */
 export interface Offer { text: string; price: number; why?: string; poor?: boolean }
 
-const ammoFull = (inv: InvMsg, g: GunId) => { const s = inv.slots.find((q) => q?.w === g), kind = WEAPONS[g].ammo; return !!s && !!kind && s.mag >= WEAPONS[g].mag && inv.ammo[kind] >= AMMO[kind].max; };
+const ammoFull = (inv: InvMsg, g: GunId) => { const s = inv.slots.find((q) => q?.w === g), kind = WEAPONS[g].ammo; return !!s && !!kind && s.mag >= WEAPONS[g].mag && inv.ammo[kind] >= carryMax("waves", inv, kind); };
 /** What a station would do for somebody, with the price. The browser shows it and the server goes by it. */
 export function offerAt(s: Station, i: number, w: Wallet): Offer | null {
   const sell = (text: string, price: number, why?: string): Offer => ({ text, price, ...(why ? { why } : w.points < price ? { poor: true } : {}) });
@@ -138,4 +139,4 @@ export function offerAt(s: Station, i: number, w: Wallet): Offer | null {
   return w.power ? null : sell("Turn on the power", 0);
 }
 /** What the crate gives, the better guns less often. */
-export const CRATE_GUNS: [GunId, number][] = [["rifle", 10], ["scar", 10], ["ak", 10], ["smg", 9], ["pdw", 8], ["shotgun", 9], ["auto12", 7], ["lmg", 7], ["dmr", 8], ["magnum", 6], ["scout", 5], ["sniper", 3]];
+export const CRATE_GUNS: [GunId, number][] = [["rifle", 10], ["scar", 10], ["ak", 10], ["smg", 9], ["pdw", 8], ["shotgun", 9], ["auto12", 7], ["lmg", 3], ["dmr", 8], ["magnum", 6], ["scout", 5], ["sniper", 3]];

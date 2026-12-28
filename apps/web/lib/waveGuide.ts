@@ -4,7 +4,7 @@ import { BOONS, BOON_IDS, BOSS_EVERY, PERKS, PERK_IDS } from "@dropzone/shared";
 export const WAVE_GUIDE: [string, string][] = [
   ["Every hit earns points", "A kill pays more, a headshot 100, the knife 130. Spend them on the guns on the walls. The first ones hang in the court."],
   ["Board up the windows", "Zombies tear the boards off before they climb in. Stand at a window and press F or tap to nail them back on. That pays too."],
-  ["Keep moving", "They always know where you are. Run in circles and let them bunch up behind you."],
+  ["Keep moving", "They always know where you are, except in smoke. Run in circles and let them bunch up behind you."],
   ["Open gates", "Five gates lead out of the court and between the areas. More room, better guns, but more windows as well."],
   ["Turn on the power", "The main switch is in the power house in the east. It is free, and brings back the lamps, the machines and the workbench."],
   ["Find the supply crate", "A beam of light stands over it. It gives any gun for 950 points, and moves after a while."],

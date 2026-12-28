@@ -10,6 +10,7 @@ import { useGame } from "@/stores/game";
 import { mateColor } from "@/lib/mates";
 import { numberOf, setPin } from "@/game/systems/pins";
 import { holderOf, roster } from "@/lib/sides";
+import { placeLabels, type Named } from "@/lib/mapLabels";
 import { SEA, mapImage } from "./mapImage";
 
 /** Middle of the full map in metres, and how far it is zoomed in. */
@@ -79,12 +80,28 @@ export default function MapView({ size, span, follow, look, className = "" }: { 
           else if (q.k === "crate" && Number(q.what) === s.wave.crate) { spot(q.x, q.z, "#ffe08a", r + 1); word("Supply crate", q.x, q.z); }
         }
       }
+      // The big and the special places first, then the rest as far as there is room. The small map only names what is special.
+      const phone = isTouch(), f1 = (follow ? (phone ? 9 : 12) : phone ? 12 : 16) * dpr, f2 = (follow ? f1 / dpr : phone ? 10.5 : 13) * dpr, near = zoom > 1.9 || whole < 1000;
+      const names: Named[] = [];
+      const put = (text: string, p: { x: number; z: number; r: number }, size: number, tone: Named["tone"], must = false) => {
+        const at = { x: px(p.x), y: pz(p.z), r: p.r * k };
+        if (!follow || (at.x > 0 && at.x < S && at.y > 0 && at.y < S)) names.push({ text, ...at, size, tone, must });
+      };
+      for (const p of map.pois) if (p.big && p.name) put(p.name, p, f1, "big", !follow);
+      for (const p of map.sites) if (SPECIAL[p.kind] && (follow || near)) put(SPECIAL[p.kind], p, f2, "site");
       if (!follow) {
-        c.textAlign = "center"; c.font = `600 ${17 * dpr}px ${getComputedStyle(document.body).getPropertyValue("--f-display") || "sans-serif"}`; c.lineWidth = 4 * dpr; c.strokeStyle = "rgba(20,23,15,0.8)"; c.fillStyle = "#f1eee2";
-        for (const p of map.pois) if (p.name) { c.strokeText(p.name, px(p.x), pz(p.z - p.r * 0.72)); c.fillText(p.name, px(p.x), pz(p.z - p.r * 0.72)); }
-        // Closer in, the places worth a detour have names too.
-        if (zoom > 1.9 || whole < 1000) { c.font = `600 ${13 * dpr}px ${getComputedStyle(document.body).getPropertyValue("--f-body") || "sans-serif"}`; c.lineWidth = 3 * dpr; c.fillStyle = "#e6d9a8"; for (const p of map.sites) { const n = SIGHTSEEING[p.kind]; if (n) { c.strokeText(n, px(p.x), pz(p.z + p.r) + 8 * dpr); c.fillText(n, px(p.x), pz(p.z + p.r) + 8 * dpr); } } }
+        for (const p of map.pois) if (!p.big && p.name) put(p.name, p, phone ? f2 : f1 * 0.94, "town");
+        if (near) for (const p of map.sites) if (SIGHTS[p.kind]) put(SIGHTS[p.kind], p, f2, "site");
       }
+      const family = getComputedStyle(document.body).getPropertyValue("--f-display") || "sans-serif", font = (size: number) => { const v = `600 ${size}px ${family}`; if (c.font !== v) c.font = v; };
+      c.textAlign = "center"; c.textBaseline = "middle"; c.lineJoin = "round"; c.strokeStyle = "rgba(20,23,15,0.85)";
+      for (const l of placeLabels(names, (t, size) => { const id = `${size}|${t}`; let w = widths.get(id); if (w === undefined) { font(size); w = c.measureText(t).width; widths.set(id, w); } return w; }, 4 * dpr)) {
+        // On the small map a name stays inside the frame.
+        const tx = follow ? clamp(l.tx, l.w / 2 + 3 * dpr, S - l.w / 2 - 3 * dpr) : l.tx, ty = follow ? clamp(l.ty, l.size, S - l.size) : l.ty;
+        font(l.size); c.lineWidth = l.size * 0.24; c.fillStyle = l.tone === "big" ? "#ffcf5c" : l.tone === "site" ? "#e6d9a8" : "#f1eee2";
+        c.strokeText(l.text, tx, ty); c.fillText(l.text, tx, ty);
+      }
+      c.textBaseline = "alphabetic"; c.lineJoin = "miter";
       // the plane's line, until it is through
       const f = s.flight, now = session.serverNow();
       if (f?.ms && now < f.from + f.ms) {
@@ -136,8 +153,11 @@ export default function MapView({ size, span, follow, look, className = "" }: { 
 function digit(c: CanvasRenderingContext2D, n: number, x: number, y: number, size: number) {
   c.font = `700 ${size}px sans-serif`; c.textAlign = "center"; c.textBaseline = "middle"; c.fillStyle = "#14170f"; c.fillText(String(n), x, y + size * 0.06); c.textBaseline = "alphabetic";
 }
-/** Small places with something to discover, as the map calls them. */
-const SIGHTSEEING: Record<string, string> = { temple: "Old temple", arena: "Amphitheatre", underground: "Bunker", wreck: "Crash site", cave: "Cave", ruins: "Ruins", stones: "Standing stones" };
+/** Small places with something to discover, as the map calls them. They have names closer in; the special ones on the small map too. */
+const SPECIAL: Record<string, string> = { temple: "Old temple", arena: "Amphitheatre", underground: "Bunker", wreck: "Crash site" };
+const SIGHTS: Record<string, string> = { cave: "Cave", ruins: "Ruins", stones: "Standing stones" };
+/** How wide every name is, by size and text. */
+const widths = new Map<string, number>();
 /** Outline of the plane on the map, nose up. */
 const PLANE: [number, number][] = [[0, -1], [0.14, -0.75], [0.16, -0.25], [1, 0.05], [1, 0.25], [0.16, 0.2], [0.12, 0.7], [0.42, 0.9], [0.42, 1.03], [0, 0.95], [-0.42, 1.03], [-0.42, 0.9], [-0.12, 0.7], [-0.16, 0.2], [-1, 0.25], [-1, 0.05], [-0.16, -0.25], [-0.14, -0.75]];
 const CLOSEST = 8;

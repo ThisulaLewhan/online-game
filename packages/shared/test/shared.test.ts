@@ -834,10 +834,10 @@ describe("teams in a royale", () => {
 });
 
 describe("time of day", () => {
-  it("is only for royales on the extra large map", () => {
-    expect(hasNight({ mode: "classic", size: "XL" })).toBe(true);
-    for (const size of ["S", "L"] as const) expect(hasNight({ mode: "classic", size })).toBe(false);
-    expect(hasNight({ mode: "survival", size: "S" })).toBe(false);
+  it("is only for royales, on the extra large map or with zombies", () => {
+    for (const zombies of [true, false]) expect(hasNight({ mode: "classic", size: "XL", zombies })).toBe(true);
+    for (const size of ["S", "L"] as const) { expect(hasNight({ mode: "classic", size, zombies: false })).toBe(false); expect(hasNight({ mode: "classic", size, zombies: true })).toBe(true); }
+    expect(hasNight({ mode: "survival", size: "A", zombies: false })).toBe(false);
   });
   it("runs from 2 PM through one night into a bright morning", () => {
     const a = dayAt(0), c = dayAt(1);
@@ -866,11 +866,13 @@ describe("time of day", () => {
 });
 
 describe("zombies and lamps", () => {
-  it("can only be switched on where there is a night", () => {
+  it("can be switched on in a royale on Military Island in every size", () => {
     const d = defaultSettings("classic"); expect(d.zombies).toBe(false);
     const on = mergeSettings(d, { size: "XL", zombies: true }); expect(on.zombies).toBe(true); expect(hasZombies(on)).toBe(true);
-    expect(mergeSettings(on, { duration: 20 }).zombies).toBe(true); expect(mergeSettings(on, { size: "S" }).zombies).toBe(false); expect(mergeSettings(on, { mode: "tdm" }).zombies).toBe(false);
-    expect(mergeSettings(d, { size: "L", zombies: true }).zombies).toBe(false); expect(mergeSettings(on, { zombies: 1 }).zombies).toBe(true);
+    expect(mergeSettings(on, { duration: 20 }).zombies).toBe(true); for (const size of ["S", "L"]) { const s = mergeSettings(on, { size }); expect(s).toMatchObject({ size, zombies: true }); expect(hasZombies(s)).toBe(true); expect(mergeSettings(mergeSettings(d, { size }), { zombies: true }).zombies).toBe(true); }
+    for (const map of MAP_IDS) expect(mergeSettings(on, { map }).zombies, map).toBe(map === "island");
+    expect(mergeSettings(on, { mode: "tdm" }).zombies).toBe(false);
+    expect(mergeSettings(on, { zombies: 1 }).zombies).toBe(true);
   });
   it("travel in ten bytes each without losing their place", () => {
     const list = [{ id: 7, x: -812.34, y: 41.2, z: 903.7, yaw: 1.2, s: Z.RUN, k: 3 }, { id: 60001, x: 0, y: -0.4, z: 1400, yaw: 6.1, s: Z.DEAD, k: 0 }], b = packZombies(1234567.5, list), out = unpackZombies(b);

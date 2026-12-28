@@ -29,7 +29,9 @@ const TOKEN_KEY = "dropzone-session";
 
 /** The parts of the synced state the client reads. Mirrors apps/server/src/schemas/state.ts. */
 export interface NetPlayer {
-  id: string; name: string; slot: number; woman: boolean; look: number; ready: boolean; loaded: boolean; connected: boolean; inMatch: boolean; alive: boolean;
+  id: string; name: string; slot: number; woman: boolean; look: number; ready: boolean; loaded: boolean; connected: boolean; inMatch: boolean; /** in the lobby while the match goes on */ out: boolean; alive: boolean;
+  /** whom this player jumps from the plane with (their own id when they lead, "" alone), and whether that one flies for them now */
+  lead: string; tow: boolean;
   x: number; y: number; z: number; yaw: number; pitch: number; hp: number; armor: number; helmet: number; weapon: string; flags: number; kills: number;
   deaths: number; score: number; team: number; backAt: number; safe: boolean;
   /** worn vest and helmet: 0 none, 1 light, 2 heavy */
@@ -38,6 +40,8 @@ export interface NetPlayer {
   ride: string; seat: number;
   /** when the revive under way is done, 0 without one */
   help: number;
+  /** zombie nights: 2 while a zombie is on to them, 1 while they only search */
+  hunt: number;
   /** zombie waves: points to spend, the dead put down, and machines used (see PERKS) */
   points: number; slain: number; perks: number;
   /** thrown thing or flare gun in hand instead of the weapon, or "", and whether the arm is back */
@@ -100,12 +104,11 @@ export interface NetEvents {
   reset(): void;
 }
 
-const ERRORS: Record<JoinErrorCode | "OUTDATED" | "LATE", string> = {
-  INVALID: `Room codes are ${CODE_LENGTH} letters and numbers. Check it and try again.`,
+const ERRORS: Record<JoinErrorCode | "OUTDATED", string> = {
+  INVALID: `Room codes are ${CODE_LENGTH} letters. Check it and try again.`,
   NOT_FOUND: "No room has that code. It may have closed when everyone left.",
   FULL: "That room already has ten players.",
-  STARTED: "That match has already started. Ask your friends to invite you to the next one.",
-  LATE: "That match went on without you. A royale can only be rejoined during its first 5 minutes.",
+  STARTED: "That match has already started. Try again in a moment.",
   OUTDATED: "The game server is running a different version from this page. Reload; if that does not help, the server still has to be updated.",
   UNREACHABLE: "Can't reach the game server. It may be waking up, so try again in half a minute.",
 };
@@ -128,6 +131,10 @@ class Net {
 
   get state(): NetState | null { return this.room ? (this.room.state as unknown as NetState) : null; }
   get id() { return this.room?.sessionId ?? ""; }
+  /** The room plays, but this player is not part of it now: they are in its lobby. */
+  get waiting() { const s = this.state, me = s?.players?.get(this.id); return !!s && !!me && s.phase !== "lobby" && (!me.inMatch || me.out); }
+  /** What goes on for this player. The room itself can be further. */
+  get phase(): LobbyInfo["phase"] { return this.waiting ? "lobby" : this.state?.phase ?? "lobby"; }
   get isHost() { return !!this.room && this.state?.hostId === this.id; }
   /**
    * What cannot be sent now is dropped. The library would keep it and send it after a reconnect, and old inputs with their high
@@ -164,22 +171,21 @@ class Net {
       if (res.status === 404) throw new Refusal("NOT_FOUND");
       if (!res.ok) throw new Refusal("UNREACHABLE");
       const info = (await res.json()) as RoomInfo;
-      // A match that is running only takes back the people who are part of it.
+      // Whoever is part of the running match goes back into it. Everybody else comes to the lobby of the room.
       if (info.started && mine && info.back !== null) seat.now = mine;
-      else if (info.started) throw new Refusal(mine && info.mode === "classic" ? "LATE" : "STARTED");
       else if (info.players >= info.max) throw new Refusal("FULL");
-      return (await this.client()).joinById(code, { ...who(), seat: seat.now });
+      return (await this.client()).joinById(code, { ...who(), seat: seat.now, old: mine });
     }, () => seat.now);
   }
 
-  /** The running match this player left or lost, if they can still get back into it. */
-  async comeback(): Promise<{ code: string; mode: GameModeId; until: number } | null> {
+  /** The room this player left or lost, as long as it is open, and whether they can get back into its match. */
+  async comeback(): Promise<{ code: string; mode: GameModeId; match: boolean; until: number; players: number } | null> {
     const held = savedSeat();
     if (!held) return null;
     const res = await askRoom(held.code, held.seat);
     const info = res.ok ? ((await res.json()) as RoomInfo) : null;
-    if (!info || info.back === null) { if (info || res.status === 404) dropSeat(); return null; }
-    return { code: held.code, mode: info.mode, until: info.back && Date.now() + info.back };
+    if (!info) { if (res.status === 404) dropSeat(); return null; }
+    return { code: held.code, mode: info.mode, match: info.back !== null, until: info.back ? Date.now() + info.back : 0, players: info.players };
   }
 
   /** After a page refresh, slip back into the seat the server is holding. */
@@ -198,9 +204,12 @@ class Net {
     }
   }
 
+  /** Out of the match, into the lobby of the same room. */
+  toLobby() { this.send("out"); }
+
+  /** Out of the room. The menu keeps the way back into it for as long as it is open. */
   async leave() {
-    const r = this.room, phase = this.state?.phase;
-    if (phase !== "playing" && phase !== "countdown") dropSeat();
+    const r = this.room;
     this.clear();
     useGame.getState().set({ screen: "menu", lobby: null, result: null, dead: null, paused: false, mapOpen: false, kitOpen: false, error: null });
     await r?.leave().catch(() => {});
@@ -236,11 +245,12 @@ class Net {
     window.history.replaceState(null, "", `/join/${room.roomId}`);
     const save = () => sessionStorage.setItem(TOKEN_KEY, room.reconnectionToken);
     save();
-    const ev = () => this.events;
+    // What happens in a match does not concern somebody in the lobby.
+    const ev = () => (this.waiting ? null : this.events);
     room.reconnection.minUptime = 1000;
     room.reconnection.maxRetries = 15;
     room.reconnection.maxDelay = 4000;
-    room.onStateChange(() => { this.heard = performance.now(); this.syncLobby(); if (this.state) ev()?.state(this.state); });
+    room.onStateChange(() => { this.heard = performance.now(); this.syncLobby(); if (this.state) this.events?.state(this.state); });
     room.onMessage("ack", (m: AckMsg) => ev()?.ack(m));
     room.onMessage("inv", (m: InvMsg) => ev()?.inv(m));
     room.onMessage("shot", (m: ShotMsg) => ev()?.shot(m));
@@ -262,7 +272,7 @@ class Net {
     room.onMessage("notice", (t: string) => useGame.getState().toast(t, "bad"));
     room.onMessage("pong", (t: number) => { this.heard = performance.now(); this.ping = Math.round(performance.now() - t); });
     room.onDrop(() => useGame.getState().set({ link: "dropped" }));
-    room.onReconnect(() => { room.reconnection.enqueuedMessages = []; this.heard = performance.now(); save(); ev()?.reset(); useGame.getState().set({ link: "ok" }); });
+    room.onReconnect(() => { room.reconnection.enqueuedMessages = []; this.heard = performance.now(); save(); this.events?.reset(); useGame.getState().set({ link: "ok" }); });
     room.onLeave((code) => {
       if (this.room !== room) return;
       this.clear();
@@ -301,9 +311,10 @@ class Net {
   private syncLobby() {
     const s = this.state;
     if (!s?.players) return;
-    const players = [...s.players.values()].map(({ id, name, slot, woman, look, ready, connected, loaded, team }) => ({ id, name, slot, woman, look, ready, connected, loaded, team }));
+    const players = [...s.players.values()].map(({ id, name, slot, woman, look, ready, connected, loaded, team, inMatch, out }) => ({ id, name, slot, woman, look, ready, connected, loaded, team, playing: s.phase !== "lobby" && inMatch && !out }));
+    const me = s.players.get(this.id), running = s.phase !== "lobby";
     const { map, size, mode, duration, target, squad, zombies } = s;
-    const lobby: LobbyInfo = { code: s.code, phase: s.phase, map, size, mode, duration, target, squad, zombies, hostId: s.hostId, players };
+    const lobby: LobbyInfo = { code: s.code, phase: this.phase, running, back: running && !!me?.inMatch && me.out && s.phase !== "ended", map, size, mode, duration, target, squad, zombies, hostId: s.hostId, players };
     const k = JSON.stringify(lobby);
     if (k === this.lobbyKey) return;
     this.lobbyKey = k;

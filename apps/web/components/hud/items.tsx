@@ -1,4 +1,4 @@
-import { AMMO, ARMOR_VALUE, BOOMS, CAN_FUEL, FLARE_BURN_MS, HEAL_AMOUNT, HEAL_MS, MAX_CANS, MAX_FLARES, MAX_FRAGS, MAX_MEDKITS, MAX_SMOKES, MAX_STONES, SMOKE_MS, WEAPONS, carryMax, isAmmo, isHelmet, isRare, isWeapon, lootLabel, shown, type InvMsg } from "@dropzone/shared";
+import { AMMO, ARMOR_VALUE, BOOMS, CAN_FUEL, FLARE_BURN_MS, HEAL_AMOUNT, HEAL_MS, MAX_CANS, MAX_FLARES, MAX_FRAGS, MAX_MEDKITS, MAX_SMOKES, MAX_STONES, SMOKE_MS, WEAPONS, carryMax, hasZombies, isAmmo, isHelmet, isRare, isWeapon, lootLabel, shown, type InvMsg } from "@dropzone/shared";
 import { useGame } from "@/stores/game";
 
 /** Pictures of the real in-game models, made by scripts/render-previews.mjs. */
@@ -8,7 +8,7 @@ export function ItemImage({ kind, className = "" }: { kind: string; className?: 
 }
 
 /** What someone needs to decide whether to take an item. */
-export function itemInfo(kind: string, n: number, inv: InvMsg | null, worn: { armor: number; helmet: number; suit: boolean }, mode: string): { facts: string; note: string } {
+export function itemInfo(kind: string, n: number, inv: InvMsg | null, worn: { armor: number; helmet: number; suit: boolean }, mode: string, horde = false): { facts: string; note: string } {
   if (isWeapon(kind)) {
     const w = WEAPONS[kind], loaded = n > w.mag ? `${w.mag}/${w.mag} loaded, ${n - w.mag} more with it` : `${n}/${w.mag} loaded`, full = inv && inv.slots[0] && inv.slots[1], old = inv?.slots[inv.active];
     const dmg = w.pellets > 1 ? `${w.pellets} x ${shown(w.damage)}` : String(shown(w.damage));
@@ -19,7 +19,7 @@ export function itemInfo(kind: string, n: number, inv: InvMsg | null, worn: { ar
   }
   if (isAmmo(kind)) {
     const users = Object.values(WEAPONS).filter((w) => w.ammo === kind), mine = inv?.slots.find((s) => s && WEAPONS[s.w].ammo === kind);
-    return { facts: `${n} rounds. You carry ${inv?.ammo[kind] ?? 0} of ${inv ? carryMax(mode, inv, kind) : AMMO[kind].max}`, note: mine ? `Fits your ${WEAPONS[mine.w].name}` : `Fits ${users.slice(0, 2).map((w) => w.name).join(" and ")}` };
+    return { facts: `${n} rounds. You carry ${inv?.ammo[kind] ?? 0} of ${inv ? carryMax(mode, inv, kind, horde) : AMMO[kind].max}`, note: mine ? `Fits your ${WEAPONS[mine.w].name}` : `Fits ${users.slice(0, 2).map((w) => w.name).join(" and ")}` };
   }
   if (kind === "medkit") return { facts: `Restores ${shown(HEAL_AMOUNT)} health in ${HEAL_MS / 1000} seconds`, note: `You carry ${inv?.medkits ?? 0} of ${MAX_MEDKITS}` };
   if (kind === "frag") return { facts: `Up to ${shown(BOOMS.frag.dmg)} damage within ${BOOMS.frag.r} m`, note: `You carry ${inv?.frags ?? 0} of ${MAX_FRAGS}` };
@@ -33,17 +33,17 @@ export function itemInfo(kind: string, n: number, inv: InvMsg | null, worn: { ar
 }
 
 export function PickupCard({ touch }: { touch?: boolean }) {
-  const loot = useGame((s) => s.hud.loot), mode = useGame((s) => s.hud.mode), inv = useGame((s) => s.inv), armor = useGame((s) => s.hud.armor), helmet = useGame((s) => s.hud.helmet), suit = useGame((s) => s.hud.suit);
+  const loot = useGame((s) => s.hud.loot), mode = useGame((s) => s.hud.mode), inv = useGame((s) => s.inv), armor = useGame((s) => s.hud.armor), helmet = useGame((s) => s.hud.helmet), suit = useGame((s) => s.hud.suit), horde = useGame((s) => !!s.lobby && hasZombies(s.lobby));
   if (!loot) return null;
-  const { facts, note } = itemInfo(loot.kind, loot.n, inv, { armor, helmet, suit }, mode);
+  const { facts, note } = itemInfo(loot.kind, loot.n, inv, { armor, helmet, suit }, mode, horde);
   return (
     <>
       {!touch && <kbd className="flex w-10 shrink-0 items-center justify-center self-stretch bg-bone text-2xl font-bold text-ink [text-shadow:none]">E</kbd>}
-      <ItemImage kind={loot.kind} className={touch ? "h-[78%] w-14 shrink-0" : "h-16 w-28 shrink-0"} />
+      <ItemImage kind={loot.kind} className={touch ? "h-[74%] w-11 shrink-0" : "h-16 w-28 shrink-0"} />
       <span className="min-w-0 flex-1 text-left">
-        <span className={`block font-semibold leading-tight ${isRare(loot.kind) ? "text-ember" : ""} ${touch ? "truncate text-base" : "text-xl"}`} data-testid="loot-name">{touch && "Take "}{lootLabel(loot.kind)}{isAmmo(loot.kind) && ` x${loot.n}`}</span>
+        <span className={`block font-semibold leading-tight ${isRare(loot.kind) ? "text-ember" : ""} ${touch ? "truncate text-sm" : "text-xl"}`} data-testid="loot-name">{lootLabel(loot.kind)}{isAmmo(loot.kind) && ` x${loot.n}`}</span>
         {!touch && <span className="block text-base leading-snug">{facts}</span>}
-        <span className={`block leading-snug ${touch ? "truncate text-sm" : "text-base text-ash"}`}>{note}</span>
+        <span className={`block leading-snug ${touch ? "truncate text-xs" : "text-base text-ash"}`}>{note}</span>
       </span>
     </>
   );

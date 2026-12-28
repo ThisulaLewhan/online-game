@@ -6,7 +6,7 @@ import { useSettings } from "@/stores/settings";
 /** Radians per CSS pixel dragged. A swipe across half a phone turns roughly a third of a circle. */
 const TOUCH_LOOK = 0.0062;
 
-export type Action = "reload" | "slot0" | "slot1" | "pickup" | "heal" | "next" | "prev" | "sightUp" | "sightDown" | "sight" | "swap" | "use" | "also" | "seat" | "jump" | "lamp" | "hand" | `drop:${DropWhat}`;
+export type Action = "reload" | "slot0" | "slot1" | "pickup" | "heal" | "next" | "prev" | "sightUp" | "sightDown" | "sight" | "swap" | "use" | "also" | "seat" | "jump" | "lead" | "lamp" | "hand" | `drop:${DropWhat}`;
 /** Rows of the bag, in the order it lists them. The number keys drop them while it is open. */
 export const BAG: DropWhat[] = ["slot0", "slot1", "vest", "helmet", "medkit", "frag", "smoke", "fuelcan", "ghillie", "ammo556", "ammo762", "ammo9", "ammo50", "shells", "flare", "stone"];
 /** The key that drops each line of the bag: the whole number row, then the three keys behind P. A kind of thing always keeps its key. */
@@ -97,6 +97,8 @@ class Input {
         if (!e.repeat) { this.keys.add(e.code); if (e.code === "Space") this.pressJump(); }
         return;
       }
+      // The key map opens at any moment of a match, with the mouse free as well.
+      if (e.code === "KeyK" && !e.repeat && !(e.target instanceof HTMLInputElement)) { const s = useSettings.getState(); s.set({ keyHints: !s.keyHints }); return; }
       if (!this.locked) return;
       if (this.loose) { if (e.code === "Escape") { this.locked = false; this.settle(false); this.release(); useGame.getState().set({ paused: true }); return; } if (e.code !== "KeyM" && e.code !== "KeyL") this.grab(); }
       if (e.code === "Tab" || e.code === "Space" || e.altKey) e.preventDefault();
@@ -107,7 +109,7 @@ class Input {
       const g = useGame.getState(), row = g.bag ? BAG_KEYS.findIndex(([code]) => code === e.code) : -1;
       if (row >= 0) { e.preventDefault(); this.onAction?.(`drop:${BAG[row]}`); return; }
       if (a) this.onAction?.(a);
-      if (e.code === "KeyK") { const s = useSettings.getState(); s.set({ keyHints: !s.keyHints }); }
+      if (e.code === "KeyF") this.onAction?.("lead");
       if (e.code === "KeyI") g.set({ bag: !g.bag });
       if (e.code === "KeyC") this.toggle(1);
       if (e.code === "KeyZ") this.toggle(2);

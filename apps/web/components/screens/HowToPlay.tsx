@@ -24,7 +24,7 @@ export default function HowToPlay() {
       <h2 className="mb-2 font-display text-2xl font-bold uppercase">Zombie waves</h2>
       <dl className="mb-8 text-lg leading-snug">{WAVE_GUIDE.map(([what, why]) => <div key={what} className="grid gap-x-6 border-b border-steel py-2 sm:grid-cols-[14rem_1fr]"><dt className="font-display font-semibold">{what}</dt><dd className="text-ash">{why}</dd></div>)}</dl>
       <h2 className="mb-2 font-display text-2xl font-bold uppercase">Surviving a zombie night</h2>
-      <p className="text-lg leading-snug text-ash">{ZOMBIE_HOURS} on the extra large island, if the host switches them on.</p>
+      <p className="text-lg leading-snug text-ash">{ZOMBIE_HOURS} on Military Island in any size, if the host switches them on.</p>
       <ZombieKinds />
       <dl className="mb-8 text-lg leading-snug">{ZOMBIE_GUIDE.map(([what, why]) => <div key={what} className="grid gap-x-6 border-b border-steel py-2 sm:grid-cols-[14rem_1fr]"><dt className="font-display font-semibold">{what}</dt><dd className="text-ash">{why}</dd></div>)}</dl>
       <h2 className="mb-3 font-display text-2xl font-bold uppercase">Battle royale and controls</h2>

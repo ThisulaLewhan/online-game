@@ -32,9 +32,9 @@ function Corner({ label, onClick, children }: { label: string; onClick: () => vo
 export default function LobbyView({ lobby, me, status, start }: { lobby: LobbyState; me: string | null; status: string; /** the one big button */ start: ReactNode }) {
   const go = useGame((s) => s.go), [picking, setPicking] = useState(false), [copied, setCopied] = useState<"code" | "link" | null>(null), [asked, setAsked] = useState<string | null>(null);
   const [full, toggleFull] = useFullscreen(), canFull = useCanFullscreen(), touch = useTouch();
-  const host = lobby.hostId === me, teams = rulesOf(lobby).teams, open = MAX_PLAYERS - lobby.players.length, many = lobby.players.length > 5, url = `${window.location.origin}/join/${lobby.code}`;
+  const host = lobby.hostId === me, edit = host && !lobby.running, teams = rulesOf(lobby).teams, open = MAX_PLAYERS - lobby.players.length, many = lobby.players.length > 5, url = `${window.location.origin}/join/${lobby.code}`;
   const mine = lobby.players.find((p) => p.id === me);
-  const other = mine && teams ? nextTeam(rulesOf(lobby), lobby.players.map((p) => p.team), mine.team) : null;
+  const other = mine && teams && !lobby.running ? nextTeam(rulesOf(lobby), lobby.players.map((p) => p.team), mine.team) : null;
   const copy = async (what: "code" | "link") => {
     const text = what === "code" ? lobby.code : url;
     try { await navigator.clipboard.writeText(text); } catch { window.prompt("Copy this:", text); }
@@ -60,7 +60,7 @@ export default function LobbyView({ lobby, me, status, start }: { lobby: LobbySt
 
       <div className="flex items-end gap-3 pb-[calc(var(--sb)+10px)] pl-[calc(var(--sl)+12px)] pr-[calc(var(--sr)+12px)] tall:flex-col-reverse tall:items-stretch tall:bg-ink/85 tall:pt-3 desk:gap-5 desk:p-6">
         <section className="w-[18rem] shrink-0 desk:w-[22rem] lg:w-[21rem] tall:w-full desk:lg:w-[25rem]" aria-label="Match">
-          <MatchCard s={lobby} canEdit={host} onClick={() => setPicking(true)} />
+          <MatchCard s={lobby} canEdit={edit} onClick={() => setPicking(true)} />
           <div className={`flex items-stretch bg-ink/75 text-sm desk:text-base ${other !== null ? "h-11" : "h-7 desk:h-9"}`}>
             <p className="flex min-w-0 flex-1 items-center px-3 leading-tight tabular-nums" data-testid="ready-count">{status}</p>
             {other !== null && <button type="button" onClick={() => net.send("team", other)} className="flex items-center gap-2 border-x border-line bg-steel px-3 font-display text-base font-semibold hover:bg-line active:bg-line desk:text-lg"><i className="size-3" style={{ background: TEAM_COLORS[other] }} />Join {TEAM_NAMES[other]}</button>}
@@ -68,7 +68,7 @@ export default function LobbyView({ lobby, me, status, start }: { lobby: LobbySt
           {start}
         </section>
         <ul className={`min-w-0 flex-1 items-end justify-center gap-1.5 ${many ? "grid grid-cols-5 desk:min-[1024px]:[&>li]:max-w-none" : "flex"} max-[740px]:grid max-[740px]:grid-cols-3 desk:max-lg:grid desk:max-lg:grid-cols-3 tall:grid tall:grid-cols-3 tall:items-stretch`} aria-label="Players">
-          {inRows(lineup(lobby.players, me)).map(({ p }) => <Slot key={p.id} p={p} me={p.id === me} isHost={p.id === lobby.hostId} color={teams ? TEAM_COLORS[p.team] : SLOT_COLORS[p.slot]} canKick={host && p.id !== me} asked={asked === p.id} onAsk={(on) => setAsked(on ? p.id : null)} />)}
+          {inRows(lineup(lobby.players, me)).map(({ p }) => <Slot key={p.id} p={p} me={p.id === me} isHost={p.id === lobby.hostId} color={teams ? TEAM_COLORS[p.team] : SLOT_COLORS[p.slot]} canKick={edit && p.id !== me} running={lobby.running} asked={asked === p.id} onAsk={(on) => setAsked(on ? p.id : null)} />)}
           {open > 0 && (
             <li className="min-w-0 max-w-32 flex-1 max-[740px]:max-w-none tall:max-w-none desk:min-[741px]:max-w-44">
               <button type="button" onClick={invite} data-testid="invite" className="flex h-14 w-full items-center justify-center gap-2 border-2 border-dashed border-ash bg-ink/75 px-1 hover:bg-steel active:bg-steel desk:h-16">
@@ -79,7 +79,7 @@ export default function LobbyView({ lobby, me, status, start }: { lobby: LobbySt
           )}
         </ul>
       </div>
-      {picking && <MatchPicker value={lobby} canEdit={host} onDone={(s) => net.send("settings", { mode: s.mode, map: s.map, size: s.size, duration: s.duration, target: s.target, squad: s.squad, zombies: s.zombies })} onClose={() => setPicking(false)} />}
+      {picking && <MatchPicker value={lobby} canEdit={edit} onDone={(s) => net.send("settings", { mode: s.mode, map: s.map, size: s.size, duration: s.duration, target: s.target, squad: s.squad, zombies: s.zombies })} onClose={() => setPicking(false)} />}
     </div>
   );
 }
@@ -105,8 +105,8 @@ function Looks({ p }: { p: Member }) {
   );
 }
 
-function Slot({ p, me, isHost, color, canKick, asked, onAsk }: { p: Member; me: boolean; isHost: boolean; color: string; canKick: boolean; asked: boolean; onAsk: (on: boolean) => void }) {
-  const [text, tone] = !p.connected ? ["Reconnecting", "text-blood"] : !p.loaded ? ["Loading", "text-ash"] : isHost ? ["Host", "text-ember"] : p.ready ? ["Ready", "text-olive"] : ["Not ready", "text-ash"];
+function Slot({ p, me, isHost, color, canKick, running, asked, onAsk }: { p: Member; me: boolean; isHost: boolean; color: string; canKick: boolean; running: boolean; asked: boolean; onAsk: (on: boolean) => void }) {
+  const [text, tone] = !p.connected ? ["Reconnecting", "text-blood"] : running ? (p.playing ? ["In the match", "text-ember"] : ["In the lobby", "text-ash"]) : !p.loaded ? ["Loading", "text-ash"] : isHost ? ["Host", "text-ember"] : p.ready ? ["Ready", "text-olive"] : ["Not ready", "text-ash"];
   const face = (
     <>
       <span className="flex items-center gap-1"><b className="min-w-0 flex-1 truncate font-display text-lg font-bold leading-tight desk:text-xl desk:leading-tight">{p.name}</b>

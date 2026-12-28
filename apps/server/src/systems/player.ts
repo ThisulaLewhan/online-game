@@ -65,7 +65,9 @@ export class Combatant {
   bumped = 0;
   /** what only this player's own browser knows; whoever brings it gets this player back */
   seat = "";
-  /** left the match for now: nobody is connected and no connection is waited for */
+  /** place beside the leader of a jump, in metres on the map */
+  beside: [number, number] = [0, 0];
+  /** left the match for now: they are in the lobby, or gone and no connection is waited for */
   away = false;
   /** ends the wait for a dropped connection */
   letGo: (() => void) | null = null;
@@ -101,7 +103,7 @@ export class Combatant {
     this.windAt = this.nailed = this.state.perks = 0;
     this.invDirty = true;
     const s = this.state;
-    s.yaw = yaw; s.pitch = 0; s.hp = MAX_HP; s.armor = s.helmet = s.vest = s.lid = 0; s.suit = false; s.ride = ""; s.seat = 0; s.help = 0; s.backAt = 0; s.safe = false; s.alive = true; s.inMatch = true; s.weapon = "fists";
+    s.yaw = yaw; s.pitch = 0; s.hp = MAX_HP; s.armor = s.helmet = s.vest = s.lid = 0; s.suit = false; s.ride = ""; s.seat = 0; s.tow = false; s.help = s.hunt = 0; s.backAt = 0; s.safe = false; s.alive = true; s.inMatch = true; s.weapon = "fists";
     this.publish();
   }
 
@@ -121,7 +123,7 @@ export class Combatant {
    * would fall behind the players for good.
    */
   simulate(world: World, ms: number, ride: Vehicle | null = null) {
-    const step = (yaw: number) => { if (!ride) world.step(this.move, this.buttons, yaw); else if (this.state.seat === 0) { ride.step(world, this.buttons); crash = Math.max(crash, ride.drive.hit); } };
+    const step = (yaw: number) => { if (this.state.tow) return; if (!ride) world.step(this.move, this.buttons, yaw); else if (this.state.seat === 0) { ride.step(world, this.buttons); crash = Math.max(crash, ride.drive.hit); } };
     let crash = 0;
     this.budget = Math.min(this.budget + (ms * STEP_HZ * (this.queue.length > BACKLOG ? CATCH_UP : 1)) / 1000, MAX_BUDGET);
     if (!this.queue.length) {

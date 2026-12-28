@@ -1,5 +1,5 @@
 import {
-  AMMO, ARMOR_VALUE, BOARDS, BOARDS_PAID, BOON_IDS, BOON_LASTS_MS, BOON_LIES_MS, BOON_REACH, BOONS_A_WAVE, BOSS_BREAK_S, BREAK_S, CRATE_GUNS, CRATE_HOLD_MS, CRATE_ROLL_MS, CRATE_USES, DOOR, FIRST_BREAK_S, FURY_MS, Flow,
+  ARMOR_VALUE, BOARDS, BOARDS_PAID, BOON_IDS, BOON_LASTS_MS, BOON_LIES_MS, BOON_REACH, BOONS_A_WAVE, BOSS_BREAK_S, BREAK_S, carryMax, CRATE_GUNS, CRATE_HOLD_MS, CRATE_ROLL_MS, CRATE_USES, DOOR, FIRST_BREAK_S, FURY_MS, Flow,
   MAX_FRAGS, MAX_MEDKITS, MAX_SMOKES, PAY, PERKS, SCREAM_MS, SPIT_FAR, STATION_REACH, TEAR_MS, TUNED, WEAPONS, Z, ZK, atStation, bossHp, hasPerk, isBossWave, isWeapon, offerAt, openAreas, sees, waveBite, waveCrowd, waveHp, waveKind, waveRunners, waveSize, wrapAngle,
   type BoonId, type GunId, type PerkId, type Rng, type Wallet, type WaveSite, type World,
 } from "@dropzone/shared";
@@ -10,7 +10,7 @@ import { GATHER, SPIT_MS, SPIT_NEAR, Zombies, type Hunt, type Zombie, type Zombi
 /** One in so many of the dead leaves something behind. */
 const LUCK = 1 / 34;
 /** Metres a second: those that shuffle, those that run, how much faster with the waves, and the warden. */
-const SHUFFLE = 1.5, RUNNER = 3.7, WARDEN = 2.5;
+const SHUFFLE = 1.25, RUNNER = 2.95, WARDEN = 2.1;
 /** They come out of soft ground this far from everybody, and one in so many does. */
 const GRAVE_FROM = 7, FROM_GRAVE = 0.22;
 /** Held up for so long without getting to anybody, one comes in again somewhere else. */
@@ -58,7 +58,10 @@ export class Waves implements Hunt {
   tick(now: number, ms: number) {
     const { state: s } = this.host, crew = this.host.crew(), up = crew.filter((c) => c.state.alive && !c.move.down);
     if (s.at && now >= s.at && up.length) this.start(now, crew.length);
-    if (now >= this.aimed) { this.aimed = now + 260; this.people = up; this.flow.aim(up.map((c) => c.move)); }
+    if (now >= this.aimed) { this.aimed = now + 260; 
+      // Nobody finds the way to somebody in smoke. With everybody in there, the way leads to where they were.
+      const seen = up.filter((c) => !this.dead.inSmoke(c)); if (seen.length || !up.length) { this.people = seen; this.flow.aim(seen.map((c) => c.move)); }
+    }
     if (!s.at) this.feed(now, crew.length, up);
     this.dead.tick(now, ms, false, false, crew);
     if (!s.at) {
@@ -103,7 +106,7 @@ export class Waves implements Hunt {
       q = this.dead.rise(b.x - b.nx * out + b.nz * side, b.z - b.nz * out + b.nx * side, now, undefined, false, k); q.pen = i;
     }
     const runs = rng.next() < waveRunners(s.n);
-    q.y = q.pen < 0 ? q.y : world.map.height(q.x, q.z); q.hp = hp; q.rush = (runs ? RUNNER + Math.min(0.55, s.n * 0.022) : SHUFFLE + Math.min(1.1, s.n * 0.12)) * (k === ZK.CLIMBER ? 1.12 : 1) * q.pace;
+    q.y = q.pen < 0 ? q.y : world.map.height(q.x, q.z); q.hp = hp; q.rush = (runs ? RUNNER + Math.min(0.45, s.n * 0.018) : SHUFFLE + Math.min(0.9, s.n * 0.1)) * (k === ZK.CLIMBER ? 1.12 : 1) * q.pace;
     q.next = now + 2500 + rng.next() * 3000;
     return true;
   }
@@ -125,13 +128,14 @@ export class Waves implements Hunt {
 
   // --- how the dead move -------------------------------------------------------------------------------------------
   think(q: Zombie, now: number, people: Combatant[]) {
-    const { world, rng } = this.host, up = people.filter((c) => !c.move.down); q.door = -1;
+    const { world, rng } = this.host, on = people.filter((c) => !c.move.down), up = on.filter((c) => !this.dead.fogged(q, c)); q.door = -1;
     const near = (list: Combatant[]) => list.reduce<Combatant | null>((a, c) => (!a || Math.hypot(c.move.x - q.x, c.move.z - q.z) < Math.hypot(a.move.x - q.x, a.move.z - q.z) ? c : a), null);
-    if (q.pen >= 0) { q.target = near(up); this.window(q, now); return; }
+    if (q.pen >= 0) { q.target = near(on); this.window(q, now); return; }
     const who = this.flow.whom(q.x, q.z), lead = who >= 0 ? this.people[who] : null, c = lead && up.includes(lead) ? lead : near(up);
     q.target = c; q.seen = now; q.way = null;
     if (!c) {
-      // Nobody is on their feet: they shuffle about until somebody is.
+      // Nobody is on their feet, or smoke hides them: they shuffle about until somebody is seen.
+      this.seen.delete(q);
       q.s = Z.WALK; q.speed = rng.next() < 0.5 ? 0 : 0.9; if (rng.next() < 0.3) { const a = rng.next() * 6.3; q.wx = q.x + Math.cos(a) * 4; q.wz = q.z + Math.sin(a) * 4; }
       return;
     }
@@ -238,7 +242,7 @@ export class Waves implements Hunt {
   }
 
   // --- the shop ----------------------------------------------------------------------------------------------------
-  private fill(c: Combatant, g: GunId) { const s = c.inv.slots.find((q) => q?.w === g), w = WEAPONS[g]; if (!s || !w.ammo) return; s.mag = w.mag; c.inv.ammo[w.ammo] = AMMO[w.ammo].max; c.invDirty = true; }
+  private fill(c: Combatant, g: GunId) { const s = c.inv.slots.find((q) => q?.w === g), w = WEAPONS[g]; if (!s || !w.ammo) return; s.mag = w.mag; c.inv.ammo[w.ammo] = carryMax("waves", c.inv, w.ammo); c.invDirty = true; }
   private hand(c: Combatant, g: GunId) {
     const inv = c.inv, free = inv.slots.findIndex((q) => !q), at = (free >= 0 ? free : inv.active) as 0 | 1;
     c.cancelActions(); inv.slots[at] = { w: g, mag: WEAPONS[g].mag }; inv.active = at; this.fill(c, g);

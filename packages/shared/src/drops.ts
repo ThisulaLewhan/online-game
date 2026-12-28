@@ -24,8 +24,10 @@ export const SIREN_ON_MS = 20000, SIREN_OFF_MS = 30000;
 export const sirenOn = (d: Pick<AirDrop, "land" | "lit">, now: number) => now >= d.land && now < d.lit && (now - d.land) % (SIREN_ON_MS + SIREN_OFF_MS) < SIREN_ON_MS;
 const PLANE_SPEED = 42;
 
-/** Shares of the zone's whole schedule at which crates come: not at the start, and never when the zone is almost closed. */
-export function planDrops(rng: Rng, size: MapSize): number[] {
+/** Shares of the zone's whole schedule at which crates come: not at the start, and never when the zone is almost closed.
+ * With zombies about only one comes, and it is down before dark. The crate with the light at midnight takes the place of the second. */
+export function planDrops(rng: Rng, size: MapSize, zombies = false): number[] {
+  if (zombies) return [rng.range(0.17, 0.23)];
   const first = rng.range(0.2, 0.3);
   return size !== "S" || rng.chance(0.5) ? [first, rng.range(0.42, 0.52)] : [first + 0.1];
 }

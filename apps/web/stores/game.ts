@@ -5,8 +5,12 @@ import type { GameModeId, ThrowKind, UseKind, VehicleKind, InvMsg, KillMsg, MapI
 
 export type Screen = "menu" | "create" | "join" | "howto" | "settings" | "lobby" | "game";
 
-export interface LobbyPlayer { id: string; name: string; slot: number; woman: boolean; look: number; ready: boolean; connected: boolean; loaded: boolean; team: number }
-export interface LobbyInfo extends MatchSettings { code: string; phase: Phase; hostId: string; players: LobbyPlayer[] }
+export interface LobbyPlayer { id: string; name: string; slot: number; woman: boolean; look: number; ready: boolean; connected: boolean; loaded: boolean; team: number; /** in the running match right now */ playing: boolean }
+export interface LobbyInfo extends MatchSettings {
+  code: string; /** what goes on for this player: "lobby" also while the others play */ phase: Phase; hostId: string; players: LobbyPlayer[];
+  /** the room has a match on, and whether this player may go back into it */
+  running: boolean; back: boolean;
+}
 
 export interface Rank { id: string; name: string; slot: number; team: number; score: number; kills: number; deaths: number; alive: boolean; /** health of team mates and yourself, null for anyone else */ hp: number | null; down: boolean }
 export interface Hud {
@@ -28,7 +32,9 @@ export interface Hud {
   zoneText: string; zoneTime: number; shrinking: boolean; outside: boolean; /** back into the zone: metres, and the turn to face it */ way: { far: number; turn: number };
   /** Hold the zone: who has the spot, seconds until it moves, metres to its edge, and which way it is from the view (radians, left is positive) */
   hold: { team: number; fight: boolean; left: number; far: number; turn: number } | null;
-  elapsed: number; altitude: number | null; /** sitting in the plane: seconds until everyone has to be out, and how many still are */ plane: { left: number; aboard: number } | null; falling: boolean; heading: number;
+  elapsed: number; altitude: number | null; /** sitting in the plane: seconds until everyone has to be out, and how many still are */ plane: { left: number; aboard: number } | null; falling: boolean;
+  /** jumping as a team: whether there is anybody to jump with, who leads (null: nobody yet), and whether that one flies for this player now */
+  jump: { mates: number; lead: string | null; mine: boolean; tow: boolean } | null; heading: number;
   /** in the water, and air left in the lungs, 0..1 */
   swim: boolean; air: number;
   /** how worn out from running, 0..1 */
@@ -56,6 +62,8 @@ export interface Hud {
   day: { clock: string; night: number; lamp: boolean } | null;
   /** on a zombie night: metres from which this player can be heard right now */
   noise: number | null;
+  /** what the zombies know of this player: nothing, that they search, that one is on to them, or that they lost them a moment ago */
+  hunt: "" | "search" | "seen" | "lost";
   /** a frag grenade lies close enough to hurt */
   nade: boolean;
   /** team mates who are down: name and metres away */
@@ -122,8 +130,8 @@ interface GameStore {
 
 export const EMPTY_HUD: Hud = {
   mode: "classic", squad: 4, timeLeft: null, goal: 0, ranks: [], teams: [], back: 0, safe: false, onTarget: false, scoped: false, sighted: false, sight: "iron", breath: 1, holding: false, nextGun: null,
-  hp: MAX_HP, armor: 0, helmet: 0, alive: 0, kills: 0, zoneText: "", zoneTime: 0, shrinking: false, outside: false, way: { far: 0, turn: 0 }, hold: null, elapsed: 0, altitude: null, plane: null, falling: false, heading: 0,
-  swim: false, air: 1, worn: 0, loot: null, reload: 0, heal: 0, spread: 0, blocked: false, aiming: false, stance: 0, watching: null, fps: 0, ping: 0, vestLevel: 0, lidLevel: 0, suit: false, use: null, also: null, ride: null, down: false, help: null, wind: false, wave: null, busy: null, cook: null, held: null, pick: "frag", day: null, noise: null, nade: false, fallen: [],
+  hp: MAX_HP, armor: 0, helmet: 0, alive: 0, kills: 0, zoneText: "", zoneTime: 0, shrinking: false, outside: false, way: { far: 0, turn: 0 }, hold: null, elapsed: 0, altitude: null, plane: null, falling: false, jump: null, heading: 0,
+  swim: false, air: 1, worn: 0, loot: null, reload: 0, heal: 0, spread: 0, blocked: false, aiming: false, stance: 0, watching: null, fps: 0, ping: 0, vestLevel: 0, lidLevel: 0, suit: false, use: null, also: null, ride: null, down: false, help: null, wind: false, wave: null, busy: null, cook: null, held: null, pick: "frag", day: null, noise: null, hunt: "", nade: false, fallen: [],
 };
 let key = 1;
 export const nextKey = () => key++;

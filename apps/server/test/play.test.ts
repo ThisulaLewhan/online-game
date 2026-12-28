@@ -1,6 +1,6 @@
 import type { ChildProcess } from "node:child_process";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { AMMO, CRATE, crateBox, ARMOR_VALUE, BOOMS, BTN, DOWN_HP, FLAG, HOLD_RADIUS, MAX_HP, MAX_MEDKITS, REVIVE_HP, VEHICLES, GUNS, royaleMaps, RARE, getWorld, makeRng, planDrops, lampsOf, sampleGrid, sees, unpackZombies, Z, type ZombieSnap } from "@dropzone/shared";
+import { AMMO, CRATE, DARK, DROP_FALL_MS, DROP_LEAD_MS, crateBox, ARMOR_VALUE, BOOMS, BTN, DOWN_HP, FLAG, HOLD_RADIUS, MAX_HP, MAX_MEDKITS, REVIVE_HP, VEHICLES, GUNS, royaleMaps, RARE, getWorld, makeRng, planDrops, lampsOf, sampleGrid, sees, unpackZombies, Z, type ZombieSnap } from "@dropzone/shared";
 import { Bot, sleep, startServer, until } from "./harness";
 import { RoomState } from "../src/schemas/state";
 import { Garage } from "../src/systems/vehicles";
@@ -394,6 +394,8 @@ it("air drops land on open ground of every map and never hold the same twice", (
   }
   expect(sets.size).toBeGreaterThan(20);
   for (let i = 0; i < 300; i++) for (const size of ["L", "S", "XL"] as const) { const n = planDrops(rng, size).length; expect(n).toBeGreaterThan(0); expect(n).toBeLessThanOrEqual(2); }
+  // With zombies one comes, and it lies on the ground before dark even in the shortest match.
+  for (let i = 0; i < 300; i++) for (const size of ["L", "S", "XL"] as const) { const l = planDrops(rng, size, true); expect(l.length).toBe(1); expect(l[0] + (DROP_LEAD_MS + DROP_FALL_MS) / (15 * 60000)).toBeLessThan(DARK); }
 });
 
 it.concurrent("arenas: health comes back out of a fight, and a dropped thing lies there for others", async () => {
@@ -438,9 +440,9 @@ it.concurrent("shows a head lamp to everyone, only where it gets dark", async ()
   }
 }, 40000);
 
-/** Bots on the extra large map, where nights are. */
-async function grand(n: number, zombies: boolean) {
-  const host = await new Bot(URL_, "N0").create({ mode: "classic", squad: 1, map: "island", size: "XL", zombies }), all = [host];
+/** Bots on Military Island, which has nights. */
+async function grand(n: number, zombies: boolean, size = "XL") {
+  const host = await new Bot(URL_, "N0").create({ mode: "classic", squad: 1, map: "island", size, zombies }), all = [host];
   for (let i = 1; i < n; i++) all.push(await new Bot(URL_, `N${i}`).join(host.state.code));
   all.slice(1).forEach((b) => b.room.send("ready", true)); await until(() => host.others.length === n - 1 && host.others.every((p) => p.ready)); host.room.send("start");
   await until(() => all.every((b) => b.state.phase === "playing"), 9000, "playing"); return all;
@@ -522,6 +524,17 @@ it.concurrent("a flare gun fires once, into open sky, for everyone to see, only 
   const day = await match(2, "solo"); day[0].test({ at: yard(day[0]), inv: { flares: 1 } }); await until(() => day[0].ack?.m === 0); day[0].room.send("flare"); await sleep(400); expect(day[1].state.flares.size).toBe(0);
   expect([...day[0].state.loot.values()].some((l: any) => l.kind === "flare")).toBe(false); await leave(day);
 }, 90000);
+it.concurrent.each(["S", "L"])("with zombies the %s island has a night too: they rise, lamps work and stones lie about", async (size) => {
+  const all = await grand(1, true, size), [a] = all, at = yard(a); let last: ZombieSnap[] = [];
+  a.room.onMessage("dead", (m: Uint8Array) => { last = unpackZombies(m).list; });
+  expect(a.state).toMatchObject({ size, zombies: true }); expect(a.state.dark.size).toBeGreaterThan(3);
+  expect([...a.state.loot.values()].filter((l: any) => l.kind === "stone").length).toBeGreaterThan(5);
+  a.test({ at, share: 0.1 }); await sleep(1500); expect(last.length).toBe(0);
+  a.test({ share: 0.35 }); await until(() => last.filter((q) => q.s !== Z.DEAD).length > 5, 12000, "risen");
+  a.room.send("lamp", true); await until(() => a.me.lamp, 2000, "lamp");
+  a.test({ share: 0.9 }); await until(() => last.every((q) => q.s === Z.DEAD), 12000, "fallen at sunrise");
+  await leave(all);
+}, 60000);
 it.concurrent("one is killed from behind without a sound, and a thrown stone lures the others", async () => {
   const all = await grand(1, true), [a] = all, at = yard(a), w = a.world; let last: ZombieSnap[] = [];
   a.room.onMessage("dead", (m: Uint8Array) => { last = unpackZombies(m).list; });

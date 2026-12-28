@@ -1,17 +1,17 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { DOOR, MODE, Z, ZK, Z_BREAK, getWorld, WATER_LEVEL, makeRng, type World } from "@dropzone/shared";
 import type { Combatant } from "../src/systems/player";
-import { Zombies, type ZombieHost } from "../src/systems/zombies";
+import { Zombies, type Cloud, type ZombieHost } from "../src/systems/zombies";
 
 let base: World;
 beforeAll(() => { base = getWorld("island", "XL"); }, 60000);
 
 const person = (x: number, y: number, z: number, speed = 0, stance = 0) => ({ state: { alive: true, ride: "", flags: 0 }, move: { x, y, z, mode: MODE.GROUND, stance, swim: false, vx: speed, vz: 0 } }) as unknown as Combatant;
 function stage(seed = 5) {
-  const world = base.fork(), bites: Combatant[] = [], hp = new Map<number, number>(); let fallen = 0; const spat: number[][] = [];
-  const host: ZombieHost = { world, rng: makeRng(seed), bite: (c) => { bites.push(c); }, pound: (i, n) => { hp.set(i, (hp.get(i) ?? 110) - n); if (hp.get(i)! <= 0) world.setDoor(i, DOOR.GONE); }, fell: () => { fallen++; }, spit: (q, x, y, z, ms) => { spat.push([x, y, z, ms]); } };
+  const world = base.fork(), bites: Combatant[] = [], hp = new Map<number, number>(); let fallen = 0; const spat: number[][] = [], clouds: Cloud[] = [];
+  const host: ZombieHost = { world, rng: makeRng(seed), clouds: () => clouds, bite: (c) => { bites.push(c); }, pound: (i, n) => { hp.set(i, (hp.get(i) ?? 110) - n); if (hp.get(i)! <= 0) world.setDoor(i, DOOR.GONE); }, fell: () => { fallen++; }, spit: (q, x, y, z, ms) => { spat.push([x, y, z, ms]); } };
   const z = new Zombies(host); let now = 0;
-  return { world, z, bites, hp, spat, fallen: () => fallen, now: () => now, run: (s: number, who: Combatant[], dark = false, day = false, each?: () => void) => { for (let i = 0; i < s * 30; i++) { now += 1000 / 30; z.tick(now, 1000 / 30, dark, day, who); each?.(); } } };
+  return { world, z, clouds, bites, hp, spat, fallen: () => fallen, now: () => now, run: (s: number, who: Combatant[], dark = false, day = false, each?: () => void) => { for (let i = 0; i < s * 30; i++) { now += 1000 / 30; z.tick(now, 1000 / 30, dark, day, who); each?.(); } } };
 }
 /** Doors of houses with a room behind them and open ground in front, with the side that is outside. */
 function fronts(w: World) {
@@ -31,7 +31,7 @@ describe("the dead", () => {
   it("rise one by one all over the land in the dark, well apart, up to a limit, and fall at sunrise", () => {
     const s = stage(), { map } = s.world, [x, y, z] = flat(base), who = person(x, y, z, 0, 1), born: number[][] = [], ids = new Set<number>(); let close = 1e9, trees = 0;
     s.run(20, [who]); expect(s.z.all.length).toBe(0);
-    s.run(60, [who], true, false, () => { for (const q of s.z.all) if (!ids.has(q.id)) { ids.add(q.id); for (const o of s.z.all) if (o !== q) close = Math.min(close, Math.hypot(o.x - q.x, o.z - q.z)); born.push([q.x, q.z]); expect(Math.hypot(q.x - x, q.z - z)).toBeGreaterThan(40); if (map.trees.some((t) => Math.hypot(t.x - q.x, t.z - q.z) < 8)) trees++; } });
+    s.run(60, [who], true, false, () => { for (const q of s.z.all) if (!ids.has(q.id)) { ids.add(q.id); for (const o of s.z.all) if (o !== q) close = Math.min(close, Math.hypot(o.x - q.x, o.z - q.z)); born.push([q.x, q.z]); /* those asleep in a house may lie closer */ expect(Math.hypot(q.x - x, q.z - z)).toBeGreaterThan(q.s === Z.SLEEP ? 29 : 40); if (map.trees.some((t) => Math.hypot(t.x - q.x, t.z - q.z) < 8)) trees++; } });
     console.error(`${born.length} rose, ${trees} by trees, nearest two ${close.toFixed(1)} m apart`);
     expect(close).toBeGreaterThan(25); expect(born.length).toBeGreaterThan(16); expect(born.length).toBeLessThan(45); expect(trees).toBeLessThan(born.length);
     // Left alone for two minutes they are still spread out, and not in one half.
@@ -40,6 +40,14 @@ describe("the dead", () => {
     s.run(7, [who], false, true); expect(s.z.all.every((q) => q.s === Z.DEAD)).toBe(true);
     s.run(6, [who], true, true); expect(s.z.all.length).toBe(0); expect(s.fallen()).toBeGreaterThan(11);
   });
+  it("fill the small and the large island without crowding them", () => {
+    for (const [size, most] of [["S", 70], ["L", 130]] as const) {
+      const w = getWorld("island", size), z = new Zombies({ world: w.fork(), rng: makeRng(4), bite() {}, pound() {}, fell() {}, spit() {} }), who: Combatant[] = []; let now = 0;
+      for (let i = 0; who.length < 10; i++) { const a = i * 2.4, r = w.map.radius * 0.1 * (1 + (i % 7)), x = Math.cos(a) * r, h = w.map.height(x, Math.sin(a) * r); if (h > WATER_LEVEL + 1) who.push(person(x, h, Math.sin(a) * r, 0, 2)); }
+      for (let i = 0; i < 60 * 30; i++) { now += 1000 / 30; z.tick(now, 1000 / 30, true, false, who); }
+      console.error(`${size}: ${z.all.length} around ten players after a minute`); expect(z.all.length).toBeGreaterThan(most / 3); expect(z.all.length).toBeLessThanOrEqual(most);
+    }
+  }, 60000);
   it("call only a few others when one finds somebody", () => {
     const s = stage(6), [x, y, z] = flat(base, 24), who = person(x, y, z, 5);
     s.z.rise(x + 10, z, 0, undefined, true).yaw = Math.PI / 2; for (let i = 0; i < 12; i++) { const q = s.z.rise(x + 12 + (i % 4) * 4, z + 14 + Math.floor(i / 4) * 5, 0, undefined, true); q.pack.until = 1e9; q.yaw = Math.PI; }
@@ -103,6 +111,53 @@ describe("the dead", () => {
     q.target = w; expect(s.z.prey(q.id, back, 0)).toBeNull();
   });
   const flat = (w: World, clearOf = 14) => { for (let x = -300; x < 300; x += 12) for (let z = 100; z < 500; z += 12) { const y = w.map.height(x, z); if (y > 4 && Array.from({ length: 16 }, (_, i) => w.raycast(x, y + 1, z, Math.sin(i * 0.393), 0, Math.cos(i * 0.393), clearOf, true)).every((d) => d >= clearOf)) return [x, y, z] as const; } throw new Error("no open ground"); };
+  /** One that is after somebody in the open, `away` metres off, with what happens then. */
+  const chase = (away: number, seed = 7) => {
+    const s = stage(seed), [x, y, z] = flat(base, 24), who = person(x, y, z, 4), q = s.z.rise(x + away, z, 0, undefined, true); q.pace = 1; q.yaw = Math.PI / 2; q.target = who; q.seen = 1;
+    s.run(0.6, [who]); expect(q.target).toBe(who); return { s, x, y, z, who, m: who.move, q };
+  };
+  const stop = (m: Combatant["move"], stance: number) => { m.vx = m.vz = 0; m.stance = stance; };
+  it("run to where they last saw somebody behind a wall, and give up after four seconds", () => {
+    let lost = 0, stood = 0, tried = 0;
+    for (const f of fronts(base).filter((_, i, l) => i % Math.ceil(l.length / 10) === 0)) for (const stance of [1, 0]) {
+      const s = stage(3), [ix, iz] = f.at(-2.4), [ox, oz] = f.at(1.5), who = person(ox, f.d.y, oz, 4), q = s.z.rise(...f.at(7), 0, undefined, true); q.target = who; q.seen = 1;
+      s.run(0.3, [who]); expect(q.target).toBe(who);
+      // Through the door, which falls shut behind them.
+      stop(who.move, stance); who.move.x = ix; who.move.z = iz; s.run(5.5, [who]);
+      if (stance) { tried++; if (!q.target) lost++; } else if (q.target) stood++;
+    }
+    console.error(`lost ${lost} crouched and followed ${stood} standing of ${tried}`); expect(tried).toBeGreaterThan(5); expect(lost).toBe(tried); expect(stood).toBeGreaterThan(tried * 0.8);
+  });
+  it("do not lose somebody who only crouches in the open", () => {
+    const { s, who, m, q } = chase(14); stop(m, 1); s.run(6, [who]); expect(q.target).toBe(who); expect(s.bites.length).toBeGreaterThan(0);
+  });
+  it("lose somebody who crouches or lies in tall grass, unless they are right beside them", () => {
+    for (const stance of [1, 2]) {
+      let away = 0;
+      for (let seed = 1; seed <= 10; seed++) {
+        const { s, x, z, who, m, q } = chase(18, seed); s.world.hidden = (p, st) => st >= 1.5 && Math.hypot(p.x - x, p.z - z) < 6; stop(m, stance); s.run(5, [who]); if (!q.target) away++;
+        // Standing up in it is no cover.
+        m.stance = 0; m.vx = 4; s.run(1, [who]); expect(q.target, `seed ${seed}`).toBe(who);
+      }
+      expect(away, `stance ${stance}`).toBeGreaterThan(7);
+    }
+    const { s, x, z, who, m, q } = chase(1.4); s.world.hidden = (p, st) => st >= 1.5 && Math.hypot(p.x - x, p.z - z) < 6; stop(m, 1); s.run(5, [who]); expect(q.target).toBe(who);
+  });
+  it("know the tall grass of the map as cover for whoever is low", () => {
+    const t = base.map.tall[0]; expect(base.hidden(t, 2)).toBe(true); expect(base.hidden(t, 0)).toBe(false);
+  });
+  it("lose whoever is in smoke within a second, even running, and see them again outside", () => {
+    const { s, x, y, z, who, q } = chase(15); s.clouds.push({ x, y: y + 0.9, z, r: 6.2 }); who.move.vx = 6;
+    s.run(1.5, [who]); expect(q.target).toBeNull(); expect(s.z.after(who, s.now())).toBe(0); s.run(3, [who]); expect(q.target).toBeNull(); expect(s.bites.length).toBe(0);
+    who.move.z = z + 9; q.yaw = Math.atan2(q.x - x, q.z - who.move.z); s.run(1, [who]); expect(q.target).toBe(who);
+  });
+  it("leave somebody for a stone, but not when they are close, nor twice in a row", () => {
+    const { s, x, z, who, q } = chase(16); expect(s.z.after(who, s.now())).toBe(2);
+    s.z.lure(x + 16, z + 20, 45, s.now()); expect(q.target).toBeNull(); expect(s.z.after(who, s.now())).toBe(1); s.run(4, [who]);
+    expect(q.target).toBeNull(); expect(Math.hypot(q.x - x - 16, q.z - z - 20)).toBeLessThan(11);
+    s.run(3, [who]); expect(q.target).toBe(who); s.z.lure(x + 16, z + 20, 45, s.now()); expect(q.target).toBe(who);
+    const n = chase(3.5); n.s.z.lure(n.x + 16, n.z + 20, 45, n.s.now()); expect(n.q.target).toBe(n.who);
+  });
   it("five knock on a shut door in vain, six break it down and get in", () => {
     const list = fronts(base); expect(list.length).toBeGreaterThan(10);
     let through = 0, tried = 0;

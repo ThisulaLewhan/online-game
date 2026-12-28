@@ -29,10 +29,10 @@ export default function JoinRoom() {
         <NameField autoFocus={!named} onEnter={join} />
         <label className="block">
           <span className="mb-2 block text-ash">Room code</span>
-          <input className="field h-20 short:h-14 short:text-4xl text-center font-display text-5xl font-bold uppercase tracking-[0.3em]" value={code} maxLength={CODE_LENGTH} placeholder="ABC23" autoComplete="off" spellCheck={false} name="code"
-            autoCapitalize="characters" inputMode="text" autoFocus={named} onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""))}
+          <input className="field h-20 short:h-14 short:text-4xl text-center font-display text-5xl font-bold uppercase tracking-[0.3em]" value={code} maxLength={CODE_LENGTH} placeholder="ABCDE" autoComplete="off" spellCheck={false} name="code"
+            autoCapitalize="characters" inputMode="text" autoFocus={named} onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z]/g, ""))}
             onPaste={(e) => {
-              const m = e.clipboardData.getData("text").match(/join\/([a-z0-9]+)/i);
+              const m = e.clipboardData.getData("text").match(/join\/([a-z]+)/i);
               if (m) { e.preventDefault(); setCode(m[1].toUpperCase().slice(0, CODE_LENGTH)); }
             }}
             onKeyDown={(e) => e.key === "Enter" && join()} />

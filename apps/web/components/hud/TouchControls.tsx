@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
 import { BTN, DIAL, SIGHTS } from "@dropzone/shared";
 import { dial } from "@/game/systems/glass";
 import { input, type Action } from "@/game/systems/input";
-import { fit, shapeOf, widthOf, type ControlId, type Frame, type Layout, type Place, type Shape } from "@/lib/controls";
+import { HUD_SIZE, fit, shapeOf, widthOf, type ControlId, type HudId, type Frame, type Layout, type Place, type Shape } from "@/lib/controls";
 import { layoutFor, useControls } from "@/stores/controls";
 import { UseText } from "./Waves";
 import { useGame } from "@/stores/game";
@@ -35,15 +35,32 @@ const useLoose = (free: () => void) => { const f = useRef(free); useEffect(() =>
 const buzz = () => { if (useSettings.getState().haptics) navigator.vibrate?.(8); };
 
 /** The usable part of the screen and the player's layout made to fit it. Follows rotation and browser bars. */
-export function useFrame(probe: React.RefObject<HTMLDivElement | null>) {
+export function useFrame(probe: React.RefObject<HTMLDivElement | null>, on = true) {
   const [at, setAt] = useState<{ f: Frame; shape: Shape } | null>(null);
   useEffect(() => {
-    const el = probe.current!;
-    const read = () => { const f = { w: el.clientWidth, h: el.clientHeight }; if (f.w && f.h) setAt({ f, shape: shapeOf(window.innerWidth, window.innerHeight) }); };
+    const el = probe.current; if (!on || !el) return;
+    const read = () => { const w = el.clientWidth, h = el.clientHeight, all = el.offsetParent ?? el, l = el.offsetLeft, t = el.offsetTop, f = { w, h, l, t, r: Math.max(0, all.clientWidth - l - w), b: Math.max(0, all.clientHeight - t - h) }; if (f.w && f.h) setAt({ f, shape: shapeOf(window.innerWidth, window.innerHeight) }); };
     const o = new ResizeObserver(read); o.observe(el); read();
     return () => o.disconnect();
-  }, [probe]);
+  }, [probe, on]);
   return at;
+}
+/** The layout of this player on this screen, or null until it was measured. */
+export function useLayout(probe: React.RefObject<HTMLDivElement | null>, on: boolean) {
+  const at = useFrame(probe, on), left = useControls((s) => s.left), moved = useControls((s) => s.moved);
+  return useMemo(() => at && fit(layoutFor(at.shape, left, moved, at.f), at.f), [at, left, moved]);
+}
+/** Part of the display at the place the player gave it. What is in it is drawn for the size in HUD_SIZE and scaled as a whole. */
+export function Moved({ id, l, children, className = "", testid }: { id: HudId; l: Layout | null; children: ReactNode; className?: string; testid?: string }) {
+  if (!l) return null;
+  const [w, h] = HUD_SIZE[id];
+  return (
+    <div className="touch-frame">
+      <div style={{ ...spot(id, l[id]), position: "absolute", pointerEvents: "none" }}>
+        <div className={`absolute left-0 top-0 origin-top-left ${className}`} data-testid={testid} style={{ width: w, height: h, transform: `scale(${l[id].size / h})` }}>{children}</div>
+      </div>
+    </div>
+  );
 }
 
 /** Drag to turn the camera. One finger owns the drag until it lifts. */
@@ -70,7 +87,7 @@ function Look() {
 /** Style that puts a control at its place inside the frame. */
 export const spot = (id: ControlId, v: Place): CSSProperties => {
   const w = widthOf(id, v.size);
-  return { [v.side === "l" ? "left" : "right"]: v.x - w / 2, bottom: v.y - v.size / 2, width: w, height: v.size, opacity: v.alpha };
+  return { [v.side === "r" ? "right" : "left"]: v.side === "c" ? `calc(50% + ${v.x - w / 2}px)` : v.x - w / 2, [v.top ? "top" : "bottom"]: v.y - v.size / 2, width: w, height: v.size, opacity: v.alpha };
 };
 
 /** Floating stick: it centres wherever the thumb lands. Inside the ring is walking, past it running. Push far up to keep running after letting go. */
@@ -173,10 +190,8 @@ function toggleAim(down: boolean) {
 }
 
 /** Everything a match needs from two thumbs. It writes to the same `input` object the mouse and keyboard use. */
-export default function TouchControls({ alive, playing }: { alive: boolean; playing: boolean }) {
-  const layer = useRef<HTMLDivElement>(null), frame = useRef<HTMLDivElement>(null);
-  const at = useFrame(frame), left = useControls((s) => s.left), moved = useControls((s) => s.moved);
-  const l = useMemo(() => at && fit(layoutFor(at.shape, left, moved), at.f), [at, left, moved]);
+export default function TouchControls({ alive, playing, l }: { alive: boolean; playing: boolean; l: Layout | null }) {
+  const layer = useRef<HTMLDivElement>(null);
   const air = useGame((s) => s.hud.altitude !== null);
   const watching = useGame((s) => s.hud.watching), ride = useGame((s) => s.hud.ride);
   const paused = useGame((s) => s.paused), knocked = useGame((s) => s.hud.down), seat = ride?.seat;
@@ -214,7 +229,7 @@ export default function TouchControls({ alive, playing }: { alive: boolean; play
     <div ref={layer} className="touch-layer" onContextMenu={(e) => e.preventDefault()}>
       <Look />
       {live && <Stick v={l.stick} />}
-      <div ref={frame} className="touch-frame">{live && !air && (ride?.seat === 0 ? <Driving l={l} /> : <Pads l={l} riding={!!ride} />)}</div>
+      <div className="touch-frame">{live && !air && (ride?.seat === 0 ? <Driving l={l} /> : <Pads l={l} riding={!!ride} />)}</div>
       {!alive && watching && playing && (
         <div className="absolute inset-x-0 flex justify-center gap-3" style={{ bottom: "calc(var(--lift) + 76px)" }}>
           <button type="button" className="touch-take static" onPointerDown={() => input.onAction?.("prev")}>Previous</button>
@@ -234,7 +249,7 @@ function UseStrip({ l }: { l: Layout }) {
     <div className="pointer-events-none absolute flex flex-col-reverse gap-1.5" style={{ ...spot("use", l.use), height: "auto" }}>
       {([[use, "use"], [also, "also"]] as const).map(([u, a]) => u && (
         <button key={a} type="button" data-testid={a} className="touch-card pointer-events-auto !static w-full" style={{ height: l.use.size }} onPointerDown={() => { buzz(); input.onAction?.(a); }}>
-          <Icon id={riding ? "leave" : USE_ICON[u.k] ?? "use"} className="size-7 shrink-0" /><span className="text-left text-sm font-semibold leading-tight"><UseText u={u} /></span>
+          <Icon id={riding ? "leave" : USE_ICON[u.k] ?? "use"} className="size-6 shrink-0" /><span className="text-left text-sm font-semibold leading-tight"><UseText u={u} /></span>
         </button>
       ))}
     </div>

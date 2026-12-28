@@ -58,7 +58,7 @@ it("creates a coded room, fills to ten, and explains refusals", async () => {
   next.room.send("start"); next.room.send("start"); next.room.send("start");
   await until(() => next.state.phase === "countdown");
   const startAt = next.state.startAt;
-  expect((await err(new Bot(URL_, "Late").join(code)))?.code).toBe(SERVER_ERR.STARTED);
+  const late = await new Bot(URL_, "Late").join(code); expect(late.me.inMatch).toBe(false); await late.room.leave();
   await sleep(300);
   expect(next.state.startAt).toBe(startAt);
   for (const g of guests.slice(0, 4)) await g.room.leave();
@@ -115,3 +115,28 @@ it("gives a room made without rules a full set", async () => {
   expect([host.state.mode, host.state.duration]).toEqual(["classic", 25]);
   await host.room.leave();
 });
+
+it("makes room codes out of letters only", async () => {
+  const all = await Promise.all(Array.from({ length: 6 }, (_, i) => new Bot(URL_, `C${i}`).create({})));
+  for (const b of all) { expect(b.state.code).toMatch(/^[A-Z]{5}$/); await b.room.leave(); }
+});
+
+it("lets one of a team jump for the others, and any of them go alone", async () => {
+  const lead = await new Bot(URL_, "Lead").create({ squad: 4 }), rest = await Promise.all(["Two", "Three", "Four"].map((n) => new Bot(URL_, n).join(lead.state.code))), all = [lead, ...rest], [two, three, four] = rest;
+  await until(() => lead.state.players.size === 4); lead.room.send("settings", { squad: 10 }); await sleep(150);
+  for (const b of rest) { b.room.send("team", 0); b.room.send("ready", true); } lead.room.send("team", 0); await sleep(300);
+  expect(all.map((b) => b.me.team)).toEqual([0, 0, 0, 0]);
+  await until(() => lead.others.every((p) => p.ready)); lead.room.send("start"); await until(() => lead.state.phase === "countdown", 5000, () => `countdown: ${lead.notices}`);
+  two.room.send("lead", true); await until(() => lead.me.lead === two.room.sessionId, 3000, "follows");
+  lead.room.send("lead", true); await until(() => all.every((b) => b.me.lead === lead.room.sessionId), 3000, "taken over");
+  await until(() => lead.state.phase === "playing" && all.every((b) => b.ack?.m === 3), 15000, "in the air"); await sleep(1500);
+  four.room.send("jump"); await until(() => four.ack?.m === 1, 3000, "alone"); expect(four.me.lead).toBe(""); expect(two.ack!.m).toBe(3);
+  lead.room.send("jump"); await until(() => two.ack?.m === 1 && three.ack?.m === 1, 2000, "all out at once"); expect(two.me.tow && three.me.tow).toBe(true); expect(four.me.tow).toBe(false);
+  const near = (b: Bot) => Math.hypot(b.me.x - lead.me.x, b.me.y - lead.me.y, b.me.z - lead.me.z);
+  // The leader steers; what the others press does not matter.
+  for (let i = 0; i < 25; i++) { lead.input(BTN.FWD, 1); two.input(BTN.FWD, -2); await sleep(33); }
+  expect(near(two)).toBeLessThan(9); expect(near(three)).toBeLessThan(9); expect(near(two)).toBeGreaterThan(2);
+  lead.input(BTN.JUMP, 1); await until(() => lead.ack?.m === 2 && two.ack?.m === 2 && three.ack?.m === 2, 2000, "parachutes together");
+  three.room.send("jump"); await until(() => !three.me.tow, 2000, "lets go"); expect(three.ack!.m).toBe(2); expect(two.me.tow).toBe(true);
+  await Promise.all(all.map((b) => b.room.leave()));
+}, 45000);

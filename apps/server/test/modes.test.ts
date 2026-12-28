@@ -184,7 +184,7 @@ it.concurrent("snipers only: med kits lie inside houses on every map, and come b
     const [a] = await start(1, { mode: "sniper", map }), w = a.world, kits = () => ([...a.state.loot.entries()] as [string, any][]).filter(([, l]) => l.kind === "medkit"), full = kits().length;
     const inside = () => kits().every(([, l]) => w.raycast(l.x, l.y + 1.3, l.z, 0, 1, 0, 14) < 14);
     expect(full, map).toBeGreaterThanOrEqual(4); expect(inside(), map).toBe(true);
-    const [id, first] = kits()[0]; a.test({ at: [first.x, first.y, first.z] }); await until(() => !a.state.loot.has(id), 4000, `a kit on ${map}`); expect(a.inv!.medkits).toBeGreaterThan(0);
+    const [id, first] = kits()[0]; a.test({ at: [first.x, first.y, first.z] }); await until(() => !a.state.loot.has(id), 4000, `a kit on ${map}`); await until(() => a.inv!.medkits > 0, 2000, `the kit in the bag on ${map}`);
     const left = kits().length; a.test({ at: [w.map.spawns![0].x, w.map.spawns![0].y, w.map.spawns![0].z] });
     await until(() => kits().length > left && kits().length >= full, 35000, `new kits on ${map}`); expect(inside(), map).toBe(true);
     await leave([a]);

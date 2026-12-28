@@ -9,7 +9,7 @@ import { Btn, clock, ErrorLine, FullscreenBtn, InstallTip } from "../ui";
 import NameField, { useHasName } from "./NameField";
 
 type Back = NonNullable<Awaited<ReturnType<typeof net.comeback>>>;
-/** The match this player left and can still return to, looked up again now and then while the menu is open. */
+/** The room this player left and can still return to, looked up again now and then while the menu is open. */
 function useComeback() {
   const [back, setBack] = useState<Back | null>(null), [now, setNow] = useState(0);
   useEffect(() => {
@@ -19,7 +19,7 @@ function useComeback() {
     const slow = setInterval(ask, 8000), fast = setInterval(() => setNow(Date.now()), 1000);
     return () => { off = true; clearInterval(slow); clearInterval(fast); };
   }, []);
-  return back && (!back.until || back.until > now) ? { ...back, left: back.until ? clock((back.until - now) / 1000) : null } : null;
+  return back && { ...back, match: back.match && (!back.until || back.until > now), left: back.until ? clock((back.until - now) / 1000) : null };
 }
 
 export default function MainMenu() {
@@ -43,7 +43,7 @@ export default function MainMenu() {
         {nag && !named && <p role="alert" className="text-ember">Enter a nickname first so friends know who you are.</p>}
         {back && (
           <Btn main className="h-16 w-full flex-col !gap-0 text-3xl leading-none short:h-14 short:text-2xl short:leading-none" disabled={!!busy} onClick={need(() => void net.join(back.code))} data-testid="rejoin">
-            {busy ?? "Rejoin match"}<span className="font-text text-base font-medium normal-case leading-tight tracking-normal">{MODES[back.mode].name}, {back.left ? `${back.left} left to return` : "until it ends"}</span>
+            {busy ?? (back.match ? "Rejoin match" : `Back to room ${back.code}`)}<span className="font-text text-base font-medium normal-case leading-tight tracking-normal">{back.match ? `${MODES[back.mode].name}, ${back.left ? `${back.left} left to return` : "until it ends"}` : back.players ? `${back.players} ${back.players === 1 ? "player" : "players"} there now` : "Nobody there now, still open"}</span>
           </Btn>
         )}
         <Btn main={!back} className={back ? "w-full" : "h-16 w-full text-3xl short:h-12 short:text-2xl"} disabled={!!busy} onClick={need(() => void net.create(defaultSettings("classic")))}>{back ? "Play a new match" : busy ?? "Play"}</Btn>

@@ -1,7 +1,7 @@
 import { Room, ServerError, type Client } from "@colyseus/core";
 import {
-  ALONE_MS, ARMOR_VALUE, LOOKS, goodLook, SNIPER_DROPPED_MS, SNIPER_ROUNDS, LEAVE_MOVED, REJOIN_MS, AMMO, BLEED_PER_S, BOOMS, BTN, CAN_FUEL, CAN_HP, COUNTDOWN_MS, DOOR, DOOR_HP, DOWN_HP, DROPPED_MS, HEAL_AMOUNT, HEAL_MS, HARM, HOLD_RADIUS, HOLD_WORTH, LEAVE_KICKED, LOADOUT_MS, LOAD_GRACE_MS, LOBBY_RECONNECT_S, LONGEST_MATCH_MS, MATCH_RECONNECT_S, MAX_HP,
-  MAX_PLAYERS, MAX_REWIND_MS, MODE, MODES, PATCH_MS, READY_MS, REFUEL_MS, RESTOCK_MS, REVIVE_HP, REVIVE_MS, REVIVE_RANGE, RIDE_RANGE, SERVER_ERR, SMOKE_MS, SPAWN_SAFE_MS, STEP_DT, SUNK, THROWS, TEAM_NAMES, TICK_HZ, WEAPONS, ZONE_STAGES, allowedGuns, blastAt, byRank, canReach, canUseDoor, cleanLoadout, cleanNickname, damageAt, driveSpeed, exposure, heightOf, nadeStep, throwFrom, zonePace,
+  ALONE_MS, ROOM_KEEP_MS, ARMOR_VALUE, LOOKS, goodLook, SNIPER_DROPPED_MS, SNIPER_ROUNDS, LEAVE_MOVED, REJOIN_MS, AMMO, BLEED_PER_S, BOOMS, BTN, CAN_FUEL, CAN_HP, COUNTDOWN_MS, DOOR, DOOR_HP, DOWN_HP, DROPPED_MS, HEAL_AMOUNT, HEAL_MS, HARM, HOLD_RADIUS, HOLD_WORTH, LEAVE_KICKED, LOADOUT_MS, LOAD_GRACE_MS, LOBBY_RECONNECT_S, LONGEST_MATCH_MS, MATCH_RECONNECT_S, MAX_HP,
+  MAX_PLAYERS, MAX_REWIND_MS, MODE, MODES, PATCH_MS, READY_MS, REFUEL_MS, RESTOCK_MS, REVIVE_HP, REVIVE_MS, REVIVE_RANGE, RIDE_RANGE, SERVER_ERR, SMOKE_GROW_MS, SMOKE_MS, SMOKE_R, SPAWN_SAFE_MS, STEP_DT, SUNK, THROWS, TEAM_NAMES, TICK_HZ, WEAPONS, ZONE_STAGES, allowedGuns, blastAt, byRank, canReach, canUseDoor, cleanLoadout, cleanNickname, damageAt, driveSpeed, exposure, heightOf, nadeStep, throwFrom, zonePace,
   ALARM_MS, CRATE, STAB_MS, SLASH_MS, slashDamage, inKnifeReach, sirenOn, STAB_REACH, Z_HP, FLARE_BURN_MS, FLARE_RISE_MS, MIDNIGHT, DROP_FALL_MS, DROP_LEAD_MS, DROWN_DPS, EMOTES, ZONE_REVEAL, crateBox, dropSeconds, planDrops, flightAt, heatNow, heatUp, nextTeam, planFlight, seatTeam, sideOf, isCoop, teamGap, fallDamage, goalOf, hasNight, hasZombies, packBody, Z_HEAR, hitLamp, hitZombie, sees, lampsOf, dayOf, DARK, PALE, SUNRISE, type Lamp, getWorld, mapKey, LADDER, RESPAWN_S, mayDrop, rulesOf, isAmmo, isWeapon, makeRng, mergeSettings, pelletDirs, planZones, shotOrigin, spreadFor, zoneAt,
   BOARD_MS, START_POINTS, WAVE_SLASH, WIND_MS, hasPerk, isWaves, PERKS, type AckMsg, type BoomKind, type BoomMsg, type DropWhat, type FireMsg, type KillCause, type Nade, type NadeMsg, type HandMsg, type KnifeMsg, type Rng, type SpitMsg, SPIT_R, type ThrowMsg, type UseMsg, type GameModeId, type GunId, type KillMsg, type MapId, type MapSize, type MatchSettings, type Phase, type ResultMsg, type ResultRow, type ShotMsg, type SpawnMsg, type World, type ZoneCircle,
 } from "@dropzone/shared";
@@ -11,7 +11,7 @@ import { dropItem, dropLoot, dropSpot, fillDrop, fillFlareDrop, fillNightDrop, g
 import { Combatant, soak } from "../systems/player";
 import { Garage, nearVehicle, type Vehicle } from "../systems/vehicles";
 import { Waves } from "../systems/waves";
-import { Zombies, type Zombie } from "../systems/zombies";
+import { Zombies, type Cloud, type Zombie } from "../systems/zombies";
 import { claimCode, releaseCode } from "../utils/codes";
 
 /** Only for automated tests: compresses zone timing. */
@@ -99,12 +99,15 @@ export class BattleRoom extends Room<{ state: RoomState }> {
 
   onAuth(_client?: Client, options?: { seat?: unknown }) {
     if (this.seatOf(options?.seat)) return true;
-    if (this.phase !== "lobby") throw new ServerError(SERVER_ERR.STARTED, "STARTED");
+    // While a match runs, whoever comes in waits in the lobby for the next one.
     if (this.state.players.size >= MAX_PLAYERS) throw new ServerError(SERVER_ERR.FULL, "FULL");
     return true;
   }
 
-  onJoin(client: Client, options: { nickname?: string; woman?: unknown; look?: unknown; kit?: unknown; seat?: unknown }) {
+  onJoin(client: Client, options: { nickname?: string; woman?: unknown; look?: unknown; kit?: unknown; seat?: unknown; old?: unknown }) {
+    this.roomEmpty = 0; this.autoDispose = false;
+    // Whoever comes back to the lobby takes the place that was still held for them, instead of standing there twice.
+    if (goodSeat(options?.old)) for (const c of [...this.combatants.values()]) if (c.seat === options.old && !c.state.inMatch && !c.state.connected) { this.forget(c); c.letGo?.(); }
     // Checked again: several people can pass onAuth before the first of them lands here.
     this.onAuth(client, options);
     const mine = this.seatOf(options?.seat);
@@ -151,7 +154,10 @@ export class BattleRoom extends Room<{ state: RoomState }> {
 
   onLeave(client: Client) {
     const c = this.combatants.get(client.sessionId);
-    if (c) { if (this.live && c.state.inMatch && !this.shut) this.stepOut(c); else this.forget(c); }
+    if (!c) return;
+    if (!this.live || !c.state.inMatch || this.shut) this.forget(c);
+    else if (c.away) { c.state.out = c.state.connected = false; c.letGo = null; this.passHost(c.state.id); }
+    else this.stepOut(c);
   }
 
   private get live() { return this.phase === "playing" || this.phase === "countdown"; }
@@ -167,24 +173,53 @@ export class BattleRoom extends Room<{ state: RoomState }> {
   /** Milliseconds the owner of a seat has left to come back, 0 until the match ends, null when there is nothing to come back to. */
   wayBack(seat: unknown) { return this.seatOf(seat) ? (this.mode.royale ? Math.max(1000, Math.round(this.shutAt - this.now)) : 0) : null; }
 
-  /** Someone left a match they may return to. In a royale their character stays behind, everywhere else it is taken out until they are back. */
-  private stepOut(c: Combatant) {
-    c.away = true; c.letGo = null; c.state.connected = false; c.buttons = 0;
+  /** Someone left a match they may return to, for the lobby or altogether. In a royale their character stays behind, everywhere else it is taken out until they are back. */
+  private stepOut(c: Combatant, toLobby = false) {
+    c.away = true; c.letGo = null; c.state.connected = c.state.out = toLobby; c.buttons = 0; this.unlead(c);
     c.resetSeq(); c.cancelActions();
-    this.passHost(c.state.id);
+    if (!toLobby) this.passHost(c.state.id);
     if (!this.mode.royale) {
       if (c.state.alive) this.eliminate(c, c.downBy, "left", false);
       else if (c.state.backAt) { c.state.backAt = 0; this.state.alive--; }
     }
     this.hasten();
   }
+  /** From the match into the lobby of the same room. Later than a royale takes anybody back, that is final. */
+  private goOut(c: Combatant) {
+    if (!this.live || !c.state.inMatch || c.away) return;
+    if (!this.shut) { this.stepOut(c, true); return; }
+    this.drop(c);
+  }
+  /** Out of this match for good, but still in the room. */
+  private drop(c: Combatant) {
+    if (c.state.alive) this.eliminate(c, c.downBy, "left", false);
+    this.record(c);
+    c.away = c.state.out = c.state.inMatch = false;
+  }
+  /** And back in again. */
+  private goIn(c: Combatant) {
+    if (!this.live || !c.away || !c.state.out) return;
+    c.away = c.state.out = false;
+    c.resetSeq(); c.invDirty = true;
+    this.reenter(c);
+  }
+  private reenter(c: Combatant) {
+    if (this.mode.royale) return;
+    const r = this.roster.get(c.state.id); if (r) r.place = 0;
+    this.state.alive++; this.enterArena(c, true);
+  }
+  /** Whoever is in the running match right now, or about to be connected to it again. */
+  private get inside() { return [...this.combatants.values()].filter((c) => c.state.inMatch && !c.away && c.state.connected); }
+
   /** The same player over a new connection: everything they had goes on under their new id. */
   private comeBack(c: Combatant, client: Client) {
     const s = this.state, was = c.state, from = was.id, id = client.sessionId, old = c.client, p = new PlayerState(), out = c.away;
     this.stopBusy(c);
     for (const q of this.combatants.values()) if (q.busy?.k === "revive" && q.busy.id === from) this.stopBusy(q);
     for (const k of Object.keys(was.toJSON()) as (keyof PlayerState)[]) (p as any)[k] = was[k];
-    p.id = id; p.connected = true;
+    p.id = id; p.connected = true; p.out = false;
+    for (const q of s.players.values()) if (q.lead === from) q.lead = id;
+    if (p.lead === from) p.lead = id;
     this.combatants.delete(from); s.players.delete(from);
     c.state = p; c.client = client; c.away = false; c.mark = null; c.loadSince = this.now;
     c.resetSeq(); c.invDirty = true;
@@ -193,14 +228,15 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     if (row) { this.roster.delete(from); row.id = id; this.roster.set(id, row); }
     if (p.ride) this.garage.of(c)?.setSeat(p.seat, id);
     if (s.hostId === from || !s.players.get(s.hostId)?.connected) s.hostId = id;
-    if (c.letGo) { c.letGo(); c.letGo = null; } else if (!out) old.leave(LEAVE_MOVED, "MOVED");
-    if (out && !this.mode.royale) { s.alive++; this.enterArena(c, true); }
+    if (c.letGo) { c.letGo(); c.letGo = null; } else if (was.connected) old.leave(LEAVE_MOVED, "MOVED");
+    if (out) this.reenter(c);
     for (const q of this.combatants.values()) if (q.mark && q !== c && this.friends(c, q)) client.send("mark", [q.state.id, ...q.mark]);
     this.autoDispose = false;
   }
   /** Gone for good. */
   private forget(c: Combatant) {
     const id = c.state.id;
+    this.unlead(c);
     if (c.state.alive && this.live) this.eliminate(c, c.downBy, "left", false);
     this.record(c);
     this.combatants.delete(id);
@@ -263,11 +299,11 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     });
     this.onMessage("woman", (client, v: unknown) => {
       const p = this.state.players.get(client.sessionId);
-      if (p && this.phase === "lobby" && typeof v === "boolean") p.woman = v;
+      if (p && (this.phase === "lobby" || !p.inMatch) && typeof v === "boolean") p.woman = v;
     });
     this.onMessage("look", (client, v: unknown) => {
       const p = this.state.players.get(client.sessionId);
-      if (p && this.phase === "lobby" && goodLook(v)) p.look = v;
+      if (p && (this.phase === "lobby" || !p.inMatch) && goodLook(v)) p.look = v;
     });
     // Weapons for the modes that let players choose: worn at once before the start, from the next life on after it.
     this.onMessage("kit", (client, m: unknown) => {
@@ -304,10 +340,25 @@ export class BattleRoom extends Room<{ state: RoomState }> {
       this.state.players.delete(id);
     });
 
+    this.onMessage("out", (client) => { const c = this.combatants.get(client.sessionId); if (c) this.goOut(c); });
+    this.onMessage("in", (client) => { const c = this.combatants.get(client.sessionId); if (c) this.goIn(c); });
+    // A match that everybody has left does not have to be waited for.
+    this.onMessage("endMatch", (client) => { if (this.isHost(client) && this.live && !this.inside.length) this.abandon(); });
+    // One of a team does the jumping for all of them. Each of the others can still decide to go alone.
+    this.onMessage("lead", (client, on: unknown) => {
+      const c = this.combatants.get(client.sessionId);
+      if (!c?.state.alive || !this.live || !this.mode.royale || !this.mode.teams || c.move.mode !== MODE.PLANE) return;
+      if (on !== true) { if (c.state.lead === c.state.id) this.unlead(c); else c.state.lead = ""; return; }
+      const crew = this.crew(c).filter((q) => q.move.mode === MODE.PLANE);
+      if (!crew.length || c.state.lead === c.state.id) return;
+      c.state.lead = c.state.id;
+      for (const q of crew) q.state.lead = c.state.id;
+    });
+
     this.onMessage("input", playing((c, m) => c.enqueue(m)));
     /** Everything a knocked player cannot do. */
     const upright = (fn: (c: Combatant, m: any) => void) => playing((c, m) => { if (!c.move.down) fn(c, m); });
-    this.onMessage("jump", playing((c) => this.jump(c)));
+    this.onMessage("jump", playing((c) => { if (c.state.tow) this.untow(c); else { if (c.state.lead !== c.state.id) c.state.lead = ""; this.jump(c); } }));
     this.onMessage("fire", upright((c, m) => this.fire(c, m)));
     this.onMessage("reload", upright((c) => { if (!this.drives(c) && !c.move.swim) c.startReload(this.now); }));
     this.onMessage("switch", upright((c, slot) => {
@@ -556,7 +607,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     if (off.length) this.nades = this.nades.filter((n) => now < n.at);
     for (const n of off) {
       if (n.k === "frag") { this.boom("frag", n.x, n.y, n.z, n.by, null, n.id); continue; }
-      if (n.k === "stone") { this.dead?.noise(n.x, n.z, Z_HEAR.stone, now, 5, 9000); continue; }
+      if (n.k === "stone") { this.dead?.noise(n.x, n.z, Z_HEAR.stone, now, 5, 9000); this.dead?.lure(n.x, n.z, Z_HEAR.stone, now); continue; }
       const c = new SmokeState();
       c.x = n.x; c.y = n.y; c.z = n.z; c.at = now;
       s.smokes.set(String(n.id), c);
@@ -674,7 +725,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     const s = this.state, on = () => [...this.combatants.values()].filter((c) => c.state.inMatch && !c.away);
     return new Waves({
       world, rng, state: s.wave, now: () => this.now, crew: on,
-      zombies: { world, rng, bite: (c, n, z) => { this.hurt(c, n, null, "zombie", z.x, z.z); }, pound: () => {}, fell: (q) => this.lay(q), spit: (q, x, y, z, ms) => this.spit(q, x, y, z, ms) },
+      zombies: { world, rng, clouds: () => this.clouds(), bite: (c, n, z) => { this.hurt(c, n, null, "zombie", z.x, z.z); }, pound: () => {}, fell: (q) => this.lay(q), spit: (q, x, y, z, ms) => this.spit(q, x, y, z, ms) },
       openGate: (i) => this.breakDoor(i),
       power: () => { s.dark.clear(); this.broadcast("boon", "power"); },
       tell: (k) => this.broadcast("boon", k),
@@ -687,6 +738,8 @@ export class BattleRoom extends Room<{ state: RoomState }> {
       won: () => this.finish("score"),
     }, this.goal);
   }
+  /** The smoke of this moment, as wide as it has grown. */
+  private clouds() { const out: Cloud[] = []; this.state.smokes.forEach((c) => out.push({ x: c.x, y: c.y + 0.9, z: c.z, r: SMOKE_R * Math.sqrt(Math.min(1, Math.max(0, (this.now - c.at) / SMOKE_GROW_MS))) })); return out; }
   private runWaves(now: number, ms: number) {
     const all = [...this.combatants.values()].filter((c) => c.state.inMatch);
     for (const c of all) if (c.windAt && c.move.down && now >= c.windAt) {
@@ -694,6 +747,8 @@ export class BattleRoom extends Room<{ state: RoomState }> {
       // It throws back whoever stands around.
       for (const q of this.dead!.all) if (Math.hypot(q.x - c.move.x, q.z - c.move.z) < 5) q.held = now + 1600;
     }
+    // Nobody inside: the dead wait too.
+    if (!this.inside.length) return;
     this.waves!.tick(now, ms);
     if (this.phase !== "playing") return;
     this.runSpit(now); this.sendDead(now, all);
@@ -721,7 +776,9 @@ export class BattleRoom extends Room<{ state: RoomState }> {
       let left = 0; for (const id of h.loot) { this.crated.delete(id); if (this.state.loot.delete(id)) left++; }
       if (left) for (const c of all) c.client.send("notice", "The midnight crate is burning");
     }
-    dead.tick(now, ms, dark, day >= SUNRISE, all); this.runSpit(now); this.sendDead(now, all);
+    dead.tick(now, ms, dark, day >= SUNRISE, all); this.runSpit(now);
+    if (now >= this.nextHunt) { this.nextHunt = now + 250; for (const c of all) { const n = c.state.alive ? dead.after(c, now) : 0; if (c.state.hunt !== n) c.state.hunt = n; } }
+    this.sendDead(now, all);
   }
   private sendDead(now: number, all: Combatant[]) {
     const dead = this.dead!;
@@ -730,9 +787,9 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     dead.mark(now);
     const living = all.filter((c) => c.state.alive).map((c) => c.move);
     // Whoever is out watches somebody else, so they are sent what any of the living can meet.
-    for (const c of all) if (c.state.connected) c.client.sendBytes("dead", dead.view(now, c.state.alive ? [c.move] : living));
+    for (const c of all) if (c.state.connected && !c.away) c.client.sendBytes("dead", dead.view(now, c.state.alive ? [c.move] : living));
   }
-  private beat = 0; private shown = false;
+  private nextHunt = 0; private beat = 0; private shown = false;
 
   /** Flares that nobody fired in the dark are worth nothing once the sun is up. */
   private spoilFlares() {
@@ -811,9 +868,9 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     this.lamps = hasNight(s as any) ? lampsOf(world.map, getWorld(s.map as MapId, s.size as MapSize)) : []; if (isWaves(s)) this.lamps.forEach((l, i) => { if (!l.street) this.breakLamp(i); }); else this.blackOut(rng); this.told = this.rumble = 0;
     this.spat = []; this.goal = goalOf(s as any);
     this.waves = isWaves(s) ? this.makeWaves(rng, world) : null; this.waves?.begin(s.startAt); if (!this.waves) s.wave.n = 0;
-    this.dead = this.waves ? this.waves.dead : hasZombies(s as any) ? new Zombies({ world, rng, bite: (c, n, z) => { this.hurt(c, n, null, "zombie", z.x, z.z); }, pound: (i, n) => this.wearDoor(i, n), fell: (q) => this.lay(q), spit: (q, x, y, z, ms) => this.spit(q, x, y, z, ms) }) : null;
+    this.dead = this.waves ? this.waves.dead : hasZombies(s as any) ? new Zombies({ world, rng, clouds: () => this.clouds(), bite: (c, n, z) => { this.hurt(c, n, null, "zombie", z.x, z.z); }, pound: (i, n) => this.wearDoor(i, n), fell: (q) => this.lay(q), spit: (q, x, y, z, ms) => this.spit(q, x, y, z, ms) }) : null;
     this.falling = []; this.suited = this.midnight = this.spent = false; this.crated.clear(); this.extra.clear(); this.hoard = null;
-    this.dropsAt = mode.royale ? planDrops(rng, s.size as MapSize).map((k) => dropSeconds(k, zonePace(s) * TIME_SCALE)) : [];
+    this.dropsAt = mode.royale ? planDrops(rng, s.size as MapSize, hasZombies(s as any)).map((k) => dropSeconds(k, zonePace(s) * TIME_SCALE)) : [];
     this.doorHp.clear(); this.canHp.clear();
     this.nades = []; this.due = [];
     this.zoneClock = 0;
@@ -836,7 +893,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     Object.assign(s.flight, mode.royale ? planFlight(rng, world.map.radius, s.startAt, TIME_SCALE) : { ms: 0 });
     const seat = flightAt(s.flight, s.startAt);
     // Everyone starts out dead so that spawn points only avoid players who are already placed.
-    for (const p of s.players.values()) p.alive = p.inMatch = false;
+    for (const p of s.players.values()) { p.alive = p.inMatch = p.out = p.tow = false; p.lead = ""; }
     for (const c of this.combatants.values()) c.mark = null;
     list.forEach((c) => {
       this.roster.set(c.state.id, { id: c.state.id, name: c.state.name, place: 0, kills: 0, deaths: 0, score: 0, team: c.state.team, damage: 0, survived: 0, zombies: 0 });
@@ -854,7 +911,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
   private hasten() {
     const s = this.state, soon = this.now + READY_MS;
     if (this.phase !== "countdown" || !this.mode.loadout || s.startAt <= soon) return;
-    const here = [...s.players.values()].filter((p) => p.inMatch && p.connected);
+    const here = this.inside.map((c) => c.state);
     if (!here.length || here.some((p) => !p.ready)) return;
     if (s.endAt) s.endAt += soon - s.startAt;
     s.startAt = soon;
@@ -867,6 +924,31 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     const p = flightAt(this.state.flight, this.now), v = Math.hypot(p.vx, p.vz) || 1, k = Math.min(1, 24 / v);
     Object.assign(c.move, { x: p.x - (p.vx / v) * 9, y: p.y - 3, z: p.z - (p.vz / v) * 9, vx: p.vx * k, vy: -4, vz: p.vz * k, mode: MODE.FREEFALL, cool: 0.3 });
     c.publish();
+    if (c.state.lead !== c.state.id) return;
+    // Everybody who follows leaves in the same moment and keeps their place beside the leader.
+    const nx = p.vx / v, nz = p.vz / v;
+    this.crew(c).filter((q) => q.state.lead === c.state.id && q.move.mode === MODE.PLANE).forEach((q, i) => {
+      const side = (i % 2 ? -1 : 1) * 3.2 * (1 + (i >> 1)), back = 2.2 * (1 + (i >> 1));
+      q.beside = [-nz * side - nx * back, nx * side - nz * back];
+      q.state.tow = true;
+      Object.assign(q.move, c.move, { x: c.move.x + q.beside[0], z: c.move.z + q.beside[1] }); q.publish();
+    });
+  }
+  /** Flies a player beside their leader, and hands them their own controls shortly before the ground. */
+  private tow(c: Combatant) {
+    const by = this.combatants.get(c.state.lead), m = c.move;
+    if (!by || !by.state.alive || by.move.mode === MODE.GROUND || by.move.mode === MODE.PLANE) { this.untow(c); return; }
+    const l = by.move, edge = this.world.map.radius;
+    m.x = l.x + c.beside[0]; m.z = l.z + c.beside[1]; m.y = l.y; m.vx = l.vx; m.vy = l.vy; m.vz = l.vz; m.mode = l.mode; m.cool = 0.4;
+    c.publish();
+    if (m.mode === MODE.CHUTE && (m.y - this.world.groundAt(m.x, m.z, m.y + 0.5) < 9 || Math.hypot(m.x, m.z) > edge - 2)) this.untow(c);
+  }
+  private untow(c: Combatant) { c.state.tow = false; c.state.lead = ""; c.move.cool = 0.4; }
+  /** Nobody follows somebody who is gone or does not want to lead. */
+  private unlead(c: Combatant) {
+    if (c.state.tow) this.untow(c);
+    if (c.state.lead !== c.state.id) { c.state.lead = ""; return; }
+    for (const q of this.combatants.values()) if (q.state.lead === c.state.id && !q.state.tow) q.state.lead = "";
   }
   /** Keeps a player in their seat. At the end of the line everybody has to leave. */
   private fly(c: Combatant, now: number) {
@@ -964,7 +1046,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
       for (const c of [...this.combatants.values()]) {
         if (!c.state.alive) continue;
         const v = this.garage.of(c), { impact, crash } = c.simulate(this.world, ms, v), fall = v ? 0 : fallDamage(impact);
-        if (c.move.mode === MODE.PLANE) this.fly(c, now);
+        if (c.move.mode === MODE.PLANE) this.fly(c, now); else if (c.state.tow) this.tow(c);
         if (v) {
           this.garage.carry(c, v); c.publish();
           if (c.state.seat === 0) this.crash(v, crash);
@@ -1012,6 +1094,8 @@ export class BattleRoom extends Room<{ state: RoomState }> {
       if (this.phase === "playing" && isCoop(this.mode) && s.zone.shrinking && s.zone.stage >= ZONE_STAGES.length - 1) this.finish("time");
     }
     if (this.live) this.waitForPlayers(now);
+    // The room outlives its match and everybody in it for a while.
+    if (this.clients.length) this.roomEmpty = 0; else if (!this.roomEmpty) this.roomEmpty = now; else if (now - this.roomEmpty > ROOM_KEEP_MS * WAIT_SCALE) this.autoDispose = true;
     if (s.phase === "ended" && now - this.endedAt > ENDED_MS) this.toLobby();
     s.time = now;
     if (++this.sinceAck >= 2) { this.sinceAck = 0; this.sendPrivate(now); }
@@ -1021,7 +1105,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
   private sendPrivate(now: number) {
     if (this.phase !== "playing" && this.phase !== "countdown") return;
     for (const c of this.combatants.values()) {
-      if (!c.state.alive || !c.state.connected) continue;
+      if (!c.state.alive || !c.state.connected || c.away) continue;
       const m = c.move;
       if (this.phase === "playing") {
         const ack: AckMsg = { q: c.lastSeq, x: m.x, y: m.y, z: m.z, vx: m.vx, vy: m.vy, vz: m.vz, g: m.grounded, m: m.mode, c: m.stance, v: m.vault, k: m.cool, l: m.climb, d: m.down, w: m.swim, a: m.air, e: m.worn };
@@ -1270,6 +1354,8 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     } satisfies KillMsg);
     if (!mode.respawns) {
       const left = mode.teams ? new Set([...this.combatants.values()].filter((q) => q.state.alive).map((q) => q.state.team)).size : s.alive;
+      // Everybody left the hospital, but may come back: the match waits for them.
+      if (this.waves && weapon === "left" && !this.inside.some((q) => q !== c)) return;
       if (left <= (this.solo ? 0 : 1)) this.finish("last");
       return;
     }
@@ -1297,16 +1383,22 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     }
   }
 
-  private aloneAt = 0; private emptyAt = 0;
+  private aloneAt = 0; private emptyAt = 0; private roomEmpty = 0;
+  /** Ends a match that has nobody left in it, without a winner. The room goes back to its lobby. */
+  private abandon() {
+    for (const c of [...this.combatants.values()]) if (c.away && !c.state.connected) { c.state.alive = false; this.forget(c); }
+    this.toLobby();
+  }
   /** Keeps a match going for a while when players are missing, then ends it. */
   private waitForPlayers(now: number) {
-    if (this.mode.royale && this.shut) for (const c of [...this.combatants.values()]) if (c.away && this.live) this.forget(c);
+    if (this.mode.royale && this.shut) for (const c of [...this.combatants.values()]) if (c.away && this.live) { if (c.state.connected) this.drop(c); else this.forget(c); }
     if (!this.live) return;
-    if (this.clients.length) this.emptyAt = 0;
+    if (this.inside.length) this.emptyAt = 0;
     else if (!this.emptyAt) this.emptyAt = now;
-    else if (now - this.emptyAt > ALONE_MS * WAIT_SCALE) this.autoDispose = true;
+    else if (now - this.emptyAt > ALONE_MS * WAIT_SCALE) { this.abandon(); return; }
     if (this.solo || !this.mode.respawns) return;
-    const here = [...this.combatants.values()].filter((c) => c.state.inMatch && c.state.connected);
+    const here = this.inside;
+    if (!here.length) { this.aloneAt = 0; return; }
     if (new Set(here.map((c) => (this.mode.teams ? c.state.team : c.state.id))).size > 1) this.aloneAt = 0;
     else if (!this.aloneAt) { this.aloneAt = now; for (const c of here) c.client.send("notice", "No opponents left. The match waits 2 minutes for them to come back"); }
     else if (now - this.aloneAt > ALONE_MS * WAIT_SCALE) this.finish("left");
@@ -1348,7 +1440,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     } else {
       rows.sort((a, b) => (mode.teams ? this.teamScore(b.team) - this.teamScore(a.team) || a.team - b.team : 0) || byRank(a, b));
       rows.forEach((r, i) => { r.place = i + 1; });
-      const present = rows.filter((r) => this.combatants.get(r.id)?.state.connected);
+      const inside = new Set(this.inside.map((c) => c.state.id)), present = rows.filter((r) => inside.has(r.id));
       if (mode.teams) { const best = Math.max(...s.scores), top = [...s.scores.keys()].filter((t) => s.scores[t] === best); team = why === "left" ? (present[0]?.team ?? -1) : top.length === 1 ? top[0] : -1; }
       else if (why === "left") win = present[0];
       else if (rows[0]?.score && (!rows[1] || byRank(rows[0], rows[1]) !== 0)) win = rows[0];
@@ -1363,18 +1455,19 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     };
     this.broadcast("result", result);
     // Whoever is still away has missed it, and their place in the room is free again.
-    for (const c of [...this.combatants.values()]) if (c.away) this.forget(c);
+    for (const c of [...this.combatants.values()]) if (c.away && !c.state.connected) this.forget(c);
   }
   private teamScore(t: number) { return this.state.scores[t] ?? 0; }
 
   private toLobby() {
     const s = this.state;
-    s.phase = "lobby"; this.autoDispose = true;
+    s.phase = "lobby"; this.emptyAt = this.aloneAt = 0;
+    for (const c of this.combatants.values()) c.away = false;
     s.alive = 0;
     s.endAt = 0;
     s.loot.clear(); s.doors.clear(); s.broken.clear(); s.dark.clear(); s.bodies.clear(); s.vehicles.clear(); s.smokes.clear(); s.drops.clear(); s.flares.clear();
     this.room = null; this.nades = []; this.due = []; this.dead = this.waves = null; this.lamps = [];
     Object.assign(s.wave, { n: 0, left: 0, at: 0, boss: 0, power: false, by: "", gun: "", out: 0, double: 0, onehit: 0 }); s.wave.boons.clear(); s.wave.boards.clear();
-    for (const p of s.players.values()) { p.inMatch = false; p.alive = false; p.ready = false; p.hp = MAX_HP; p.armor = p.helmet = p.vest = p.lid = 0; p.suit = p.lamp = false; p.ride = ""; p.help = 0; p.weapon = "fists"; p.flags = 0; p.backAt = 0; p.safe = false; p.points = p.slain = p.perks = 0; }
+    for (const p of s.players.values()) { p.inMatch = p.out = p.tow = false; p.lead = ""; p.alive = false; p.ready = false; p.hp = MAX_HP; p.armor = p.helmet = p.vest = p.lid = 0; p.suit = p.lamp = false; p.ride = ""; p.help = p.hunt = 0; p.weapon = "fists"; p.flags = 0; p.backAt = 0; p.safe = false; p.points = p.slain = p.perks = 0; }
   }
 }

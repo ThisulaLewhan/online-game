@@ -1,8 +1,8 @@
 import type { ChildProcess } from "node:child_process";
 import { Client } from "@colyseus/sdk";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { canUseDoor, DOOR, LEAVE_MOVED, ROOM_NAME, SEAT_HEADER, SERVER_ERR, shotOrigin } from "@dropzone/shared";
-import { Bot, sleep, startServer, until } from "./harness";
+import { canUseDoor, DOOR, LEAVE_MOVED, ROOM_NAME, SEAT_HEADER, shotOrigin } from "@dropzone/shared";
+import { Bot, poll, sleep, startServer, until } from "./harness";
 
 const URL_ = "http://localhost:2621";
 let srv: ChildProcess;
@@ -30,7 +30,6 @@ it("lets a browser on another site ask about its seat", async () => {
   const r = await fetch(`${URL_}/rooms/ABCDE`, { method: "OPTIONS", headers: { Origin: "https://example.com", "Access-Control-Request-Method": "GET", "Access-Control-Request-Headers": SEAT_HEADER } });
   expect(r.headers.get("access-control-allow-headers")!.toLowerCase().split(/, */)).toContain(SEAT_HEADER);
 });
-const refused = (p: Promise<unknown>) => p.then(() => null, (e) => e.code);
 const leave = (all: Bot[]) => Promise.all(all.map((b) => b.room.leave().catch(() => {})));
 
 it.concurrent("takes a player who left back into the match with their score, as often as they like", async () => {
@@ -38,7 +37,8 @@ it.concurrent("takes a player who left back into the match with their score, as 
   b.test({ state: { kills: 4, score: 4 } }); await until(() => a.others[0].score === 4);
   await b.room.leave(); await until(() => a.others[0]?.connected === false && !a.others[0].alive, 3000, "gone, but still listed");
   expect(a.state.phase).toBe("playing"); expect(await info(code, "B1")).toMatchObject({ started: true, back: 0, mode: "survival" }); expect((await info(code)).back).toBeNull();
-  expect(await refused(enter("X1", code))).toBe(SERVER_ERR.STARTED);
+  // somebody new waits in the lobby of the running match
+  const x1 = await enter("X1", code); expect(x1.me).toMatchObject({ inMatch: false, alive: false }); expect(a.state.phase).toBe("playing"); await x1.room.leave(); await until(() => a.state.players.size === 2, 3000);
   await until(() => a.notices.some((n) => /come back/.test(n)));
   const again = await enter("B1", code);
   await until(() => a.others.length === 1 && a.others[0].connected && a.others[0].alive, 3000, "back in the arena");
@@ -48,7 +48,7 @@ it.concurrent("takes a player who left back into the match with their score, as 
   // Nobody comes back: after a while the match is over, with everyone in the result.
   await again.room.leave(); await until(() => a.results.length, 9000, "over"); expect(a.results[0]).toMatchObject({ why: "left", winner: "A1" }); expect(a.results[0].rows).toHaveLength(2);
   expect(a.results[0].rows.find((r) => r.name === "B1")!.score).toBe(4);
-  await until(() => a.state.players.size === 1, 2000, "seat free"); expect(await refused(enter("B1", code))).toBe(SERVER_ERR.STARTED);
+  await until(() => a.state.players.size === 1, 2000, "seat free"); const late = await enter("B1", code); expect(late.me.inMatch).toBe(false); await until(() => a.state.phase === "lobby", 8000, "lobby again"); await late.room.leave();
   await leave([a]);
 }, 40000);
 
@@ -65,8 +65,10 @@ it.concurrent("lets a page that was closed or lost take over the same player at 
   await leave([host, third, c]);
   // everybody is gone: the match is kept for a moment and somebody can still return
   await sleep(1500); const last = await enter("C2", code); expect(last.state.phase).toBe("playing"); await last.room.leave();
-  await until(async () => (await fetch(`${URL_}/rooms/${code}`)).status === 404, 12000, "closed at last");
-}, 60000);
+  // The match ends without anybody in it, and the room is still there with its lobby.
+  await poll(async () => (await info(code)).started === false, 9000, "match over"); const home = await enter("A2", code); expect(home.state.phase).toBe("lobby"); expect(home.state.hostId).toBe(home.room.sessionId); expect(home.state.players.size).toBe(1);
+  await home.room.leave(); await poll(async () => (await fetch(`${URL_}/rooms/${code}`)).status === 404, 45000, "closed at last");
+}, 90000);
 
 it.concurrent("keeps the character of a royale player in place for the first minutes, then it is over for them", async () => {
   const [a, b, c] = await match(["A3", "B3", "C3"], { mode: "classic", size: "S", map: "desert", squad: 1 }), code = a.state.code;
@@ -75,9 +77,9 @@ it.concurrent("keeps the character of a royale player in place for the first min
   const left = (await info(code, "B3")).back; expect(left).toBeGreaterThan(1000); expect(left).toBeLessThan(12000);
   const again = await enter("B3", code); await until(() => again.inv, 3000); expect(again.inv!.medkits).toBe(3); expect(Math.hypot(again.me.x, again.me.z)).toBeLessThan(3); expect(again.me.alive).toBe(true);
   await again.room.leave(); await until(() => a.state.alive === 2, 15000, "time is up"); expect(a.state.players.size).toBe(2); expect(a.state.phase).toBe("playing");
-  expect((await info(code, "B3")).back).toBeNull(); expect(await refused(enter("B3", code))).toBe(SERVER_ERR.STARTED);
+  expect((await info(code, "B3")).back).toBeNull(); const b3 = await enter("B3", code); expect(b3.me.inMatch).toBe(false); expect(a.state.alive).toBe(2);
   // from now on leaving counts at once
-  await c.room.leave(); await until(() => a.results.length, 3000, "winner"); expect(a.results[0].winner).toBe("A3"); await leave([a]);
+  await c.room.leave(); await until(() => a.results.length, 3000, "winner"); expect(a.results[0].winner).toBe("A3"); await leave([a, b3]);
 }, 60000);
 
 it.concurrent("breaks an open door with shots, a loose one too", async () => {
@@ -108,3 +110,24 @@ it.concurrent("breaks an open door with shots, a loose one too", async () => {
   }
   await leave([a]);
 }, 90000);
+
+it.concurrent("lets players step out into the lobby and back into the match, and starts over when everybody is out", async () => {
+  const [a, b] = await match(["A5", "B5"], { mode: "survival" }), code = a.state.code;
+  b.room.send("out"); await until(() => b.me.out && !b.me.alive, 3000, "out"); expect(b.me).toMatchObject({ connected: true, inMatch: true }); expect(a.state.phase).toBe("playing");
+  b.room.send("endMatch"); await sleep(200); expect(a.state.phase).toBe("playing");
+  b.room.send("in"); await until(() => !b.me.out && b.me.alive, 3000, "in again");
+  a.room.send("out"); await until(() => a.me.out, 3000); a.room.send("endMatch"); await sleep(200); expect(a.state.phase).toBe("playing");
+  b.room.send("out"); await until(() => b.me.out, 3000); expect(a.state.hostId).toBe(a.room.sessionId);
+  a.room.send("endMatch"); await until(() => a.state.phase === "lobby", 3000, "lobby"); expect(a.state.code).toBe(code); expect(a.results).toHaveLength(0);
+  for (const p of a.state.players.values()) expect(p).toMatchObject({ inMatch: false, out: false, ready: false });
+  // the same room plays again
+  b.room.send("ready", true); await until(() => a.others[0].ready); a.room.send("start"); await until(() => a.state.phase === "playing", 20000, "second match"); expect(a.me.inMatch && b.me.inMatch).toBe(true);
+  await leave([a, b]);
+}, 60000);
+
+it.concurrent("keeps zombie waves for somebody who left them alone", async () => {
+  const [a] = await match(["A6"], { mode: "waves" });
+  a.room.send("out"); await until(() => a.me.out && !a.me.alive, 3000); await sleep(800); expect(a.state.phase).toBe("playing");
+  a.room.send("in"); await until(() => a.me.alive && !a.me.out, 3000); expect(a.state.alive).toBe(1);
+  a.room.send("out"); await until(() => a.state.phase === "lobby", 9000, "nobody came back"); await leave([a]);
+}, 60000);

@@ -582,7 +582,8 @@ export function bridge(b: Builder, len: number, deep: number, truss: boolean) {
       }
     }
     if (truss) b.box(i * s + 0.15, 5.9, 0, 0.28, 0.32, W, "metal", steel);
-    else if (i % 3 === 1) lamp(b, x, (i % 2 ? 1 : -1) * (edge - 0.45), i % 2 ? Math.PI : 0);
+    // Lamps on both sides in turn, close enough that their light meets.
+    if (i % 2) lamp(b, x, (i % 4 === 1 ? 1 : -1) * (edge - 0.45), (i % 4 === 1 ? 1 : -1) * Math.PI / 2);
     // piers stand in the river bed
     if (i && i % 2 === 0) { b.box(i * s, -deep, 0, 1.7, deep - 0.9, W - 2.4, "concrete", 0xaaa69a); b.box(i * s, -1.9, 0, 2.3, 1, W - 0.8, "concrete", pale); }
   }

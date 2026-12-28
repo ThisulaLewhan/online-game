@@ -158,6 +158,8 @@ export type ArenaId = keyof typeof ARENAS;
 export type MapId = RoyaleId | ArenaId;
 /** Sizes a map comes in, the larger one last. */
 export const sizesOf = (id: MapId): MapSize[] => { const m: MapInfo = MAPS[id]; return m.arena ? ["A"] : m.isle ? ["S", "L", "XL"] : ["S", "L"]; };
+/** A map whose houses and streets have lamps, so that a match on it can last into the night. */
+export const hasLamps = (id: MapId) => !!(MAPS[id] as MapInfo).isle;
 /** Every royale map in every size it comes in. */
 export const royaleMaps = () => MAP_IDS.flatMap((id) => sizesOf(id).map((size): [RoyaleId, RoyaleSize] => [id, size as RoyaleSize]));
 /** What is said about a map at one size. */

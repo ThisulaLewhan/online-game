@@ -63,7 +63,14 @@ button:disabled { cursor: not-allowed; }
 @media (prefers-reduced-motion: reduce) { .slide-in, .taken-in, .feed-row { animation: none; } }
 
 /* Phones and tablets. `short` is a phone held sideways. */
-:root { --sl: env(safe-area-inset-left, 0px); --sr: env(safe-area-inset-right, 0px); --st: env(safe-area-inset-top, 0px); --sb: env(safe-area-inset-bottom, 0px); --lift: calc(var(--sb) * 0.6); --bar: clamp(232px, calc(100vw - var(--sl) - var(--sr) - 470px), 308px); }
+:root { --sl: env(safe-area-inset-left, 0px); --sr: env(safe-area-inset-right, 0px); --st: env(safe-area-inset-top, 0px); --sb: env(safe-area-inset-bottom, 0px); --lift: calc(var(--sb) * 0.6); }
+/* A phone held sideways is wide but only a few centimetres high: everything is drawn smaller there, small print less so. */
+@media (pointer: coarse) and (max-height: 520px) {
+  html { font-size: 13.5px; }
+  :root { --text-xs: 11px; --text-sm: 12.5px; --text-base: 14px; }
+  /* iPhones zoom into fields with smaller letters */
+  input.field { font-size: 16px; }
+}
 @media (pointer: coarse) {
   html, body { overscroll-behavior: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; touch-action: manipulation; -webkit-text-size-adjust: 100%; }
 }

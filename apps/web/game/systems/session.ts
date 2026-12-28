@@ -105,7 +105,7 @@ class Session implements NetEvents {
       while (b.length > 2 && b[0].t < s.time - BUFFER_MS) b.shift();
     }
     for (const id of this.snaps.keys()) if (!s.players.has(id)) this.snaps.delete(id);
-    if (s.phase !== this.lastPhase) this.phaseChanged(s);
+    if (net.phase !== this.lastPhase) this.phaseChanged(s, net.phase);
     if (this.here && s.doors) this.things(s);
   }
 
@@ -169,11 +169,12 @@ class Session implements NetEvents {
     return b[0];
   }
 
-  private phaseChanged(s: NetState) {
+  /** `phase` is what goes on for this player: whoever steps out of a match is in the lobby while the others play. */
+  private phaseChanged(s: NetState, phase: NetState["phase"]) {
     const was = this.lastPhase;
-    this.lastPhase = s.phase;
+    this.lastPhase = phase;
     const me = s.players.get(net.id), g = useGame.getState();
-    if (s.phase === "countdown" || (was === "" && s.phase === "playing")) {
+    if (phase === "countdown" || ((was === "" || was === "lobby") && phase === "playing")) {
       if (me) {
         this.cur = newMoveState(me.x, me.y, me.z, me.flags & FLAG.PLANE || (s.phase === "countdown" && MODES[s.mode].royale) ? MODE.PLANE : me.flags & FLAG.FREEFALL ? MODE.FREEFALL : MODE.GROUND);
         this.board();
@@ -191,12 +192,15 @@ class Session implements NetEvents {
       const dead = me && s.phase === "playing" && !me.alive ? { by: "", weapon: "left" as const, place: 0, back: me.backAt > 0 } : null;
       g.set({ result: null, dead, feed: [], screen: "lobby", mapOpen: false, kitOpen: choose, bag: false, board: false, paused: !input.locked, hurt: null, hit: null });
     }
-    else if (s.phase === "playing") {
+    else if (phase === "playing") {
       g.set({ kitOpen: false });
       if (s.mode === "sniper") g.toast(`One AWM with ${AWM_ROUNDS} bullets lies in the middle of the map`);
     }
-    if (s.phase === "lobby" || s.phase === "countdown") { this.horde.clear(); this.hordeAt = 0; }
-    if (s.phase === "lobby") { g.set({ inv: null }); input.unlock(); }
+    if (phase === "lobby" || phase === "countdown") { this.horde.clear(); this.hordeAt = 0; }
+    if (phase === "lobby") {
+      if (net.waiting) { if (this.resultTimer) clearTimeout(this.resultTimer); g.set({ result: null }); }
+      g.set({ inv: null, dead: null, hurt: null, hit: null, paused: false, mapOpen: false, kitOpen: false, bag: false, board: false, feed: [] }); input.unlock();
+    }
   }
 
   sample(id: string, t = this.renderTime()): Snap | null {
@@ -226,7 +230,7 @@ class Session implements NetEvents {
       const car = this.ride ? this.cars.get(this.ride) : null;
       if (car) {
         if (this.drive) { this.driveWas = { ...this.drive }; this.steer(this.drive, car, buttons); this.jolt = Math.max(this.jolt, this.drive.hit); setHull(car.hull, this.drive, car.def); }
-      } else this.world.step(this.cur, buttons, yaw);
+      } else if (!this.towed) this.world.step(this.cur, buttons, yaw);
       for (const n of this.world.take() ?? []) {
         if (n.door !== undefined) { this.guess.set(`d${n.door}`, performance.now()); this.onDoor?.(n.door, DOOR.OPEN, false); }
         if (n.weak) { this.guess.set(`w${n.weak}`, performance.now()); this.onWeak?.(n.weak, true, false); }
@@ -248,6 +252,16 @@ class Session implements NetEvents {
     if (this.cur.mode !== MODE.PLANE || !f?.ms) return;
     const p = flightAt(f, this.serverNow());
     Object.assign(this.cur, { x: p.x, y: p.y, z: p.z, vx: p.vx, vy: 0, vz: p.vz });
+    this.prev = { ...this.cur }; this.err = { x: 0, y: 0, z: 0 };
+  }
+  /** In the air beside the leader of the jump, who flies for both. */
+  get towed() { return !!net.state?.players.get(net.id)?.tow && (this.cur.mode === MODE.FREEFALL || this.cur.mode === MODE.CHUTE); }
+  tow() {
+    if (!this.towed) return;
+    const p = this.sample(net.id); if (!p) return;
+    const mode = p.flags & FLAG.CHUTE ? MODE.CHUTE : MODE.FREEFALL;
+    if (mode === MODE.CHUTE && this.cur.mode === MODE.FREEFALL) sfx.chute();
+    Object.assign(this.cur, { x: p.x, y: p.y, z: p.z, vx: p.vx, vy: p.vy, vz: p.vz, mode, cool: 0.4 });
     this.prev = { ...this.cur }; this.err = { x: 0, y: 0, z: 0 };
   }
   private steer(d: DriveState, car: Car, buttons: number) { driveStep(this.world, d, car.def, buttons, car.net.fuel > 0 && car.net.hp > 0, car.hull); }
@@ -355,7 +369,8 @@ class Session implements NetEvents {
       return;
     }
     if (s.mode === MODE.PLANE) { this.cur.mode = MODE.PLANE; return; }
-    if (this.cur.mode === MODE.PLANE) sfx.whoosh();
+    if (this.cur.mode === MODE.PLANE) { sfx.whoosh(); if (net.state?.players.get(net.id)?.tow) { this.cur = s; this.prev = { ...s }; } }
+    if (this.towed) return;
     if (car) return; // a passenger goes where the vehicle goes
     let before = { ...s };
     for (const [, b, yaw] of this.pending) { before = { ...s }; this.world.step(s, b, yaw); }

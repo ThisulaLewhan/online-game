@@ -45,7 +45,7 @@ export function SettingsForm() {
       {touch && <Choice<30 | 60> label="Frame rate" value={s.mobileFps} options={[{ id: 30, name: "30, saves battery" }, { id: 60, name: "60, smoother" }]} onChange={(mobileFps) => s.set({ mobileFps })} />}
       <Toggle label="Lower resolution when the frame rate drops" on={s.adaptive} onChange={(adaptive) => s.set({ adaptive })} />
       <Toggle label="Show frame rate and ping" on={s.showFps} onChange={(showFps) => s.set({ showFps })} />
-      {!touch && <Toggle label="Show the list of keys during a match (K)" on={s.keyHints} onChange={(keyHints) => s.set({ keyHints })} />}
+      {!touch && <Toggle label="Key map open during a match (K)" on={s.keyHints} onChange={(keyHints) => s.set({ keyHints })} />}
       {touch
         ? <Slider label="Look sensitivity" value={s.touchSensitivity} min={0.3} max={3} step={0.05} show={(v) => v.toFixed(2)} onChange={(touchSensitivity) => s.set({ touchSensitivity })} />
         : <Slider label="Mouse sensitivity" value={s.sensitivity} min={0.2} max={3} step={0.05} show={(v) => v.toFixed(2)} onChange={(sensitivity) => s.set({ sensitivity })} />}
