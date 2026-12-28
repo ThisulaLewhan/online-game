@@ -20,7 +20,9 @@ export const useControls = create<Controls>()(
       },
     }),
     {
-      name: "dropzone-controls",
+      name: "dropzone-controls", version: 1,
+      // The controls have new places since version 1: what was moved before no longer fits among them. The hand stays as chosen.
+      migrate: (raw) => ({ left: (raw as Partial<Controls> | undefined)?.left === true, moved: {} }) as unknown as Controls,
       merge: (raw, now) => {
         const r = raw as Partial<Controls> | undefined, moved: Moved = {};
         for (const s of SHAPES) { const m = r?.moved?.[s]; if (m && typeof m === "object") moved[s] = Object.fromEntries(CONTROL_IDS.flatMap((k) => { const v = cleanPlace(k, m[k]); return v ? [[k, v]] : []; })); }

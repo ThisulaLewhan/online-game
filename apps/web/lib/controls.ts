@@ -1,5 +1,5 @@
 /** Where the on-screen controls sit. Plain numbers and no page access, so the rules can be tested on their own. */
-export const CONTROL_IDS = ["stick", "fire", "fire2", "aim", "jump", "crouch", "prone", "reload", "swap", "heal", "zoom", "breath", "loot", "use", "frag"] as const;
+export const CONTROL_IDS = ["stick", "fire", "fire2", "aim", "jump", "crouch", "prone", "reload", "zoom", "breath", "loot", "use", "bag"] as const;
 export type ControlId = (typeof CONTROL_IDS)[number];
 /** The game is played sideways only, so a shape is just a size class. */
 export type Shape = "phone-wide" | "tablet-wide";
@@ -12,18 +12,19 @@ export interface Frame { w: number; h: number }
 
 export const CONTROL_NAMES: Record<ControlId, string> = {
   stick: "Move", fire: "Shoot", fire2: "Shoot, other thumb", aim: "Aim", jump: "Jump", crouch: "Crouch", prone: "Lie down", reload: "Reload",
-  swap: "Switch weapon", heal: "Med kit", zoom: "Zoom", breath: "Hold breath", loot: "Pick up", use: "Use: doors, vehicles, revive", frag: "Grenades, stone, flare gun",
+  zoom: "Zoom", breath: "Hold breath", loot: "Pick up", use: "Use: doors, vehicles, revive", bag: "Bag",
 };
 export const SIZE: Record<ControlId, [number, number]> = {
-  stick: [84, 190], fire: [52, 130], fire2: [40, 110], aim: [40, 100], jump: [40, 100], crouch: [38, 90], prone: [38, 90], reload: [38, 90], swap: [38, 90], heal: [38, 90], zoom: [38, 90], breath: [38, 90], loot: [40, 76], use: [36, 70], frag: [38, 90],
+  stick: [84, 190], fire: [52, 130], fire2: [40, 110], aim: [40, 100], jump: [40, 100], crouch: [38, 90], prone: [38, 90], reload: [38, 90], zoom: [38, 90], breath: [38, 90], loot: [40, 76], use: [36, 70], bag: [38, 90],
 };
 export const ALPHA: [number, number] = [0.25, 1];
 
 const p = (side: "l" | "r", x: number, y: number, size: number): Place => ({ side, x, y, size, alpha: 1 });
+/** Placed as players know it from the big phone shooters: a second trigger over the stick, the bag in the corner under it, and
+ *  aim, jump and lie down in a column at the edge with fire, crouch and reload beside them. Guns, med kits and grenades are in the bar at the bottom. */
 const PHONE: Layout = {
-  stick: p("l", 88, 74, 116), fire: p("r", 124, 92, 80), fire2: p("l", 46, 171, 56), aim: p("r", 49, 141, 62), jump: p("r", 42, 64, 60), crouch: p("r", 194, 44, 52), prone: p("r", 194, 172, 50), reload: p("r", 202, 108, 52),
-  swap: p("r", 125, 168, 48), heal: p("l", 172, 196, 46), zoom: p("r", 46, 206, 50), breath: p("l", 148, 146, 50), loot: p("r", 202, 226, 50),
-  use: p("r", 170, 278, 44), frag: p("r", 258, 112, 52),
+  stick: p("l", 120, 96, 112), fire: p("r", 131, 106, 78), fire2: p("l", 42, 194, 56), aim: p("r", 48, 186, 56), jump: p("r", 48, 116, 54), crouch: p("r", 128, 32, 52), prone: p("r", 58, 44, 52), reload: p("r", 192, 34, 48),
+  zoom: p("r", 46, 246, 48), breath: p("l", 116, 194, 48), loot: p("r", 206, 226, 50), use: p("r", 172, 280, 44), bag: p("l", 36, 34, 48),
 };
 const TABLET: Layout = Object.fromEntries(Object.entries(PHONE).map(([k, v]) => [k, { ...v, x: Math.round(v.x * 1.25 + 8), y: Math.round(v.y * 1.25 + 40), size: Math.round(v.size * 1.22) }])) as Layout;
 export const DEFAULTS: Record<Shape, Layout> = { "phone-wide": PHONE, "tablet-wide": TABLET };
@@ -55,14 +56,16 @@ function touches(a: ControlId, A: Box, b: ControlId, B: Box) {
 }
 const inside = (b: Box, f: Frame) => b.x >= 0 && b.y >= 0 && b.x + b.w <= f.w && b.y + b.h <= f.h;
 
-/** Parts of the screen that controls stay clear of: map with the names under it, menu and bag, clock, weapons and health, and the middle where you aim. */
+/** How wide the bar with health, guns, med kits and grenades is. The style sheet has the same sum in `--bar`. */
+export const barWidth = (w: number) => Math.min(308, Math.max(232, w - 470));
+/** Parts of the screen that controls stay clear of: map with the names under it, menu and lamp, clock, weapons and health, and the middle where you aim. */
 export function reserved(f: Frame): Box[] {
-  const mid = f.w / 2;
+  const mid = f.w / 2, bar = barWidth(f.w);
   return [
     { x: 8, y: 6, w: 108, h: 160 },
     { x: f.w - 56, y: 6, w: 48, h: 102 },
     { x: mid - 105, y: 6, w: 210, h: 32 },
-    { x: mid - 104, y: f.h - 112, w: 208, h: 112 },
+    { x: mid - bar / 2, y: f.h - 112, w: bar, h: 112 },
     { x: mid - 48, y: f.h / 2 - 48, w: 96, h: 96 },
   ];
 }

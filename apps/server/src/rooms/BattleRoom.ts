@@ -2,8 +2,8 @@ import { Room, ServerError, type Client } from "@colyseus/core";
 import {
   ALONE_MS, LEAVE_MOVED, REJOIN_MS, AMMO, BLEED_PER_S, BOOMS, BTN, CAN_FUEL, CAN_HP, COUNTDOWN_MS, DOOR, DOOR_HP, DOWN_HP, DROPPED_MS, HEAL_AMOUNT, HEAL_MS, HARM, HOLD_RADIUS, HOLD_WORTH, LEAVE_KICKED, LOADOUT_MS, LOAD_GRACE_MS, LOBBY_RECONNECT_S, LONGEST_MATCH_MS, MATCH_RECONNECT_S, MAX_HP,
   MAX_PLAYERS, MAX_REWIND_MS, MODE, MODES, PATCH_MS, READY_MS, REFUEL_MS, RESTOCK_MS, REVIVE_HP, REVIVE_MS, REVIVE_RANGE, RIDE_RANGE, SERVER_ERR, SMOKE_MS, SPAWN_SAFE_MS, STEP_DT, SUNK, THROWS, TEAM_NAMES, TICK_HZ, WEAPONS, ZONE_STAGES, allowedGuns, blastAt, byRank, canReach, canUseDoor, cleanLoadout, cleanNickname, damageAt, driveSpeed, exposure, heightOf, nadeStep, throwFrom, zonePace,
-  ALARM_MS, CRATE, STAB_MS, sirenOn, STAB_REACH, Z_HP, FLARE_BURN_MS, FLARE_RISE_MS, MIDNIGHT, DROP_FALL_MS, DROP_LEAD_MS, DROWN_DPS, EMOTES, ZONE_REVEAL, crateBox, dropSeconds, planDrops, flightAt, heatNow, heatUp, nextTeam, planFlight, seatTeam, teamGap, fallDamage, goalOf, hasNight, hasZombies, packBody, Z_HEAR, hitLamp, hitZombie, sees, lampsOf, dayOf, DARK, PALE, SUNRISE, type Lamp, getWorld, mapKey, LADDER, RESPAWN_S, mayDrop, rulesOf, isAmmo, isWeapon, makeRng, mergeSettings, pelletDirs, planZones, shotOrigin, spreadFor, zoneAt,
-  type AckMsg, type BoomKind, type BoomMsg, type DropWhat, type FireMsg, type KillCause, type Nade, type NadeMsg, type HandMsg, type Rng, type SpitMsg, SPIT_R, type ThrowMsg, type UseMsg, type GameModeId, type GunId, type KillMsg, type MapId, type MapSize, type MatchSettings, type Phase, type ResultMsg, type ResultRow, type ShotMsg, type SpawnMsg, type World, type ZoneCircle,
+  ALARM_MS, CRATE, STAB_MS, SLASH_MS, slashDamage, inKnifeReach, sirenOn, STAB_REACH, Z_HP, FLARE_BURN_MS, FLARE_RISE_MS, MIDNIGHT, DROP_FALL_MS, DROP_LEAD_MS, DROWN_DPS, EMOTES, ZONE_REVEAL, crateBox, dropSeconds, planDrops, flightAt, heatNow, heatUp, nextTeam, planFlight, seatTeam, teamGap, fallDamage, goalOf, hasNight, hasZombies, packBody, Z_HEAR, hitLamp, hitZombie, sees, lampsOf, dayOf, DARK, PALE, SUNRISE, type Lamp, getWorld, mapKey, LADDER, RESPAWN_S, mayDrop, rulesOf, isAmmo, isWeapon, makeRng, mergeSettings, pelletDirs, planZones, shotOrigin, spreadFor, zoneAt,
+  type AckMsg, type BoomKind, type BoomMsg, type DropWhat, type FireMsg, type KillCause, type Nade, type NadeMsg, type HandMsg, type KnifeMsg, type Rng, type SpitMsg, SPIT_R, type ThrowMsg, type UseMsg, type GameModeId, type GunId, type KillMsg, type MapId, type MapSize, type MatchSettings, type Phase, type ResultMsg, type ResultRow, type ShotMsg, type SpawnMsg, type World, type ZoneCircle,
 } from "@dropzone/shared";
 import { DropState, FlareState, PlayerState, HoldState, RoomState, SmokeState, ZoneState } from "../schemas/state";
 import { spawnPoint } from "../systems/arena";
@@ -423,6 +423,17 @@ export class BattleRoom extends Room<{ state: RoomState }> {
       q.held = now + STAB_MS + 120;
       c.busy = { k: "stab", id: m.id, until: now + STAB_MS, x: c.move.x, z: c.move.z };
       c.invDirty = true;
+      this.broadcast("knife", [c.state.id, "stab"] satisfies KnifeMsg);
+    } else if (m.k === "slash") {
+      // The other end counts the time between strikes too. A little slack absorbs packets that bunch up.
+      const q = this.dead?.all.find((o) => o.id === Number(m.id));
+      if (!q || now < c.nextSlash - 60 || c.state.ride || c.move.climb || c.move.swim || !inKnifeReach(q, c.move, 0.8) || !canReach(world, c.move, q, 0.8)) return;
+      c.cancelActions();
+      c.nextSlash = Math.max(c.nextSlash, now - 60) + SLASH_MS; c.nextFire = Math.max(c.nextFire, now + SLASH_MS - 100);
+      this.broadcast("knife", [c.state.id, "slash"] satisfies KnifeMsg);
+      const dmg = slashDamage(q.k), killed = this.dead!.hurt(q, dmg, c, now);
+      if (killed) c.slain++;
+      c.client.send("hit", { dmg, head: false, killed, zombie: true, x: q.x, y: q.y + 1.2, z: q.z });
     }
   }
   private friends(a: Combatant, b?: Combatant) { return !!b && (a === b || (this.mode.teams && a.state.team === b.state.team)); }

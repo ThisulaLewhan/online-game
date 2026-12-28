@@ -14,8 +14,8 @@ const FILL_MS = 450, REFILL_MS = 2500;
 /** Those within so many metres join in when one of them has found somebody, and at most so many. */
 const JOIN = 25, JOINERS = 4;
 const WALK = 1.35, RUSH = 3, RUN = 4.7, RADIUS = 0.32;
-/** They notice somebody who stands in plain sight from SIGHT, or a few steps away when crouched or lying. Steps closer than CLOSE give away exactly where somebody is. */
-const SIGHT = 36, SIGHT_IDLE = 20, SIGHT_CROUCHED = 4, SIGHT_LYING = 2, CLOSE = 11;
+/** They notice somebody who stands in plain sight from SIGHT. Somebody low is only noticed close by and in front of them, FRONT being how narrow that is (0.5 is 60 degrees to either side), so anybody can sneak up from the side or from behind. Steps closer than CLOSE give away exactly where somebody is. */
+const SIGHT = 36, SIGHT_IDLE = 20, SIGHT_CROUCHED = 5, SIGHT_LYING = 2, FRONT = 0.5, CLOSE = 11;
 /** Ways searched for in one tick, and how far ahead they plan one. */
 const SEARCHES = 1, AHEAD = 24;
 const BITE_MS = 1300, BITE_AT = 420, BITE = 10 * (MAX_HP / 100);
@@ -190,7 +190,8 @@ export class Zombies {
     const q = this.all.find((o) => o.id === id);
     return q && ((q.s === Z.WALK && !q.target) || q.s === Z.SLEEP) && behind(q, m, slack) ? q : null;
   }
-  private die(q: Zombie, now: number) { q.s = Z.DEAD; q.at = now + Z_LIE_MS; q.target = null; q.door = -1; this.host.fell(q); }
+  /** It lies on the ground below it from then on, also when it was up on a wall. */
+  private die(q: Zombie, now: number) { q.y = Math.min(q.y, this.host.world.groundAt(q.x, q.z, q.y)); q.s = Z.DEAD; q.at = now + Z_LIE_MS; q.target = null; q.door = -1; this.host.fell(q); }
   poseAt(q: Zombie, t: number): ZombiePose { return { ...this.placeAt(q, t), k: q.k, s: q.s }; }
   private placeAt(q: Zombie, t: number): ZombiePose {
     t -= Z_LAG_MS;
@@ -332,7 +333,7 @@ export class Zombies {
       if (!nose && !(d < CLOSE && (d < steps(c) || (after && !low(c))))) {
         const ahead = ((m.x - q.x) * fx + (m.z - q.z) * fz) / (d || 1), far = after ? Z_LOSE : c.state.ride ? SIGHT * 1.2 : m.stance > 1.5 ? SIGHT_LYING : low(c) ? SIGHT_CROUCHED : q.pack.loud > now ? SIGHT : SIGHT_IDLE;
         // They see what is in front of them, not what is behind their back.
-        if (d > far || (!after && d > (low(c) ? 0.6 : 1.2) && ahead < (low(c) ? 0.3 : -0.2)) || !sees(world, q.x, eye, q.z, m.x, m.y + (m.stance > 1.5 ? 0.3 : 0.9), m.z, c.state.ride ? 2.4 : 0.3)) continue;
+        if (d > far || (!after && (low(c) ? ahead < FRONT : d > 1.2 && ahead < -0.2)) || !sees(world, q.x, eye, q.z, m.x, m.y + (m.stance > 1.5 ? 0.3 : 0.9), m.z, c.state.ride ? 2.4 : 0.3)) continue;
       }
       best = c; near = d;
     }

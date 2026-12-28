@@ -13,7 +13,7 @@ describe("touch layout", () => {
   });
   it("keeps the main controls where the defaults put them on a normal phone", () => {
     const f = frameOf(844, 390), d = defaultLayout("phone-wide", false), l = fit(d, f);
-    for (const k of ["stick", "fire", "aim", "jump", "crouch", "use", "frag"] as const) expect(l[k]).toEqual(d[k]);
+    for (const k of ["stick", "fire", "aim", "jump", "crouch", "use", "bag", "prone", "reload"] as const) expect(l[k]).toEqual(d[k]);
   });
   it("repairs a layout with everything piled up, at the largest size", () => {
     const f = frameOf(844, 390), d = defaultLayout("phone-wide", false);

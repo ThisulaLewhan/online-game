@@ -122,6 +122,19 @@ describe("the dead", () => {
     expect(Math.hypot(q.x - x, q.z - z)).toBeLessThan(was - 15);
     expect(s.z.hurt(q, 99, null, s.now())).toBe(false); expect(s.z.hurt(q, 1, null, s.now())).toBe(true); expect(q.s).toBe(Z.DEAD);
   });
+  it("fall to the ground when they are killed on a wall", () => {
+    const s = stage(3), [x, y, z] = flat(base), q = s.z.rise(x, z, 0, undefined, true, ZK.CLIMBER); q.s = Z.CLIMB; q.y = y + 4;
+    expect(s.z.hurt(q, 999, null, s.now())).toBe(true); expect(q.y).toBeCloseTo(s.world.groundAt(x, z, y + 1), 1);
+  });
+  it("see somebody who crouches up to five metres away, and only in front of them", () => {
+    const spotted = (away: number, angle: number, stance = 1) => {
+      const s = stage(4), [x, y, z] = flat(base, 24), q = s.z.rise(x, z, 0, { x, z, until: 1e9, loud: 0 }, true), who = person(x - Math.sin(angle) * away, y, z - Math.cos(angle) * away, 0, stance); q.wx = x; q.wz = z; let found = false;
+      s.run(3, [who], false, false, () => { found ||= !!q.target; if (!found) { q.yaw = 0; q.x = x; q.z = z; q.speed = 0; } }); return found;
+    };
+    for (const a of [0, 0.8, -0.8]) { expect(spotted(4.7, a), `4.7 m, ${a}`).toBe(true); expect(spotted(5.4, a), `5.4 m, ${a}`).toBe(false); }
+    for (const a of [1.4, -1.4, 2.2, Math.PI]) for (const d of [0.5, 1.2, 3, 4.7]) expect(spotted(d, a), `${d} m, ${a}`).toBe(false);
+    expect(spotted(4.7, 0, 2)).toBe(false); expect(spotted(12, 0, 0)).toBe(true);
+  });
   it("do not notice anybody who crouches or lies a few steps away, but do notice whoever walks", () => {
     for (const [stance, seen] of [[1, false], [2, false], [0, true]] as const) {
       const s = stage(4), [x, y, z] = flat(base, 24), who = person(x + 7, y, z, 1.5, stance); let found = false;

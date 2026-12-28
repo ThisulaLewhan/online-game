@@ -45,6 +45,8 @@ export class Combatant {
   nextThrow = 0;
   /** earliest time to call the team again while knocked down */
   nextHelp = 0;
+  /** when the knife can strike again */
+  nextSlash = 0;
   /** place marked on the map, and when the next change is allowed */
   mark: [number, number] | null = null;
   nextMark = 0;
@@ -92,7 +94,7 @@ export class Combatant {
     this.inv = emptyInventory();
     this.queue = [];
     this.past = [];
-    this.buttons = this.heat = this.shotAt = this.nextFire = this.reloadUntil = this.healUntil = this.safeUntil = this.budget = this.nextThrow = this.nextHelp = this.bleed = this.bumped = this.drown = 0;
+    this.buttons = this.heat = this.shotAt = this.nextFire = this.reloadUntil = this.healUntil = this.safeUntil = this.budget = this.nextThrow = this.nextHelp = this.nextSlash = this.bleed = this.bumped = this.drown = 0;
     this.busy = this.downBy = null;
     this.shun.clear();
     if (!back) { this.damage = this.slain = 0; this.state.kills = this.state.deaths = this.state.score = 0; }

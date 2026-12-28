@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import {
   BREATH_S, BTN, CRATE, FLARE_REACH, crateY, flareAt, DOOR, FLAG, HEAL_MS, MODE, PICKUP_RANGE, REVIVE_MS, REVIVE_RANGE, RIDE_RANGE, TEAM_NAMES, THROWS, VEHICLES, WEAPONS, canReach, canUseDoor, seatAt, byRank, clamp, clockText, dayAt, dayOf, hasNight, BOOMS, goalOf, LADDER, MAPS, rulesOf, heightOf, lerp, pelletDirs, heatNow, heatUp, recoilOf, flightAt, shotOrigin, smoothstep, EMOTE_S, type ResultMsg, spreadFor, stanceOf, dialZoom, nextMark, turnDial, submerged, wrapAngle, zoomFov, WATER_LEVEL, isMapSize, mapKey, MAX_HP, SIGHTS,
-  hasZombies, sees, hitZombie, behind, sirenOn, stepNoise, STAB_REACH, Z, ZK, Z_HEAR, DARK, SUNRISE, type DropWhat, type Daytime, type FireMsg, type MapId, type MapSize, type Phase, type SightId, type VehicleKind, type WeaponId,
+  hasZombies, sees, hitZombie, behind, sirenOn, stepNoise, STAB_REACH, SLASH_MS, inKnifeReach, Z, ZK, Z_HEAR, DARK, SUNRISE, type DropWhat, type Daytime, type FireMsg, type MapId, type MapSize, type Phase, type SightId, type VehicleKind, type WeaponId,
 } from "@dropzone/shared";
 import { nextHeld, throwables, type Held } from "@/lib/throwables";
 import { mapImage } from "@/components/hud/mapImage";
@@ -708,6 +708,9 @@ export class Engine {
       actor.toss();
     }
     session.thrown.length = 0;
+    // The own strike was shown when the key went down.
+    for (const [by, k] of session.cuts) { const actor = this.actors.get(by); if (!actor || (by === net.id && k === "slash")) continue; actor.knife(k); const { x, y, z } = actor.group.position; sfx.knife(by === net.id ? null : [x, y + 1.3, z], k === "stab"); }
+    session.cuts.length = 0;
     for (const m of session.booms) {
       const d = this.cam.position.distanceTo(tmp.set(m.x, m.y, m.z));
       this.fx.explode(m.x, m.y, m.z, m.k); sfx.boom([m.x, m.y + 0.5, m.z], d, m.k !== "frag"); this.lights.flash(m.x, m.y + 2, m.z, m.k === "frag" ? 9 : 14, m.k === "frag" ? 420 : 900);
@@ -1142,7 +1145,15 @@ export class Engine {
   /** A frag grenade has come down so close that it would hurt here. */
   private nadeNear(b: { x: number; y: number; z: number }) { return session.nades.some(({ k, n }) => k === "frag" && n.bounced > 0 && Math.hypot(n.x - b.x, n.y - b.y - 0.8, n.z - b.z) < BOOMS.frag.r); }
 
-  private use(u: Use) { session.flush(); net.send("use", { k: u.k, id: u.id }); }
+  private nextSlash = 0;
+  private use(u: Use) {
+    if (u.k === "slash") {
+      const now = performance.now(); if (now < this.nextSlash) return;
+      this.nextSlash = now + SLASH_MS; this.nextFire = Math.max(this.nextFire, now + SLASH_MS - 50);
+      this.stopWind(); input.aim = false; this.actors.get(net.id)?.knife("slash"); sfx.knife(null, false);
+    }
+    session.flush(); net.send("use", { k: u.k, id: u.id });
+  }
 
   /** Whether a vehicle is within arm's length, by the server's measure. */
   private nearCar(c: Car, range: number) {
@@ -1167,6 +1178,11 @@ export class Engine {
     if (rulesOf(s).teams) for (const q of s.players.values()) if (q.id !== net.id && q.alive && q.team === me.team && q.flags & FLAG.DOWN && !q.help && Math.hypot(q.x - b.x, q.z - b.z) < REVIVE_RANGE && canReach(w, b, q)) offer({ k: "revive", id: q.id, text: `Revive ${q.name}` }, -1);
     // One that has noticed nobody, from behind. That goes before any door.
     for (const q of session.dead) if ((q.s === Z.WALK || q.s === Z.SLEEP) && Math.abs(q.x - b.x) < STAB_REACH && Math.abs(q.z - b.z) < STAB_REACH && behind(q, b) && canReach(w, b, q, 0.6)) offer({ k: "stab", id: String(q.id), text: "Silent kill" }, -1 + Math.hypot(q.x - b.x, q.z - b.z) * 0.1);
+    // Any other within reach of the knife, as long as it is ahead.
+    for (const q of session.dead) {
+      const dx = q.x - b.x, dz = q.z - b.z, d = Math.hypot(dx, dz);
+      if (inKnifeReach(q, b) && dx * tmp.x + dz * tmp.z > 0.3 * d * Math.hypot(tmp.x, tmp.z) - 0.1 && canReach(w, b, q, 0.6)) offer({ k: "slash", id: String(q.id), text: "Knife" }, -0.6 + d * 0.1);
+    }
     w.map.doors.forEach((d, i) => {
       if (Math.abs(d.x - b.x) > 3 || Math.abs(d.z - b.z) > 3 || !canUseDoor(w, b, i)) return;
       offer({ k: "door", id: String(i), text: w.doors[i] === DOOR.OPEN ? "Close door" : "Open door" }, score(d.x, d.y + 1.1, d.z) + Math.hypot(d.x - b.x, d.z - b.z) * 0.04);

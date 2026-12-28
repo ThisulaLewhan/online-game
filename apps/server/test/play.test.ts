@@ -542,6 +542,23 @@ it.concurrent("one is killed from behind without a sound, and a thrown stone lur
   expect(alive().filter((q) => was.every(([x, z]) => Math.hypot(q.x - x, q.z - z) > 2.5)).length).toBeGreaterThan(1);
   await leave(all);
 }, 60000);
+it.concurrent("the knife kills any zombie that attacks with two strikes, for everybody to see, and only within reach", async () => {
+  const all = await grand(2, true), [a, b] = all, at = yard(a); let last: ZombieSnap[] = [], cuts: [string, string][] = [];
+  a.room.onMessage("dead", (m: Uint8Array) => { last = unpackZombies(m).list; }); b.room.onMessage("knife", (m: [string, string]) => { cuts.push(m); });
+  a.test({ at, share: 0.2 }); await until(() => a.ack?.m === 0);
+  const slash = () => a.room.send("use", { k: "slash", id: String(last.find((q) => q.s !== Z.DEAD)?.id) }), hits = () => a.hits.filter((h: any) => h.zombie);
+  for (const kind of [0, 2]) {
+    a.test({ calm: 1, at }); await sleep(400); a.hits.length = 0; cuts = [];
+    a.test({ zombies: [at[0] + 6, at[2], 1, kind], state: { hp: MAX_HP } }); await until(() => last.length === 1 && last[0].s !== Z.DEAD && last[0].k === kind, 3000, "one");
+    slash(); await sleep(250); expect(hits().length).toBe(0);
+    a.test({ at: [last[0].x + 1.2, at[1], last[0].z] }); await sleep(250);
+    // Hammering on the key does not make it faster.
+    slash(); slash(); slash(); await until(() => hits().length > 0, 1500, "first strike"); await sleep(200); expect(hits().length).toBe(1); expect(hits()[0].killed).toBe(false);
+    await sleep(350); slash(); await until(() => hits().length === 2, 1500, "second strike"); expect(hits()[1].killed).toBe(true);
+    await until(() => cuts.length === 2, 1500, "seen"); expect(cuts[0]).toEqual([a.room.sessionId, "slash"]);
+  }
+  await leave(all);
+}, 40000);
 it.concurrent("a shot at a parked car sets off its alarm, until somebody gets in or it runs out", async () => {
   const all = await match(2, "solo"), [a, b] = all, at = yard(a), y = (x: number, z: number) => a.world.map.height(x, z);
   const cars = () => [...a.state.vehicles.entries()] as [string, any][], had = new Set(cars().map(([k]) => k));

@@ -74,7 +74,9 @@ export type SpitMsg = [number, number, number, number, number, number, number];
 export type BoomKind = "frag" | "fuelcan" | "vehicle";
 export interface BoomMsg { k: BoomKind; x: number; y: number; z: number; r: number; /** grenade that caused it */ id: number }
 /** What a player can use besides loot. */
-export type UseKind = "door" | "ride" | "seat" | "revive" | "refuel" | "stab" | "help";
+export type UseKind = "door" | "ride" | "seat" | "revive" | "refuel" | "stab" | "slash" | "help";
+/** Who uses the knife, and whether it is the quiet stab from behind or a strike. */
+export type KnifeMsg = [string, "stab" | "slash"];
 export interface UseMsg { k: UseKind; id: string }
 export type DropWhat = "slot0" | "slot1" | "vest" | "helmet" | "ghillie" | "medkit" | "frag" | "smoke" | "fuelcan" | "flare" | "stone" | AmmoId;
 export type KillCause = WeaponId | "zone" | "fall" | "left" | "bleed" | "crash" | "water" | "zombie" | BoomKind;

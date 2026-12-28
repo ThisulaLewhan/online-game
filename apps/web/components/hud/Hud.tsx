@@ -25,6 +25,7 @@ import LoadoutPanel from "./LoadoutPanel";
 import MapView, { FullMap } from "./MapView";
 import { Board, Leaderboard, Progress } from "./Scores";
 import { Dot, Scope } from "./Scope";
+import TouchBar from "./TouchBar";
 import TouchControls from "./TouchControls";
 
 /** What the keys do, small in the corner, for people who are new to the game. */
@@ -123,8 +124,7 @@ export default function Hud() {
           <button type="button" aria-label="Menu" className="pointer-events-auto absolute right-[calc(var(--sr)+8px)] top-[calc(var(--st)+6px)] flex size-12 flex-col items-center justify-center gap-1.5 bg-ink/60" onClick={() => input.pauseTouch()}>
             <i className="h-0.5 w-5 bg-bone" /><i className="h-0.5 w-5 bg-bone" /><i className="h-0.5 w-5 bg-bone" />
           </button>
-          {alive && !hud.down && <button type="button" aria-label="Bag" className="pointer-events-auto absolute right-[calc(var(--sr)+8px)] top-[calc(var(--st)+60px)] flex size-12 items-center justify-center bg-ink/60" onClick={() => useGame.getState().set({ bag: !bag })}><Icon id="bag" className="size-7" /></button>}
-          {alive && !hud.down && hud.day && (hud.day.night > 0.08 || hud.day.lamp) && <button type="button" aria-label={hud.ride ? "Headlights" : "Head lamp"} aria-pressed={hud.day.lamp} data-testid="lamp" className={`pointer-events-auto absolute right-[calc(var(--sr)+8px)] top-[calc(var(--st)+114px)] flex size-12 touch-none items-center justify-center ${hud.day.lamp ? "bg-bone text-ink" : "bg-ink/60"}`} onPointerDown={() => input.onAction?.("lamp")}><Icon id="lamp" className="size-7" /></button>}
+          {alive && !hud.down && hud.day && (hud.day.night > 0.08 || hud.day.lamp) && <button type="button" aria-label={hud.ride ? "Headlights" : "Head lamp"} aria-pressed={hud.day.lamp} data-testid="lamp" className={`pointer-events-auto absolute right-[calc(var(--sr)+8px)] top-[calc(var(--st)+60px)] flex size-12 touch-none items-center justify-center ${hud.day.lamp ? "bg-bone text-ink" : "bg-ink/60"}`} onPointerDown={() => input.onAction?.("lamp")}><Icon id="lamp" className="size-7" /></button>}
         </>
       )}
 
@@ -172,10 +172,10 @@ export default function Hud() {
 
       {/* bottom: health and weapons */}
       {(alive || hud.watching) && (
-        <div className="absolute bottom-5 left-1/2 w-[30rem] -translate-x-1/2 touch:bottom-[calc(var(--sb)+8px)] touch:w-[13rem]">
+        <div className="absolute bottom-5 left-1/2 w-[30rem] -translate-x-1/2 touch:bottom-[calc(var(--sb)+8px)] touch:w-[var(--bar)]">
           {alive && hud.nextGun && <p className="mb-1 text-center text-lg font-medium touch:text-sm">Next: {hud.nextGun}</p>}
           {alive && hud.ride && <Dash hud={hud} touch={touch} />}
-          {alive && inv && !driving && !hud.down && !hud.plane && !hud.falling && <Weapons inv={inv} touch={touch} held={hud.held} riding={!!hud.ride} />}
+          {alive && inv && !driving && !hud.down && !hud.plane && !hud.falling && (touch ? <TouchBar inv={inv} held={hud.held} riding={!!hud.ride} /> : <Weapons inv={inv} held={hud.held} riding={!!hud.ride} />)}
           {!(touch && hud.ride) && (hud.armor > 0 || hud.helmet > 0) && (
             <div className="mb-1 flex gap-2">
               <Wear label="Helmet" value={hud.helmet} max={hud.lidLevel > 2 ? ARMOR_VALUE.helmet3 : ARMOR_VALUE.helmet2} />
@@ -328,28 +328,27 @@ function Noise({ far }: { far: number }) {
 }
 const ordinal = (n: number) => `${n}${n === 1 ? "st" : n === 2 ? "nd" : n === 3 ? "rd" : "th"}`;
 
-function Weapons({ inv, touch, held, riding }: { inv: InvMsg; touch: boolean; held: Held | null; riding: boolean }) {
+function Weapons({ inv, held, riding }: { inv: InvMsg; held: Held | null; riding: boolean }) {
   const items = throwables(inv, riding);
-  const act = (a: "slot0" | "slot1" | "heal") => touch ? { onPointerDown: () => input.onAction?.(a), role: "button" } : {};
   const [, tick] = useState(0);
   // The magazine is predicted locally, ahead of the server's count.
   useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 50); return () => clearInterval(t); }, []);
   return (
-    <div className="mb-2 flex items-end gap-2 touch:pointer-events-auto touch:mb-1 touch:touch-none touch:gap-1">
+    <div className="mb-2 flex items-end gap-2">
       {inv.slots.map((s, i) => {
         const on = inv.active === i && !held, w = s && WEAPONS[s.w];
         return (
-          <div key={i} {...act(i ? "slot1" : "slot0")} aria-label={touch ? `Weapon ${i + 1}: ${w?.name ?? "empty"}` : undefined} className={`flex-1 px-3 py-1 touch:min-w-0 touch:px-2 touch:py-0.5 ${on ? "border-b-2 border-ember bg-ink/75" : "border-b-2 border-transparent bg-ink/45 text-ash"}`}>
-            <p className="flex justify-between text-base font-medium touch:text-sm"><span className="truncate">{w?.name ?? "Empty"}</span><span className="text-ash touch:hidden">{i + 1}</span></p>
-            <div className="flex h-8 items-center justify-between touch:h-6">
-              <p className="whitespace-nowrap text-3xl font-bold leading-8 tabular-nums touch:text-xl touch:leading-6" data-testid={on ? "mag" : undefined}>{w?.ammo ? <>{session.mags[i]}<span className="text-xl font-medium text-ash touch:text-sm"> / {inv.ammo[w.ammo]}</span></> : ""}</p>
-              {w && w.id !== "fists" && <ItemImage kind={w.id} className={`h-8 w-14 min-w-0 touch:hidden ${on ? "" : "opacity-60"}`} />}
+          <div key={i} className={`flex-1 px-3 py-1 ${on ? "border-b-2 border-ember bg-ink/75" : "border-b-2 border-transparent bg-ink/45 text-ash"}`}>
+            <p className="flex justify-between text-base font-medium"><span className="truncate">{w?.name ?? "Empty"}</span><span className="text-ash">{i + 1}</span></p>
+            <div className="flex h-8 items-center justify-between">
+              <p className="whitespace-nowrap text-3xl font-bold leading-8 tabular-nums" data-testid={on ? "mag" : undefined}>{w?.ammo ? <>{session.mags[i]}<span className="text-xl font-medium text-ash"> / {inv.ammo[w.ammo]}</span></> : ""}</p>
+              {w && w.id !== "fists" && <ItemImage kind={w.id} className={`h-8 w-14 min-w-0 ${on ? "" : "opacity-60"}`} />}
             </div>
-            {w?.ammo && <p className={`truncate text-sm leading-tight touch:text-xs touch:leading-tight ${inv.ammo[w.ammo] ? "text-ash" : "text-ember"}`} data-testid={on ? "calibre" : undefined}>{AMMO[w.ammo].name}{touch ? "" : inv.ammo[w.ammo] ? " bullets" : " bullets, none left"}</p>}
+            {w?.ammo && <p className={`truncate text-sm leading-tight ${inv.ammo[w.ammo] ? "text-ash" : "text-ember"}`} data-testid={on ? "calibre" : undefined}>{AMMO[w.ammo].name}{inv.ammo[w.ammo] ? " bullets" : " bullets, none left"}</p>}
           </div>
         );
       })}
-      {!touch && items.length > 0 && (
+      {items.length > 0 && (
         <div className={`flex ${held ? "bg-ink/75" : "bg-ink/60"}`} data-testid="throwables" aria-label="Throwables, G">
           <span className="px-1.5 py-1 text-base font-medium text-ash">G</span>
           {items.map(({ k, n }) => (
@@ -359,7 +358,7 @@ function Weapons({ inv, touch, held, riding }: { inv: InvMsg; touch: boolean; he
           ))}
         </div>
       )}
-      <div {...act("heal")} aria-label={touch ? "Use med kit" : undefined} className={`w-16 bg-ink/60 px-2 py-1 touch:w-11 touch:px-2 touch:py-0.5 ${inv.medkits ? "" : "text-ash"}`}><p className="flex justify-between text-base font-medium touch:text-sm"><span>Med</span><span className="text-ash touch:hidden">H</span></p><p className="h-8 text-3xl font-bold leading-8 tabular-nums touch:h-6 touch:text-xl touch:leading-6">{inv.medkits}</p></div>
+      <div className={`w-16 bg-ink/60 px-2 py-1 ${inv.medkits ? "" : "text-ash"}`}><p className="flex justify-between text-base font-medium"><span>Med</span><span className="text-ash">H</span></p><p className="h-8 text-3xl font-bold leading-8 tabular-nums">{inv.medkits}</p></div>
     </div>
   );
 }

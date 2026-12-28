@@ -3,6 +3,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { SIGHTS, type SightId } from "@dropzone/shared";
 import { dial, glass } from "@/game/systems/glass";
+import { useTouch } from "@/lib/device";
 import { useGame } from "@/stores/game";
 
 const RED = "#ff4a2e";
@@ -29,7 +30,7 @@ const RETICLE: Partial<Record<SightId, { r: number; dark: ReactNode; lit: ReactN
  */
 export function Scope() {
   const on = useGame((s) => s.hud.scoped), sight = useGame((s) => s.hud.sight);
-  const breath = useGame((s) => Math.round(s.hud.breath * 20) / 20), holding = useGame((s) => s.hud.holding);
+  const breath = useGame((s) => Math.round(s.hud.breath * 20) / 20), holding = useGame((s) => s.hud.holding), touch = useTouch();
   const rim = useRef<HTMLDivElement>(null), mark = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     if (!on) return;
@@ -56,7 +57,7 @@ export function Scope() {
         <g fill="none" stroke={lit}>{look.lit}</g>
         {look.dot > 0 && <circle r={look.dot} fill={lit} />}
       </svg>
-      <div className="absolute flex flex-col items-start gap-1.5 text-2xl font-semibold leading-none text-bone/85 touch:text-base" style={{ left: `calc(50% + ${r * 0.8}vmin)`, top: `calc(50% + ${r * 0.72}vmin)` }}>
+      <div className="absolute flex flex-col items-start gap-1.5 text-2xl font-semibold leading-none text-bone/85 touch:text-base" style={touch ? { left: `calc(50% + ${r}vmin)`, top: `calc(50% + ${r * 0.3}vmin)` } : { left: `calc(50% + ${r * 0.8}vmin)`, top: `calc(50% + ${r * 0.72}vmin)` }}>
         <span ref={SIGHTS[id].max ? mark : undefined} key={id} data-testid="zoom">{SIGHTS[id].max ? "" : SIGHTS[id].short}</span>
         {breath < 1 && <span className="h-1 w-16 bg-ink/70"><i className={`block h-full ${holding ? "bg-bone" : "bg-ember"}`} style={{ width: `${breath * 100}%` }} /></span>}
       </div>

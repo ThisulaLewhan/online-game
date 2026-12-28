@@ -101,7 +101,9 @@ function crawler() {
   const g = new Geo(), part: number[] = [], { bone, old, flesh, rot, rag } = SKINS[ZK.CLIMBER], { hip, knee, shoulder, elbow } = CRAWL;
   const as = (p: number, f: () => void) => { const from = part.length; f(); for (let i = from; i < g.pos.n / 3; i++) part.push(p); };
   /** a strand of muscle between two points in the plane of the body, at `x` */
-  const strand = (w: number, d: number, c: string, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number) => { const dx = x1 - x0, dy = y1 - y0, dz = z1 - z0; g.soft(w, Math.hypot(dx, dy, dz) + w * 0.5, d, c, (x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2, Math.atan2(dz, dy), 0, -Math.atan2(dx, Math.hypot(dy, dz)) * Math.sign(dy || 1)); };
+  const strand = (w: number, d: number, c: string, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number) => { const dx = x1 - x0, dy = y1 - y0, dz = z1 - z0; g.soft(w, Math.hypot(dx, dy, dz) + w * 0.5, d, c, (x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2, Math.atan2(dz, dy), 0, -Math.atan2(dx, Math.hypot(dy, dz))); };
+  /** muscle over a joint, wide enough to stay closed however far the limb bends */
+  const joint = (d: number, c: string, x: number, y: number, z: number) => g.soft(d, d, d, c, x, y, z, 0, 0, 0, 0.45);
   as(P.TORSO, () => {
     g.soft(0.25, 0.2, 0.26, flesh, 0, 0.62, 0.3); g.soft(0.2, 0.17, 0.42, rot, 0, 0.66, 0.06); g.soft(0.38, 0.27, 0.36, flesh, 0, 0.72, -0.24);
     for (let i = 0; i < 9; i++) { const k = i / 8, z = 0.36 - k * 0.76, y = 0.73 + Math.sin(k * 2.6) * 0.1; g.box(0.05, 0.05, 0.07, bone, 0, y, z); g.cyl(0.002, 0.018, 0.09 + (i % 2) * 0.05, old, 0, y + 0.06, z + 0.03, 0.7, 0, 0, 5); }
@@ -116,10 +118,10 @@ function crawler() {
   });
   for (const s of [-1, 1]) {
     const L = s < 0;
-    as(L ? P.ARM_L : P.ARM_R, () => { strand(0.1, 0.1, flesh, s * shoulder[0], shoulder[1], shoulder[2], s * elbow[0], elbow[1], elbow[2]); strand(0.035, 0.035, bone, s * (shoulder[0] + 0.05), shoulder[1], shoulder[2] - 0.03, s * (elbow[0] + 0.03), elbow[1], elbow[2] - 0.03); });
-    as(L ? P.FORE_L : P.FORE_R, () => { strand(0.075, 0.075, rot, s * elbow[0], elbow[1], elbow[2], s * 0.38, 0.07, -0.42); strand(0.026, 0.026, bone, s * (elbow[0] + 0.03), elbow[1], elbow[2], s * 0.4, 0.08, -0.43); g.box(0.1, 0.05, 0.12, flesh, s * 0.38, 0.05, -0.46); for (let i = 0; i < 4; i++) g.cyl(0.002, 0.012, 0.19, i % 2 ? TOOTH : bone, s * 0.38 - 0.042 + i * 0.028, 0.03, -0.59, -Math.PI / 2 - 0.14, 0, 0, 5); });
-    as(L ? P.THIGH_L : P.THIGH_R, () => { strand(0.12, 0.13, flesh, s * 0.13, hip[1], hip[2], s * 0.24, knee[1], knee[2]); strand(0.03, 0.03, old, s * 0.19, hip[1] + 0.03, hip[2], s * 0.28, knee[1] + 0.03, knee[2]); });
-    as(L ? P.SHIN_L : P.SHIN_R, () => { strand(0.07, 0.075, rot, s * 0.24, knee[1], knee[2], s * 0.22, 0.09, 0.38); g.box(0.08, 0.05, 0.2, old, s * 0.22, 0.04, 0.3); for (let i = 0; i < 3; i++) g.cyl(0.002, 0.011, 0.09, bone, s * 0.22 - 0.025 + i * 0.025, 0.025, 0.17, -Math.PI / 2, 0, 0, 4); });
+    as(L ? P.ARM_L : P.ARM_R, () => { joint(0.17, flesh, s * (shoulder[0] - 0.02), shoulder[1], shoulder[2]); joint(0.1, rot, s * elbow[0], elbow[1], elbow[2]); strand(0.1, 0.1, flesh, s * shoulder[0], shoulder[1], shoulder[2], s * elbow[0], elbow[1], elbow[2]); strand(0.035, 0.035, bone, s * (shoulder[0] + 0.05), shoulder[1], shoulder[2] - 0.03, s * (elbow[0] + 0.03), elbow[1], elbow[2] - 0.03); });
+    as(L ? P.FORE_L : P.FORE_R, () => { strand(0.075, 0.075, rot, s * elbow[0], elbow[1], elbow[2], s * 0.38, 0.07, -0.42); strand(0.026, 0.026, bone, s * (elbow[0] + 0.03), elbow[1], elbow[2], s * 0.4, 0.08, -0.43); joint(0.085, rot, s * 0.38, 0.07, -0.42); g.box(0.1, 0.05, 0.12, flesh, s * 0.38, 0.05, -0.46); for (let i = 0; i < 4; i++) g.cyl(0.002, 0.012, 0.19, i % 2 ? TOOTH : bone, s * 0.38 - 0.042 + i * 0.028, 0.03, -0.59, -Math.PI / 2 - 0.14, 0, 0, 5); });
+    as(L ? P.THIGH_L : P.THIGH_R, () => { joint(0.18, flesh, s * 0.12, hip[1], hip[2]); joint(0.115, rot, s * 0.24, knee[1], knee[2]); strand(0.12, 0.13, flesh, s * 0.13, hip[1], hip[2], s * 0.24, knee[1], knee[2]); strand(0.03, 0.03, old, s * 0.19, hip[1] + 0.03, hip[2], s * 0.28, knee[1] + 0.03, knee[2]); });
+    as(L ? P.SHIN_L : P.SHIN_R, () => { strand(0.07, 0.075, rot, s * 0.24, knee[1], knee[2], s * 0.22, 0.09, 0.38); joint(0.08, rot, s * 0.22, 0.08, 0.37); g.box(0.08, 0.05, 0.2, old, s * 0.22, 0.04, 0.3); for (let i = 0; i < 3; i++) g.cyl(0.002, 0.011, 0.09, bone, s * 0.22 - 0.025 + i * 0.025, 0.025, 0.17, -Math.PI / 2, 0, 0, 4); });
   }
   return built(g, part);
 }
@@ -139,22 +141,25 @@ function plain() {
 }
 
 const f3 = (v: number[]) => `vec3(${v.map((n) => n.toFixed(3)).join()})`;
-/** `aAnim`: step, length of the stride, arms stretched out (or thrown back, below 0), blow. */
+/** `aAnim`: step, length of the stride (below 0: how far its limbs have fallen apart in death), arms stretched out (or thrown back, below 0), blow. */
 const poseOf = (R: Rig) => `attribute float aPart; attribute vec4 aAnim;
   vec3 bend(vec3 p, vec3 c, float a){ float s = sin(a), k = cos(a); p -= c; return vec3(p.x, p.y*k - p.z*s, p.y*s + p.z*k) + c; }
+  vec3 splay(vec3 p, vec3 c, float a){ float s = sin(a), k = cos(a); p -= c; return vec3(p.x*k - p.y*s, p.x*s + p.y*k, p.z) + c; }
   vec3 pose(vec3 p, float solid){
-    int part = int(aPart + 0.5); float ph = aAnim.x, st = aAnim.y, side = (part == 3 || part == 5 || part == 7 || part == 9) ? 1.0 : -1.0, sw = sin(ph)*side;
+    int part = int(aPart + 0.5); float limp = max(0.0, -aAnim.y), ph = aAnim.x*(1.0 - limp), st = max(0.0, aAnim.y), side = (part == 3 || part == 5 || part == 7 || part == 9) ? 1.0 : -1.0, sw = sin(ph)*side;
     if (part >= 6) {
       if (part >= 8) p = bend(p, ${f3(R.knee)}*solid, -0.12 - max(0.0, sin(ph + 1.1*side + (side > 0.0 ? 0.0 : 3.1416)))*(0.3 + st*0.8));
       p = bend(p, ${f3(R.hip)}*solid, 0.08 + sw*(0.12 + st*0.55));
+      if (limp > 0.0) { vec3 hp = vec3(0.12*side, ${R.hip[1].toFixed(3)}, ${R.hip[2].toFixed(3)}); p = splay(p, hp*solid, side*limp*(side > 0.0 ? 1.65 : 1.2)); }
     } else {
       if (part >= 2) {
         vec3 sh = ${f3(R.shoulder)}, el = ${f3(R.elbow)}; sh.x *= side; el.x *= side;
-        float lag = side > 0.0 ? 0.0 : 0.22, up = aAnim.z*(1.15 + lag) - sw*(0.1 + st*${R.swing.toFixed(2)})*(1.0 - aAnim.z*0.6) + 0.12;
+        float lag = side > 0.0 ? 0.0 : 0.22, up = limp*(side > 0.0 ? 0.9 : 0.1) + aAnim.z*(1.15 + lag) - sw*(0.1 + st*${R.swing.toFixed(2)})*(1.0 - aAnim.z*0.6) + 0.12;
         if (part >= 4) p = bend(p, el*solid, 0.3 + aAnim.z*0.25 + aAnim.w*0.5 + 0.1*sin(ph*0.7 + side));
         p = bend(p, sh*solid, up + aAnim.w*1.5);
+        if (limp > 0.0) p = splay(p, sh*solid, side*limp*1.4);
       }
-      if (part == 1) { p = bend(p, ${f3(R.neck)}*solid, 0.13*sin(ph*0.5) + aAnim.w*0.3 + max(0.0, -aAnim.z)*0.75); float a = 0.16*sin(ph*0.37), s = sin(a), k = cos(a); p.xz = vec2(p.x*k + (p.z+${(-R.neck[2]).toFixed(2)}*solid)*s, (p.z+${(-R.neck[2]).toFixed(2)}*solid)*k - p.x*s - ${(-R.neck[2]).toFixed(2)}*solid); }
+      if (part == 1) { p = bend(p, ${f3(R.neck)}*solid, 0.13*sin(ph*0.5) + aAnim.w*0.3 + max(0.0, -aAnim.z)*0.75); float a = 0.16*sin(ph*0.37) + limp*0.6, s = sin(a), k = cos(a); p.xz = vec2(p.x*k + (p.z+${(-R.neck[2]).toFixed(2)}*solid)*s, (p.z+${(-R.neck[2]).toFixed(2)}*solid)*k - p.x*s - ${(-R.neck[2]).toFixed(2)}*solid); }
       // The trunk sways over the hips.
       p = bend(p, ${f3(R.hip)}*solid, -0.1*st - 0.06*sin(ph*2.0)*st);
       float r = 0.09*sin(ph), s = sin(r), k = cos(r); p.y -= ${R.hip[1].toFixed(2)}*solid; p.xy = vec2(p.x*k - p.y*s, p.x*s + p.y*k); p.y += ${R.hip[1].toFixed(2)}*solid;
@@ -164,7 +169,7 @@ const poseOf = (R: Rig) => `attribute float aPart; attribute vec4 aAnim;
   }`;
 
 /** What this browser makes of one of them. */
-interface Body { phase: number; stride: number; reach: number; blow: number; blowAt: number; up: number; fall: number; deadAt: number; x: number; z: number; speed: number; s: number; knock: number; seen: number; dug: number; lean: number; /** how far a climber is up against the wall, and whether one still lies asleep */ rear: number; nap: number }
+interface Body { phase: number; stride: number; reach: number; blow: number; blowAt: number; up: number; fall: number; deadAt: number; x: number; z: number; speed: number; s: number; knock: number; seen: number; dug: number; lean: number; /** how far a climber is up against the wall, and whether one still lies asleep */ rear: number; nap: number; /** height it is seen at, and how fast it falls from a wall */ y: number; drop: number }
 
 const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(0, 0, 0, "YXZ"), v = new THREE.Vector3(), one = new THREE.Vector3();
 /** Angle at which one that fell lies on the ground there, on its back or its face. */
@@ -174,6 +179,13 @@ const lying = (x: number, y: number, z: number, yaw: number, back: number) => {
 };
 /** A sleeper lies on its face, awake or dead. The others fall either way. */
 const backOf = (id: number, k: number) => (k === ZK.SLEEPER || k === ZK.CLIMBER ? -1 : id & 1 ? 1 : -1);
+/** A climber that dies: its legs give way, it rolls over onto its back and all limbs drop to the sides, `k` from 0 to 1. Turn, roll and lift, along the ground it lies on. */
+const FLIP_MS = 850;
+const flipped = (x: number, y: number, z: number, yaw: number, id: number, k: number): [number, number, number] => {
+  const { map } = session.world, s = Math.sin(yaw) * 0.6, c = Math.cos(yaw) * 0.6, on = Math.abs(map.height(x, z) - y) < 0.25, slope = (dx: number, dz: number) => (on ? clamp(Math.atan2(map.height(x + dx, z + dz) - map.height(x - dx, z - dz), 1.2), -0.7, 0.7) : 0);
+  const u = clamp((k - 0.15) / 0.85, 0, 1), roll = u * u * (3 - 2 * u) * Math.PI;
+  return [slope(-s, -c) * k, (id & 1 ? 1 : -1) * roll + slope(c, -s) * k, 0.46 * (1 - Math.cos(roll)) - 0.22 * Math.sin(Math.min(1, k * 1.6) * Math.PI)];
+};
 /** Kinds standing about in the lobby. */
 const CAST = [0, 3, 1, 4, 0, 2, 0, 1, 3, 0, 4, 2];
 const GLOBS = 10, PUDDLE_MS = 5000;
@@ -251,13 +263,14 @@ export class ZombieView {
     for (const l of this.laid) l.n = 0;
     for (const { id, p, d } of near) {
       const kind = p.k ?? 0, own = this.laid[kind], l = d < FULL_FAR && own.n < own.most ? own : this.laid[this.laid.length - 1]; if (l.n >= l.most) break;
-      const [ph, st, re] = this.limbs.get(id) ?? [(id * 1.7) % 6.28, 0, 0.2], [turn, up] = this.grave(p, id, kind);
-      q.setFromEuler(e.set(turn, p.yaw, 0)); l.mesh.setMatrixAt(l.n, m.compose(v.set(p.x, p.y + up, p.z), q, one.setScalar(scaleOf(id)))); l.anim.setXYZW(l.n, ph, st, re, 0); l.n++;
+      // Far away a climber is the same plain shape as the others, so it lies as they do.
+      const flip = l === own && kind === ZK.CLIMBER, [ph, st, re] = flip ? [0, -1, 0] : this.limbs.get(id) ?? [(id * 1.7) % 6.28, 0, 0.2], [turn, roll, up] = flip ? flipped(p.x, p.y, p.z, p.yaw, id, 1) : (([a, b]) => [a, 0, b])(this.grave(p, id, kind));
+      q.setFromEuler(e.set(turn, p.yaw, roll)); l.mesh.setMatrixAt(l.n, m.compose(v.set(p.x, p.y + up, p.z), q, one.setScalar(scaleOf(id)))); l.anim.setXYZW(l.n, ph, st, re, 0); l.n++;
     }
     for (const l of this.laid) this.show(l);
   }
-  /** How a dead one is turned, and how far it is lifted so that it does not sink in. A climber only sinks down flat. */
-  private grave(p: ZombiePose, id: number, kind: number): [number, number] { return kind === ZK.CLIMBER ? [0, -0.42] : [lying(p.x, p.y, p.z, p.yaw, backOf(id, kind)), kind === ZK.SPITTER || kind === ZK.SLEEPER ? 0.24 : 0.13]; }
+  /** How a dead one is turned, and how far it is lifted so that it does not sink in. */
+  private grave(p: ZombiePose, id: number, kind: number): [number, number] { return [lying(p.x, p.y, p.z, p.yaw, backOf(id, kind)), kind === ZK.SPITTER || kind === ZK.SLEEPER ? 0.24 : 0.13]; }
 
   /** The lobby with zombies switched on: they stand about behind the players, sway, and reach out now and then. */
   haunt(dt: number, spots: readonly { x: number; y: number; z: number; yaw: number }[]) {
@@ -285,8 +298,10 @@ export class ZombieView {
       const b = h.length, last = h[b - 1], kind = Math.min(4, last.k ?? 0), crawls = kind === ZK.CLIMBER; let x = last.x, y = last.y, z = last.z, yaw = last.yaw, s = last.s;
       for (let i = b - 1; i > 0; i--) { const a = h[i - 1], c = h[i]; if (a.t > t) continue; const k = clamp((t - a.t) / (c.t - a.t), 0, 1); x = lerp(a.x, c.x, k); y = lerp(a.y, c.y, k); z = lerp(a.z, c.z, k); yaw = a.yaw + wrapAngle(c.yaw - a.yaw) * k; s = k < 0.5 ? a.s : c.s; break; }
       let o = this.bodies.get(id);
-      if (!o) this.bodies.set(id, (o = { phase: (id * 1.7) % 6.28, stride: 0, reach: 0, blow: 0, blowAt: 0, up: s === Z.RISE ? 0 : 1, fall: s === Z.DEAD ? 1 : 0, deadAt: s === Z.DEAD ? now - 2000 : 0, x, z, speed: 0, s, knock: now + Math.random() * 700, seen: 0, dug: 0, lean: 0, rear: 0, nap: s === Z.SLEEP ? 1 : 0 }));
+      if (!o) this.bodies.set(id, (o = { phase: (id * 1.7) % 6.28, stride: 0, reach: 0, blow: 0, blowAt: 0, up: s === Z.RISE ? 0 : 1, fall: s === Z.DEAD ? 1 : 0, deadAt: s === Z.DEAD ? now - 2000 : 0, x, z, speed: 0, s, knock: now + Math.random() * 700, seen: 0, dug: 0, lean: 0, rear: 0, nap: s === Z.SLEEP ? 1 : 0, y, drop: 0 }));
       o.seen = tick;
+      // Shot off a wall it drops, faster and faster.
+      if (s === Z.DEAD) { o.drop += 18 * dt; y = o.y = Math.max(y, o.y - o.drop * dt); } else { o.y = y; o.drop = 0; }
       const d = Math.hypot(x - cam.x, y - cam.y, z - cam.z), at: [number, number, number] = [x, y + 1.4, z];
       // Hands and skull come first, the rest once it is free.
       if (s === Z.RISE) { o.up = Math.min(0.62, o.up + (dt * 1000 / Z_RISE_MS) * 0.62); if (d < 60 && (o.dug -= dt) <= 0) { o.dug = 0.22; fx.dust(x, y, z, 3); } } else if (o.up < 1) o.up = Math.min(1, o.up + dt * 1.6);
@@ -308,11 +323,12 @@ export class ZombieView {
       // Asleep it lies on its face. It pushes itself up when something wakes it.
       if (s !== Z.DEAD) o.nap = s === Z.SLEEP ? 1 : Math.max(0, o.nap - dt * 1.25);
       o.rear += ((crawls && s === Z.CLIMB ? 1 : 0) - o.rear) * ease;
-      const down = Math.max(o.fall, o.nap * o.nap * (3 - 2 * o.nap)), [turn, lift] = down ? this.grave({ x, y, z, yaw }, id, kind) : [0, 0];
-      q.setFromEuler(e.set(down * turn + o.rear * 1.35, yaw, 0));
+      const down = Math.max(o.fall, o.nap * o.nap * (3 - 2 * o.nap)), dying = crawls && s === Z.DEAD ? clamp((now - o.deadAt) / FLIP_MS, 0, 1) : 0;
+      const [turn, roll, lift] = dying ? flipped(x, y, z, yaw, id, dying) : down && !crawls ? (([a, b]) => [a * down, 0, b * down])(this.grave({ x, y, z, yaw }, id, kind)) : [0, 0, 0];
+      q.setFromEuler(e.set(turn + o.rear * 1.35, yaw, roll));
       const l = this.crowd[kind], out = o.lean - o.rear * 0.2;
-      m.compose(v.set(x + Math.sin(yaw) * out, y - (1 - o.up) * 1.95 + down * lift, z + Math.cos(yaw) * out), q, one.setScalar(scaleOf(id))); l.mesh.setMatrixAt(l.n, m);
-      l.anim.setXYZW(l.n++, o.nap >= 1 ? id : o.phase, o.stride, o.reach * (1 - down * 0.8), o.blow);
+      m.compose(v.set(x + Math.sin(yaw) * out, y - (1 - o.up) * 1.95 + lift, z + Math.cos(yaw) * out), q, one.setScalar(scaleOf(id))); l.mesh.setMatrixAt(l.n, m);
+      l.anim.setXYZW(l.n++, o.nap >= 1 ? id : o.phase, dying ? lerp(o.stride, -1, Math.min(1, dying * 1.25)) : o.stride, o.reach * (1 - down * 0.8), o.blow);
       n++;
       if (s === Z.DEAD) continue;
       list.push({ id, x, y, z, yaw, s, k: kind });

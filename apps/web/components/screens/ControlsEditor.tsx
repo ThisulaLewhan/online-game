@@ -8,7 +8,7 @@ import { Face, spot, useFrame } from "../hud/TouchControls";
 import { Btn, Choice, TurnPhone } from "../ui";
 import { usePortrait } from "@/lib/device";
 
-const ZONES = ["Map", "Menu and bag", "Clock", "Weapons and health", "Aim point"];
+const ZONES = ["Map", "Menu and lamp", "Clock", "Weapons and health", "Aim point"];
 
 /** Drag controls where the thumbs want them. The game is played sideways, so upright it only asks to turn. */
 export default function ControlsEditor({ onClose }: { onClose: () => void }) {

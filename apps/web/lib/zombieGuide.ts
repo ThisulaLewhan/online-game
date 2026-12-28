@@ -3,8 +3,9 @@ import { SPIT_FAR, Z_LOSE } from "@dropzone/shared";
 /** What to know before a night with zombies: what to do, and why. The first ones matter most: the lobby shows six of them, phones fewer, and How to play all. */
 export const ZOMBIE_HOURS = "Zombies rise from 8 PM to 4 AM";
 export const ZOMBIE_GUIDE: [string, string][] = [
-  ["Crouch in the open", "They are everywhere, but do not hear somebody who sneaks. The ear by your health shows how far you are heard."],
-  ["Kill from behind", "Sneak up to one that has not noticed you and use Silent kill."],
+  ["Crouch in the open", "They are everywhere, but do not hear somebody who sneaks. They see you only up to 5 m in front of them. The ear by your health shows how far you are heard."],
+  ["Kill from behind", "Sneak around one that has not noticed you, more than 5 m from its face, and press F or tap Silent kill. One stab with your knife, without a sound."],
+  ["Knife one that attacks", "Close to it, F or the Knife button strikes. Two strikes kill any kind, and nobody hears it."],
   ["Throw a stone", "They go to look where it lands. Pick stones up outside, most lie near rocks. You can carry five."],
   [`Get ${Z_LOSE} m away`, "Then they lose you and give up."],
   ["Do not camp on roofs", "They climb walls, and smell you after 45 seconds. Shoot a climber and it falls."],

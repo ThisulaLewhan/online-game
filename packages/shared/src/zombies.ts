@@ -34,6 +34,10 @@ export function behind(p: ZombiePose, m: { x: number; y: number; z: number }, sl
   // One that lies asleep can be reached from any side.
   return d < STAB_REACH + slack && Math.abs(m.y - p.y) < 1.2 && (p.s === Z.SLEEP || dx * -Math.sin(p.yaw) + dz * -Math.cos(p.yaw) < -0.2 * d);
 }
+/** Every player has a knife against them. A strike with it takes half of what a healthy one has, so two of them kill any kind. */
+export const SLASH_MS = 600, slashDamage = (kind = 0) => Math.ceil(Z_KIND_HP[kind] / 2);
+/** Whether the knife reaches one of them from where somebody stands. */
+export const inKnifeReach = (p: ZombiePose, m: { x: number; y: number; z: number }, slack = 0) => p.s !== Z.DEAD && Math.hypot(m.x - p.x, m.z - p.z) < STAB_REACH + slack && Math.abs(m.y - p.y) < 1.2;
 /** They give up on anybody who gets further away than this. */
 export const Z_LOSE = 40;
 /** A body as it is kept in the match state: place and heading. */

@@ -92,6 +92,12 @@ const GRIP_R = turn(1.25, 0, 0), GRIP_U = turn(0, 0.65, 1.75), GRIP_C = turn(1.0
 /** The muzzle of the model points along -x and its grip along +z. */
 const FLARE_HOLD = new Q().setFromRotationMatrix(new THREE.Matrix4().makeBasis(new V(0, 0, 1), new V(-1, 0, 0), new V(0, -1, 0)));
 
+/** Ways of the hand with the knife: seconds, then right, up and back in metres. A stab waits for the right moment, a strike sweeps across. */
+type Way = readonly (readonly [number, number, number, number])[];
+const STAB: Way = [[0, 0.25, 1.2, -0.3], [0.3, 0.3, 1.6, -0.02], [0.44, 0.3, 1.62, 0], [0.56, 0.05, 1.34, -0.62], [0.74, 0.05, 1.32, -0.6], [0.95, 0.25, 1.2, -0.3]];
+const SWING: Way = [[0, 0.25, 1.2, -0.3], [0.13, 0.52, 1.52, -0.1], [0.23, 0.16, 1.42, -0.62], [0.34, -0.28, 1.14, -0.4], [0.6, 0.25, 1.2, -0.3]], BACKHAND: Way = [[0, 0.25, 1.2, -0.3], [0.13, -0.26, 1.46, -0.3], [0.23, 0.14, 1.4, -0.62], [0.34, 0.52, 1.2, -0.22], [0.6, 0.25, 1.2, -0.3]];
+const along = (w: Way, t: number) => { const i = Math.max(1, w.findIndex((k) => k[0] >= t)), a = w[i - 1], b = w[i], k = smoothstep(a[0], b[0], t); return [lerp(a[1], b[1], k), lerp(a[2], b[2], k), lerp(a[3], b[3], k)] as const; };
+
 /** weapons whose recoil takes a moment to settle */
 const SLOW = new Set<WeaponId>(["fists", "shotgun", "scout", "sniper", "magnum"]);
 /** seconds to work the action by hand after a shot */
@@ -161,7 +167,7 @@ export class Soldier {
   private bones: THREE.Bone[];
   private gun = new THREE.Mesh(new THREE.BufferGeometry(), gunMaterial);
   /** a grenade, a stone or the flare gun in the right hand */
-  private item: THREE.Mesh | null = null; private itemKind: Held | null = null; private grab = 0;
+  private item: THREE.Mesh | null = null; private itemKind: Held | "knife" | null = null; private grab = 0;
   private chute: THREE.Group | null = null;
   private weapon: WeaponId = "fists"; private sight: SightId | null = null;
   private phase = 0; private aim = 0; private run = 0; private ground = 1; private legYaw = 0; private dead = 0; private kick = 0; private clock = Math.random() * 10;
@@ -212,6 +218,9 @@ export class Soldier {
   /** The arm whips forward from wherever it was. */
   toss() { this.tossed = 0; this.tossFrom.copy(this.handWas); }
   private tossFrom = new THREE.Vector3(0.3, 1.4, -0.2); private handWas = new THREE.Vector3(0.3, 1.4, -0.2);
+  /** The knife comes out for one quiet stab or one strike. Strikes alternate between the two sides. */
+  knife(kind: "stab" | "slash") { this.cut = 0; this.cutLen = kind === "stab" ? 0.95 : 0.6; if (kind === "stab") this.cutPath = STAB; else { this.cutPath = this.cutPath === SWING ? BACKHAND : SWING; } }
+  private cutX = 0; private cut = 9; private cutLen = 0; private cutPath = STAB;
   /** Where the thing in the hand is in the world, or null while none is drawn. */
   itemAt() { return this.item?.visible ? this.item.getWorldPosition(new THREE.Vector3()) : null; }
   /** Puts on what the server says this player wears: 0 nothing, 1 light, 2 heavy, 3 elite. As a vest, OWN is the one that belongs to the outfit. */
@@ -284,7 +293,11 @@ export class Soldier {
     dt = Math.min(dt, 0.1);
     this.clock += dt;
     const ease = (v: number, to: number, r: number) => lerp(v, to, 1 - Math.exp(-r * dt));
-    const f = s.flags, falling = !!(f & FLAG.FREEFALL), chute = !!(f & FLAG.CHUTE), gnd = !!(f & FLAG.GROUND);
+    this.cut += dt;
+    const cutting = this.cut < this.cutLen && s.alive && !s.ride && !(s.flags & (FLAG.CLIMB | FLAG.SWIM | FLAG.DOWN));
+    // Everything else is out of the hands for that long.
+    if (cutting) s = { ...s, weapon: "fists", held: null, cook: false, flags: s.flags & ~(FLAG.BUSY | FLAG.AIM) };
+    const hand = cutting ? "knife" as const : s.held ?? null, f = s.flags, falling = !!(f & FLAG.FREEFALL), chute = !!(f & FLAG.CHUTE), gnd = !!(f & FLAG.GROUND);
     const sight = view?.sight ?? null;
     if (s.weapon !== this.weapon || sight !== this.sight) {
       if (s.weapon !== this.weapon) { this.swap = 1; this.action = 9; }
@@ -621,21 +634,28 @@ export class Soldier {
       } else { const k = this.wind * this.wind * (3 - 2 * this.wind); handR.lerp(at(0.36, 1.7, 0.16).addScaledVector(at(0.42, 1.45, -0.1).sub(at(0.36, 1.7, 0.16)), 4 * k * (1 - k) * 0.5), k); }
       if (held) wristR.slerp(chestQ, swing);
     }
+    if (cutting) {
+      const [x, y, z] = along(this.cutPath, this.cut), k = Math.min(1, this.cut / 0.08, (this.cutLen - this.cut) / 0.16);
+      this.grab = 1; handR.lerp(at(x, y, z), k); this.cutX = x;
+      // From behind the other hand goes over its mouth.
+      if (this.cutPath === STAB) handL.lerp(at(-0.04, 1.5, -0.52), smoothstep(0.05, 0.3, this.cut) * (1 - smoothstep(0.7, 0.92, this.cut)));
+    }
     this.handWas.copy(handR);
     if (chute) { handR.set(0.2, 2.02, -0.08); handL.set(-0.2, 2.02, -0.08); }
     if (falling) { const w = Math.sin(this.clock * 9) * 0.03; handR.set(0.62, 1.62 + w, -0.12); handL.set(-0.62, 1.62 - w, -0.12); }
     if (this.dead > 0) { const k = smoothstep(0.08, 0.7, this.dead), z = this.forward ? -0.12 : 0.1; handR.lerp(at(0.5, 1.3 + (this.side > 0 ? 0.3 : 0), z), k); handL.lerp(at(-0.42, 1.55 - (this.side > 0 ? 0.35 : 0), z), k); }
     const loose = falling || chute || this.dead > 0;
     this.gun.visible = armed && !falling && !chute && this.dead < 0.3;
-    if (s.held !== this.itemKind && (s.held || this.item)) {
-      this.itemKind = s.held ?? null;
+    if (hand !== this.itemKind && (hand || this.item)) {
+      this.itemKind = hand;
       if (!this.item) { this.item = new THREE.Mesh(new THREE.BufferGeometry(), gunMaterial); this.item.frustumCulled = false; this.item.castShadow = this.gun.castShadow; this.body.add(this.item); }
-      if (s.held) this.item.geometry = itemGeo(s.held === "flare" ? "flare-held" : s.held);
+      if (hand) this.item.geometry = itemGeo(hand === "flare" ? "flare-held" : hand);
     }
     if (this.item) {
-      this.item.visible = !!s.held && this.grab > 0.4 && !loose && !climbing && this.tossed > 0.62;
+      this.item.visible = !!hand && this.grab > 0.4 && !loose && !climbing && (cutting || this.tossed > 0.62);
       // Models lie on their base. The flare gun is one on its side: it is turned upright, muzzle ahead.
-      if (s.held === "flare") { this.item.quaternion.copy(FLARE_HOLD); this.item.position.copy(handR).add(t4.set(0.03, 0.08, -0.17)); }
+      if (cutting) { this.item.quaternion.copy(chestQ).multiply(this.cutPath === STAB ? E(-0.12, 0, 0) : E(-0.1, -this.cutX * 2, 1.2)); this.item.position.copy(handR).add(t4.set(0, 0, -0.08).applyQuaternion(this.item.quaternion)); }
+      else if (s.held === "flare") { this.item.quaternion.copy(FLARE_HOLD); this.item.position.copy(handR).add(t4.set(0.03, 0.08, -0.17)); }
       else { this.item.quaternion.identity(); this.item.position.set(handR.x - 0.01, handR.y + lerp(0.015, 0.06, swing), handR.z - lerp(0.1, 0.03, swing)); }
     }
     const near = view ? view.t : 0;

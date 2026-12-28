@@ -1,7 +1,7 @@
 import { flightAt, EMOTES, crateBox, type EmoteId } from "@dropzone/shared";
 import {
   BREATH_S, DOOR, FLAG, INTERP_DELAY_MS, MODE, MODES, STEP_DT, VEHICLES, driveSpeed, driveStep, getWorld, hasWorld, lerp, nadeStep, throwFrom, newHull, newMoveState, seatAt, setHull, wrapAngle, unpackZombies, type ZombiePose, type ZombieSnap,
-  type Box, type BoomMsg, type DriveState, type Nade, type NadeMsg, type SpitMsg, type VehicleDef, type World, type AckMsg, type DamageMsg, type HitMsg, type InvMsg, type InputTuple, type KillMsg, type MapId, type MapSize, type PickedMsg, type MoveState, type ResultMsg, type ShotMsg, type SpawnMsg, type WeaponId,
+  type Box, type BoomMsg, type DriveState, type Nade, type NadeMsg, type KnifeMsg, type SpitMsg, type VehicleDef, type World, type AckMsg, type DamageMsg, type HitMsg, type InvMsg, type InputTuple, type KillMsg, type MapId, type MapSize, type PickedMsg, type MoveState, type ResultMsg, type ShotMsg, type SpawnMsg, type WeaponId,
 } from "@dropzone/shared";
 import { net, type NetEvents, type NetState, type NetVehicle } from "@/lib/net";
 import { nextKey, useGame } from "@/stores/game";
@@ -290,6 +290,9 @@ class Session implements NetEvents {
     this.nades.push(f);
     this.thrown.push({ by: m.by, f });
   }
+  knife(m: KnifeMsg) { this.cuts.push(m); }
+  /** who has just used a knife */
+  cuts: KnifeMsg[] = [];
   /** who has just thrown something */
   thrown: { by: string; f: Flying }[] = [];
   /** Knocked down teammates who called in the last few seconds, for their marker. */
@@ -425,7 +428,7 @@ class Session implements NetEvents {
   }
   reset() {
     this.pending = []; this.seq = this.sent = 0; this.acc = 0; this.offset = null; this.snaps.clear(); this.horde.clear(); this.hordeAt = 0; this.shots = []; this.lastPhase = ""; this.reloadEnd = this.healEnd = this.busyEnd = 0;
-    this.cars.clear(); this.crates.clear(); this.dropsSeen = 0; this.nades = []; this.booms = []; this.thrown = []; this.ride = ""; this.drive = this.driveWas = null; this.own = null;
+    this.cars.clear(); this.crates.clear(); this.dropsSeen = 0; this.nades = []; this.booms = []; this.thrown = []; this.cuts = []; this.ride = ""; this.drive = this.driveWas = null; this.own = null;
   }
 }
 export const session = new Session();

@@ -169,7 +169,14 @@ class Sfx {
   lamp() { const c = this.ctx; if (c) this.click(this.dest(null, 0.3), c.currentTime, 2400, 0.5); }
   pin() { const c = this.ctx; if (!c) return; const d = this.dest(null, 0.45), t = c.currentTime; this.click(d, t, 3100, 0.7); this.tone(d, t + 0.05, 0.12, 2700, 2500, 0.2, "triangle"); }
   whoosh() { const c = this.ctx; if (!c) return; this.burst(this.dest(null, 0.5), c.currentTime, 0.22, "bandpass", 500, 1500, 0.6, 0.8); }
+  /** A knife through the air, and into something. */
+  knife(at: [number, number, number] | null, stab: boolean) {
+    const c = this.ctx; if (!c) return; const d = this.dest(at, 0.5, 4, 1.4), t = c.currentTime, u = t + (stab ? 0.5 : 0.14);
+    if (stab) this.tone(d, t, 0.12, 3100, 4200, 0.12, "triangle");
+    this.burst(d, u - 0.06, 0.13, "highpass", 1800, 4200, 0.35); this.burst(d, u + 0.05, 0.1, "lowpass", 800, 180, 0.9);
+  }
   busy(k: string) {
+    if (k === "stab") return;
     const c = this.ctx; if (!c) return; const d = this.dest(null, 0.4), t = c.currentTime;
     if (k === "refuel") for (let i = 0; i < 9; i++) this.burst(d, t + 0.15 + i * 0.3, 0.26, "bandpass", 420 + (i % 3) * 130, 760, 0.4, 3); else for (let i = 0; i < 5; i++) this.burst(d, t + i * 0.95, 0.35, "bandpass", 1700, 900, 0.22, 0.7);
   }

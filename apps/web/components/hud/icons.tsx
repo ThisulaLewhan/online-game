@@ -3,23 +3,23 @@ import type { ControlId } from "@/lib/controls";
 
 /** Drawn on a 32 grid. Solid shapes and thick limbs, so each one still reads at 24 pixels over a bright map. */
 const solid = { fill: "currentColor", stroke: "none" } as const;
-const body = { strokeWidth: 3.6, strokeLinecap: "round", strokeLinejoin: "round" } as const;
-const bullet = (x: number) => <path d={`M${x} 25V13q0-6 3-10 3 4 3 10v12zM${x - 0.6} 26.5h7.2V30h-7.2z`} {...solid} />;
-const FIRE = <>{bullet(3.5)}{bullet(13)}{bullet(22.5)}</>;
+const limb = (d: string, w: number) => <path d={d} strokeWidth={w} strokeLinecap="round" strokeLinejoin="round" />;
+/** One cartridge, point up, `w` wide with its middle at x. */
+const round = (x: number, top: number, w: number, h: number) => <path d={`M${x - w / 2} ${top + h * 0.36}q0-${h * 0.22} ${w / 2}-${h * 0.36} ${w / 2} ${h * 0.14} ${w / 2} ${h * 0.36}zM${x - w / 2} ${top + h * 0.41}h${w}v${h * 0.46}h${-w}zM${x - w / 2 - 0.4} ${top + h * 0.92}h${w + 0.8}v${h * 0.08}h${-w - 0.8}z`} {...solid} />;
+const FIRE = <g transform="rotate(-38 16 16)">{round(16, 1, 7.6, 30)}</g>;
 
 const SHAPES = {
   fire: FIRE,
-  aim: <><circle cx="16" cy="16" r="10" strokeWidth="2.8" /><path d="M16 2v8M16 22v8M2 16h8M22 16h8" strokeWidth="2.8" /><circle cx="16" cy="16" r="1.8" {...solid} /></>,
-  /** leaping, off the ground */
-  jump: <><circle cx="18" cy="5.4" r="3.3" {...solid} /><g {...body}><path d="M17 11.5l-2 7.5M10 8l6.600 3.800L23.500 8.500M15 19l6 2-1.500 5.500M15 19l-5.500 2.500L6 19" /></g><path d="M7 30.300h18" strokeWidth="2.400" strokeDasharray="4 3" /></>,
-  /** knees bent, weapon side forward */
-  crouch: <><circle cx="17" cy="7.300" r="3.400" {...solid} /><g {...body}><path d="M15.500 13.500L12.500 20.500M15 14.500l7 3M12.500 20.500h7.500v7.500M12.500 20.500L8 24.500l1.500 4" /></g><path d="M5 30.500h22" strokeWidth="2.200" /></>,
-  /** flat on the ground */
-  prone: <><circle cx="24.500" cy="14" r="3.400" {...solid} /><g {...body}><path d="M20 18L11 21M11 21l-8 2.500M19.500 18.500l4 4.500h5" /></g><path d="M2 28h28" strokeWidth="2.200" /></>,
-  /** a magazine going in */
-  reload: <><path d="M10.500 13h9l3 14.500-8.500 2z" {...solid} /><path d="M12.500 17.500h8M13.300 21.500h8" stroke="rgb(20 23 15 / .75)" strokeWidth="1.500" /><path d="M6 11.500a10.500 8.500 0 0 1 19-2.500" strokeWidth="2.800" /><path d="M26.600 3.500v7h-7z" {...solid} /></>,
-  /** a long gun and a pistol trading places */
-  swap: <><path d="M2 8h20V6h6v2h2v3H18l-1 4h-3l.6-4H9l-6 3z" {...solid} /><path d="M12 20h15v4h-8.500l-1 6H13l1-6h-2z" {...solid} /><path d="M3 20v3.500q0 3 3 3h2" strokeWidth="2.400" /><path d="M7 23l4 3.500L7 30z" {...solid} /></>,
+  /** a scope: ring, cross hair and corners */
+  aim: <><circle cx="16" cy="16" r="9.200" strokeWidth="2.200" /><path d="M16 3.500v8M16 20.500v8M3.500 16h8M20.500 16h8" strokeWidth="2.200" /><circle cx="16" cy="16" r="1.500" {...solid} /><path d="M2.500 7.500v-5h5M24.500 2.500h5v5M29.500 24.500v5h-5M7.500 29.500h-5v-5" strokeWidth="1.600" /></>,
+  /** in the air, one leg ahead */
+  jump: <><circle cx="19.500" cy="4.800" r="3.200" {...solid} />{limb("M17.800 11.500L14.600 18", 5.600)}{limb("M18.500 10.800l5 3.700 4.300-3.300", 2.900)}{limb("M16.600 10.600l-6.600.900-2.800 4.700", 2.900)}{limb("M15 19l6.300 1.700-1.300 6.800", 3.700)}{limb("M14 19.200l-4.600 4.600-6.100-.300", 3.700)}</>,
+  /** on one knee behind a rifle */
+  crouch: <><circle cx="16.500" cy="7" r="3.200" {...solid} />{limb("M18.400 13.200l.600 6.600", 6)}{limb("M17 13.600l-4.800 2.600-3.400-2.400", 2.800)}<path d="M1 10.800h9.500v-1.300h3v1.300h3.500l1.500 3h-6l-.800 2.200h-2.200l.500-2.200H1z" {...solid} />{limb("M17.500 21.300l-7.700.200-.300 7.500", 3.700)}{limb("M9.500 29.600H7", 2.600)}{limb("M19.500 21.500l1.800 6.800 6.500.500", 3.700)}</>,
+  /** flat behind a rifle */
+  prone: <><circle cx="12.200" cy="12.200" r="3.100" {...solid} /><path d="M0 14.700h6v-1.300h2.500v1.300h3.300l1 2.700H8.500l-.700 2H6l.300-2H0z" {...solid} />{limb("M15.500 17.600l8.500 2.700", 5.200)}{limb("M14.800 18.800l-3.700 3.600-3-1.600", 2.800)}{limb("M24.500 20.600l6 2.700", 3.400)}{limb("M23.500 21.300l-3 2.900 5.500 1.300", 2.900)}</>,
+  /** cartridges with a turning arrow round them */
+  reload: <><g transform="rotate(38 16 16)">{round(10.600, 9.500, 3.900, 13)}{round(16, 9.500, 3.900, 13)}{round(21.400, 9.500, 3.900, 13)}</g><path d="M5.200 24A13.400 13.400 0 0 1 21.500 3.800M26.800 8A13.400 13.400 0 0 1 10.500 28.200" strokeWidth="2" /><path d="M20.500 .500l6.700 4.600-7.200 3zM11.500 31.500l-6.700-4.600 7.200-3z" {...solid} /></>,
   heal: <><path d="M5 10h22v17H5z" strokeWidth="2.600" /><path d="M11.500 10V6h9v4" strokeWidth="2.600" /><path d="M14 13h4v3.500h3.500v4H18V24h-4v-3.500h-3.500v-4H14z" {...solid} /></>,
   zoom: <><circle cx="14" cy="14" r="8.500" /><path d="M20.500 20.500l8 8M10 14h8M14 10v8" /></>,
   /** lungs */
@@ -40,13 +40,15 @@ const SHAPES = {
   gas: <path d="M16 3l11 12h-6v14H11V15H5z" {...solid} />,
   brake: <><path d="M16 29l11-12h-6V9H11v8H5z" {...solid} /><path d="M7 4.500h18" strokeWidth="3.400" /></>,
   handbrake: <><circle cx="16" cy="16" r="8.500" strokeWidth="2.600" /><path d="M5.500 7a14 14 0 0 0 0 18M26.500 7a14 14 0 0 1 0 18" strokeWidth="2.600" /><path d="M14 20.500v-9h2.500a2.700 2.700 0 0 1 0 5.400H14" strokeWidth="2.400" /></>,
-  seat: <><path d="M8 4h5l1.500 13H24v5H10zM10.500 24H23v2.500H10.500z" {...solid} /><path d="M19 11h8" strokeWidth="2.600" /><path d="M25 6.500l5 4.500-5 4.500z" {...solid} /></>,
+  /** a seat, and an arrow to the next one */
+  seat: <><circle cx="9.500" cy="4.800" r="3.100" {...solid} />{limb("M9.300 11.500l.900 8.500", 5.400)}{limb("M10.800 21.300h7.200l1.300 7.200", 3.700)}<path d="M4.300 12.500L5.800 26h8.500" strokeWidth="2.200" /><path d="M18 10.500h7" strokeWidth="2.600" /><path d="M24 5.700l6.500 4.800-6.500 4.800z" {...solid} /></>,
   ride: <><circle cx="16" cy="16" r="11.500" strokeWidth="3" /><circle cx="16" cy="16" r="3" {...solid} /><path d="M5 14.500l9 1M27 14.500l-9 1M16 18v9" strokeWidth="3" /></>,
   leave: <><path d="M4 4h13v24H4z" strokeWidth="2.600" /><path d="M12 16h13" strokeWidth="3" /><path d="M22 9.500l8 6.500-8 6.500z" {...solid} /></>,
   door: <><path d="M7 29V4h13v25" strokeWidth="2.800" /><path d="M7 4l9 3.500V29L7 29z" {...solid} /><path d="M3 29.500h26" strokeWidth="2.400" /></>,
   fuel: <><path d="M6 9h17l3 3v17H6z" {...solid} /><path d="M9 9V4.500h9V9" strokeWidth="2.400" /><path d="M23 9l4-5" strokeWidth="3" /><path d="M10 14l11 11M21 14L10 25" stroke="rgb(20 23 15 / .7)" strokeWidth="1.800" /></>,
   lamp: <><path d="M3 12.500h11l5-4.500v16l-5-4.500H3z" {...solid} /><path d="M23 16h7M22.500 9.500l5.500-3.500M22.500 22.500l5.500 3.500" strokeWidth="2.800" /></>,
-  bag: <><path d="M7 13q0-6 9-6t9 6v16H7z" {...solid} /><path d="M12.500 7V4.500q0-1.500 1.500-1.500h4q1.500 0 1.500 1.500V7" strokeWidth="2.200" /><path d="M10.500 19h11v6.500h-11zM14 14h4" stroke="rgb(20 23 15 / .75)" strokeWidth="1.700" /></>,
+  /** a backpack with side pockets and a lid */
+  bag: <><path d="M12 5.500V4q0-2.500 2.500-2.500h3Q20 1.500 20 4v1.500" strokeWidth="2" /><path d="M8 11.500Q8 5 14 5h4q6 0 6 6.500v1.300H8zM8 14.600h16V28q0 2.500-2.500 2.500h-11Q8 30.500 8 28zM6.200 16v11.500H5q-2 0-2-2v-7Q3 16 5 16zM25.800 16v11.500H27q2 0 2-2v-7q0-2.500-2-2.500z" {...solid} /><path d="M11.300 20.500h9.400v6h-9.400zM16 9v9" stroke="rgb(20 23 15 / .75)" strokeWidth="1.500" /></>,
   help: <><path d="M4 11h5l12-7v24l-12-7H4z" {...solid} /><path d="M25 11q3 5 0 10" strokeWidth="2.800" /></>,
 } satisfies Record<string, ReactNode>;
 export type IconId = keyof typeof SHAPES;
@@ -56,5 +58,5 @@ export function Icon({ id, className, size }: { id: IconId; className?: string; 
 }
 /** What each control shows when nothing else is going on. */
 export const CONTROL_ICON: Partial<Record<ControlId, IconId>> = {
-  fire: "fire", fire2: "fire", aim: "aim", jump: "jump", crouch: "crouch", prone: "prone", reload: "reload", swap: "swap", heal: "heal", zoom: "zoom", breath: "breath", use: "use", frag: "frag",
+  fire: "fire", fire2: "fire", aim: "aim", jump: "jump", crouch: "crouch", prone: "prone", reload: "reload", zoom: "zoom", breath: "breath", use: "use", bag: "bag",
 };

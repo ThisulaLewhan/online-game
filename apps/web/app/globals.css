@@ -60,7 +60,7 @@ button:disabled { cursor: not-allowed; }
 @media (prefers-reduced-motion: reduce) { .slide-in, .taken-in { animation: none; } }
 
 /* Phones and tablets. `short` is a phone held sideways. */
-:root { --sl: env(safe-area-inset-left, 0px); --sr: env(safe-area-inset-right, 0px); --st: env(safe-area-inset-top, 0px); --sb: env(safe-area-inset-bottom, 0px); --lift: calc(var(--sb) * 0.6); }
+:root { --sl: env(safe-area-inset-left, 0px); --sr: env(safe-area-inset-right, 0px); --st: env(safe-area-inset-top, 0px); --sb: env(safe-area-inset-bottom, 0px); --lift: calc(var(--sb) * 0.6); --bar: clamp(232px, calc(100vw - var(--sl) - var(--sr) - 470px), 308px); }
 @media (hover: none) and (pointer: coarse) {
   html, body { overscroll-behavior: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; touch-action: manipulation; -webkit-text-size-adjust: 100%; }
 }
@@ -69,14 +69,14 @@ button:disabled { cursor: not-allowed; }
 .touch-layer * { touch-action: none; }
 .touch-frame { position: absolute; left: var(--sl); right: var(--sr); top: var(--st); bottom: var(--lift); pointer-events: none; }
 .touch-frame > * { pointer-events: auto; }
-.touch-base { position: absolute; border-radius: 50%; border: 2px solid rgb(233 230 218 / 0.45); background: rgb(20 23 15 / 0.28); }
+.touch-base { position: absolute; border-radius: 50%; border: 1.5px solid rgb(233 230 218 / 0.35); background: rgb(20 23 15 / 0.34); }
 .touch-knob { position: absolute; inset: 26%; border-radius: 50%; background: rgb(233 230 218 / 0.7); }
-.touch-pad { position: absolute; display: flex; align-items: center; justify-content: center; border-radius: 50%; border: 2px solid rgb(233 230 218 / 0.5); background: rgb(20 23 15 / 0.42); color: #f3f0e4; }
+.touch-pad { position: absolute; display: flex; align-items: center; justify-content: center; border-radius: 50%; border: 1.5px solid rgb(233 230 218 / 0.28); background: rgb(20 23 15 / 0.5); color: #f3f0e4; }
 /* a little larger to the thumb than to the eye */
 .touch-pad::after { content: ""; position: absolute; inset: -6px; border-radius: 50%; }
 .touch-pad:active { background: rgb(233 230 218 / 0.35); }
-.touch-pad-big { background: rgb(217 129 58 / 0.55); border-color: rgb(233 230 218 / 0.75); }
-.touch-pad-big:active { background: rgb(217 129 58 / 0.95); }
+.touch-pad-big { border: 2px solid rgb(243 240 228 / 0.85); }
+.touch-pad-big:active { background: rgb(217 129 58 / 0.85); }
 .touch-pad-on { background: #e9e6da; color: #14170f; }
 .touch-take { position: absolute; height: 46px; padding: 0 16px; background: #d9813a; color: #1a130b; font-size: 18px; font-weight: 600; white-space: nowrap; text-shadow: none; }
 .touch-card { position: absolute; display: flex; align-items: center; gap: 8px; padding: 0 10px 0 6px; overflow: hidden; background: rgb(20 23 15 / 0.82); border-left: 4px solid #d9813a; color: #e9e6da; }

@@ -4,7 +4,7 @@ import { input } from "@/game/systems/input";
 import type { Client, Room } from "@colyseus/sdk";
 import {
   CODE_ALPHABET, CODE_LENGTH, LEAVE_KICKED, LEAVE_MOVED, SEAT_HEADER, PROTOCOL, ROOM_NAME, SERVER_ERR,
-  type AckMsg, type BoomMsg, type NadeMsg, type SpitMsg, type VehicleKind, type DamageMsg, type HitMsg, type GameModeId, type InvMsg, type MatchSettings, type SpawnMsg, type JoinErrorCode, type KillMsg, type PickedMsg, type ResultMsg, type RoomInfo, type ShotMsg,
+  type AckMsg, type BoomMsg, type NadeMsg, type KnifeMsg, type SpitMsg, type VehicleKind, type DamageMsg, type HitMsg, type GameModeId, type InvMsg, type MatchSettings, type SpawnMsg, type JoinErrorCode, type KillMsg, type PickedMsg, type ResultMsg, type RoomInfo, type ShotMsg,
 } from "@dropzone/shared";
 import { useGame, type LobbyInfo } from "@/stores/game";
 import { useSettings } from "@/stores/settings";
@@ -73,7 +73,7 @@ export interface NetEvents {
   spawn(m: SpawnMsg): void;
   result(m: ResultMsg): void;
   picked(m: PickedMsg): void;
-  nade(m: NadeMsg): void; spit(m: SpitMsg): void;
+  nade(m: NadeMsg): void; knife(m: KnifeMsg): void; spit(m: SpitMsg): void;
   boom(m: BoomMsg): void; help(id: string): void; mark(m: [string, number, number] | [string]): void;
   emote(id: string, k: number): void;
   hear(m: Uint8Array): void;
@@ -225,6 +225,7 @@ class Net {
     room.onMessage("result", (m: ResultMsg) => ev()?.result(m));
     room.onMessage("picked", (m: PickedMsg) => ev()?.picked(m));
     room.onMessage("spit", (m: SpitMsg) => ev()?.spit(m));
+    room.onMessage("knife", (m: KnifeMsg) => ev()?.knife(m));
     room.onMessage("nade", (m: NadeMsg) => ev()?.nade(m));
     room.onMessage("boom", (m: BoomMsg) => ev()?.boom(m));
     room.onMessage("help", (id: string) => ev()?.help(id));
