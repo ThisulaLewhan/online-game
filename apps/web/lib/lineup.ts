@@ -1,3 +1,9 @@
+/** Whoever has a place in the lobby. With many bots in the room, only as many of them stand there as fit beside the people. */
+const SHOWN = 8;
+export function inLobby<T extends { id: string; slot: number; bot: boolean }>(players: Iterable<T>): T[] {
+  const all = [...players]; if (all.length <= 10) return all;
+  const people = all.filter((p) => !p.bot); return [...people, ...all.filter((p) => p.bot).sort((a, b) => a.slot - b.slot).slice(0, Math.max(0, SHOWN - people.length))];
+}
 /** Where everyone stands in the lobby, from left to right: whoever is looking is always in the middle, at place 0. */
 export function lineup<T extends { id: string; slot: number }>(players: Iterable<T>, me: string | null): { p: T; place: number }[] {
   const all = [...players].sort((a, b) => a.slot - b.slot), first = all.filter((p) => p.id === me), rest = all.filter((p) => p.id !== me);

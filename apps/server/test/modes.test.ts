@@ -119,7 +119,7 @@ it.concurrent("deathmatch: solo players count for themselves, and the best one w
 it.concurrent("three teams of two: only the team that scores moves ahead, and it wins", async () => {
   const all = await start(6, { mode: "survival", squad: 2, target: 5 }), team = new Map([...all[0].state.players.values()].map((p: any) => [p.id, p.team]));
   expect(new Set(team.values()).size).toBe(3);
-  const r = await fight(all); expect(r.teamScores).toHaveLength(5); expect(r.teamScores[r.team]).toBe(5); expect(r.teamScores.filter((n) => n >= 5)).toHaveLength(1);
+  const r = await fight(all); expect(all[0].kills.some((k) => k.down)).toBe(false); expect(r.teamScores).toHaveLength(5); expect(r.teamScores[r.team]).toBe(5); expect(r.teamScores.filter((n) => n >= 5)).toHaveLength(1);
   for (const t of [0, 1, 2]) expect(r.teamScores[t]).toBe(r.rows.filter((x) => x.team === t).reduce((n, x) => n + x.score, 0));
   for (const k of all[0].kills) if (k.killerId) expect(team.get(k.killerId)).not.toBe(team.get(k.victimId));
   await leave(all);

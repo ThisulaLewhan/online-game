@@ -1,7 +1,7 @@
 import { Room, ServerError, type Client } from "@colyseus/core";
 import {
   ALONE_MS, ROOM_KEEP_MS, ARMOR_VALUE, LOOKS, goodLook, SNIPER_DROPPED_MS, SNIPER_ROUNDS, LEAVE_MOVED, REJOIN_MS, AMMO, BLEED_PER_S, BOOMS, BTN, CAN_FUEL, CAN_HP, COUNTDOWN_MS, DOOR, DOOR_HP, DOWN_HP, DROPPED_MS, HEAL_AMOUNT, HEAL_MS, HARM, HOLD_RADIUS, HOLD_WORTH, LEAVE_KICKED, LOADOUT_MS, LOAD_GRACE_MS, LOBBY_RECONNECT_S, LONGEST_MATCH_MS, MATCH_RECONNECT_S, MAX_HP,
-  MAX_PLAYERS, MAX_REWIND_MS, MODE, MODES, PATCH_MS, READY_MS, REFUEL_MS, RESTOCK_MS, REVIVE_HP, REVIVE_MS, REVIVE_RANGE, RIDE_RANGE, SERVER_ERR, SMOKE_GROW_MS, SMOKE_MS, SMOKE_R, SPAWN_SAFE_MS, STEP_DT, SUNK, THROWS, TEAM_NAMES, TICK_HZ, WEAPONS, ZONE_STAGES, allowedGuns, blastAt, byRank, canReach, canUseDoor, cleanLoadout, cleanNickname, damageAt, driveSpeed, exposure, heightOf, nadeStep, throwFrom, zonePace,
+  MAX_PLAYERS, MAX_REWIND_MS, MODE, MODES, PATCH_MS, READY_MS, REFUEL_MS, RESTOCK_MS, REVIVE_HP, REVIVE_MS, REVIVE_RANGE, RIDE_RANGE, SERVER_ERR, SMOKE_GROW_MS, SMOKE_MS, SMOKE_R, SPAWN_SAFE_MS, STEP_DT, SUNK, THROWS, maxBots, teamName, TICK_HZ, WEAPONS, ZONE_STAGES, allowedGuns, blastAt, byRank, canReach, canUseDoor, cleanLoadout, cleanNickname, damageAt, driveSpeed, exposure, heightOf, nadeStep, throwFrom, zonePace,
   ALARM_MS, RECALL_GLOW_MS, RECALL_HEIGHT, RECALL_RING, atButton, nextBack, hasRecall, recallTowers, towerBoxes, CRATE, STAB_MS, SLASH_MS, slashDamage, inKnifeReach, sirenOn, STAB_REACH, Z_HP, FLARE_BURN_MS, FLARE_RISE_MS, MIDNIGHT, DROP_FALL_MS, DROP_LEAD_MS, DROWN_DPS, EMOTES, ZONE_REVEAL, crateBox, dropSeconds, planDrops, flightAt, heatNow, heatUp, nextTeam, planFlight, seatTeam, sideOf, isCoop, teamGap, fallDamage, goalOf, hasNight, hasZombies, packBody, Z_HEAR, hitLamp, hitZombie, sees, lampsOf, dayOf, DARK, PALE, SUNRISE, type Lamp, getWorld, mapKey, LADDER, RESPAWN_S, mayDrop, rulesOf, isAmmo, isWeapon, makeRng, mergeSettings, pelletDirs, planZones, shotOrigin, spreadFor, zoneAt,
   BOARD_MS, START_POINTS, WAVE_SLASH, WIND_MS, hasPerk, isWaves, PERKS, type AckMsg, type BoomKind, type BoomMsg, type DropWhat, type FireMsg, type KillCause, type Nade, type NadeMsg, type HandMsg, type KnifeMsg, type Rng, type SpitMsg, SPIT_R, type ThrowMsg, type UseMsg, type GameModeId, type GunId, type KillMsg, type MapId, type MapSize, type MatchSettings, type Phase, type ResultMsg, type ResultRow, type ShotMsg, type SpawnMsg, type World, type ZoneCircle,
 } from "@dropzone/shared";
@@ -117,13 +117,12 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     const mine = this.seatOf(options?.seat);
     if (mine) { this.comeBack(mine, client); return; }
     // Bots make room for people.
-    if (this.state.players.size >= MAX_PLAYERS) this.dismiss();
+    if (!this.roomy && this.state.players.size >= MAX_PLAYERS) this.dismiss();
     const p = new PlayerState();
     p.id = client.sessionId;
     p.name = this.uniqueName(cleanNickname(options?.nickname) || "Recruit");
     p.woman = options?.woman === true;
-    const used = new Set([...this.state.players.values()].map((q) => q.slot));
-    p.slot = Array.from({ length: MAX_PLAYERS }, (_, i) => i).find((i) => !used.has(i)) ?? 0;
+    p.slot = this.freeSlot();
     p.look = goodLook(options?.look) ? options.look : p.slot % LOOKS;
     p.team = this.openTeam();
     this.state.players.set(client.sessionId, p);
@@ -261,6 +260,9 @@ export class BattleRoom extends Room<{ state: RoomState }> {
   /** Everybody here who is not a bot. */
   get people() { let n = 0; for (const p of this.state.players.values()) if (!p.bot) n++; return n; }
   private get robots() { return [...this.combatants.values()].filter((c) => c.state.bot); }
+  /** Whether bots come on top of a full room of people, instead of filling it up. */
+  private get roomy() { return maxBots(this.settings) >= MAX_PLAYERS; }
+  private freeSlot() { const used = new Set([...this.state.players.values()].map((q) => q.slot)); let i = 0; while (used.has(i)) i++; return i; }
   /** Sends one bot away, the last that came. */
   private dismiss() { const c = this.robots.at(-1); if (c) this.forget(c); }
   /**
@@ -268,7 +270,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
    */
   private staff() {
     if (this.gone || this.phase !== "lobby") return;
-    const want = Math.min(this.state.bots, MAX_PLAYERS - this.people);
+    const want = this.roomy ? this.state.bots : Math.min(this.state.bots, MAX_PLAYERS - this.people);
     while (this.robots.length > Math.max(0, want)) this.dismiss();
     if (want <= 0) { this.crewOfBots?.close(); this.crewOfBots = null; return; }
     if (!this.crewOfBots) { void this.hire(); return; }
@@ -283,17 +285,17 @@ export class BattleRoom extends Room<{ state: RoomState }> {
       const { Crew } = await import("../bots/crew");
       if (this.gone) return;
       this.crewOfBots = new Crew({
-        state: this.state, now: () => this.now, world: () => this.world, mode: () => this.mode, foes: (c) => this.foesOf(c), mates: (c) => this.crew(c), clouds: () => this.clouds(),
-        fire: (c, m) => this.fire(c, m), toss: (c, m) => this.throwNade(c, m), use: (c, m) => this.use(c, m), swap: (c, slot) => this.swap(c, slot), heal: (c) => this.startHeal(c),
+        state: this.state, now: () => this.now, world: () => this.world, mode: () => this.mode, all: () => this.combatants.values(), clouds: () => this.clouds(),
+        fire: (c, m) => this.fire(c, m), toss: (c, m) => this.throwNade(c, m), use: (c, m) => this.use(c, m), swap: (c, slot) => this.swap(c, slot), trade: (c, id, slot) => this.trade(c, id, slot), heal: (c) => this.startHeal(c),
         jump: (c) => this.jump(c), zombies: () => this.dead?.all ?? [], fallen: (c) => this.fallen(c), vehicles: () => this.garage.all.values(), crated: this.crated,
       });
     } catch (e) { console.error("bots could not be loaded", e); return; } finally { this.hiring = false; }
     this.staff();
   }
   private addBot() {
-    const p = new PlayerState(), id = `bot${++this.botId}`, crew = this.crewOfBots!, used = new Set([...this.state.players.values()].map((q) => q.slot));
+    const p = new PlayerState(), id = `bot${++this.botId}`, crew = this.crewOfBots!;
     Object.assign(p, { id, bot: true, ready: true, loaded: true, name: this.uniqueName(crew.name(new Set([...this.state.players.values()].map((q) => q.name)))), ...crew.looks() });
-    p.slot = Array.from({ length: MAX_PLAYERS }, (_, i) => i).find((i) => !used.has(i)) ?? 0;
+    p.slot = this.freeSlot();
     p.team = this.openTeam();
     // Nobody is at the other end, so whatever is sent to a bot goes nowhere.
     const c = new Combatant({ sessionId: id, send() {}, sendBytes() {}, leave() {} } as unknown as Client, p);
@@ -489,6 +491,11 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     }));
   }
 
+  /** Takes a gun off the ground in exchange for the one in `slot`, as a player does by pressing the button beside it. */
+  private trade(c: Combatant, id: string, slot: 0 | 1) {
+    const l = this.state.loot.get(id); if (!l || !c.state.alive || c.state.ride || c.busy || c.healUntil || !canReach(this.world, c.move, l, 0.7)) return false;
+    this.swap(c, slot); takeLoot(this.state, this.world, c, id); c.publish(); return true;
+  }
   private swap(c: Combatant, slot: unknown) {
     if ((slot !== 0 && slot !== 1) || slot === c.inv.active) return;
     c.cancelActions();
@@ -1348,7 +1355,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     for (const v of this.garage.all.values()) v.publish();
     const shot: ShotMsg = { id: c.state.id, w: w.id, o, e: ends, k: kinds };
     this.broadcast("shot", shot, { except: c.client });
-    if (w.ammo) this.crewOfBots?.heard(c);
+    if (w.ammo) this.crewOfBots?.heard(c, o, [d[0] / len, d[1] / len, d[2] / len], ends[0] ?? 0);
     for (const [q, e] of sum) {
       if (!q.state.alive || this.phase !== "playing") continue;
       const was = q.move.down, dealt = this.hurt(q, e.body, c, w.id, c.move.x, c.move.z, e.head);
@@ -1389,9 +1396,9 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     return dealt;
   }
 
-  /** In team modes a player goes down first, as long as somebody is left to pick them up. */
+  /** In a royale with teams a player goes down first, as long as somebody is left to pick them up. In zombie waves only a second wind does that. */
   private canGoDown(c: Combatant) {
-    return this.mode.teams && !c.move.down && (!!this.waves && hasPerk(c.state.perks, "wind") || [...this.combatants.values()].some((q) => q !== c && q.state.alive && !q.move.down && q.state.team === c.state.team));
+    return this.mode.teams && !c.move.down && (this.waves ? hasPerk(c.state.perks, "wind") : this.mode.royale && [...this.combatants.values()].some((q) => q !== c && q.state.alive && !q.move.down && q.state.team === c.state.team));
   }
   private knock(c: Combatant, by: Combatant | null, weapon: KillCause, head: boolean) {
     if (c.state.ride) this.garage.leave(c);
@@ -1407,9 +1414,10 @@ export class BattleRoom extends Room<{ state: RoomState }> {
   }
   /** Knocked players whose whole team is down have nobody left to wait for. */
   private sweepTeams() {
-    for (let t = 0; t < this.mode.sides; t++) {
-      const team = [...this.combatants.values()].filter((c) => c.state.alive && c.state.team === t);
-      if (!team.length || team.some((c) => !c.move.down || c.windAt)) continue;
+    const teams = new Map<number, Combatant[]>(), up = new Set<number>();
+    for (const c of this.combatants.values()) if (c.state.alive) { if (!c.move.down || c.windAt) up.add(c.state.team); else { const l = teams.get(c.state.team); if (l) l.push(c); else teams.set(c.state.team, [c]); } }
+    for (const [t, team] of teams) {
+      if (up.has(t)) continue;
       for (const c of team) if (this.phase === "playing") this.eliminate(c, c.downBy, c.downWith, false);
     }
   }
@@ -1545,7 +1553,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     this.endedAt = this.now;
     for (const p of s.players.values()) p.backAt = 0;
     const result: ResultMsg = {
-      mode: mode.id, squad: s.squad, winner: team >= 0 ? TEAM_NAMES[team] : win?.name ?? "", winnerId: win?.id ?? "", team, teamScores: [...s.scores], why, goal: this.goal, ...(this.waves && { wave: s.wave.n }),
+      mode: mode.id, squad: s.squad, winner: team >= 0 ? teamName(team) : win?.name ?? "", winnerId: win?.id ?? "", team, teamScores: [...s.scores], why, goal: this.goal, ...(this.waves && { wave: s.wave.n }),
       duration: Math.max(0, this.now - s.startAt), rows,
     };
     this.broadcast("result", result);

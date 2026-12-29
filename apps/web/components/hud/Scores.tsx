@@ -1,11 +1,11 @@
 "use client";
 
-import { DOWN_HP, MAX_HP, TEAM_NAMES, rulesOf } from "@dropzone/shared";
+import { DOWN_HP, MAX_HP, rulesOf, teamName } from "@dropzone/shared";
 import { useGame, type Hud } from "@/stores/game";
 import { mateColor, mateNumber } from "@/lib/mates";
 import { net } from "@/lib/net";
-import { TEAM_COLORS } from "../screens/MatchSetup";
-import { SLOT_COLORS } from "../ui";
+import { teamColor } from "../screens/MatchSetup";
+import { slotColor } from "../ui";
 
 /** Right under the map: team mates with their health first, then everyone else with their score. */
 export function Leaderboard({ hud, touch }: { hud: Hud; touch: boolean }) {
@@ -13,6 +13,9 @@ export function Leaderboard({ hud, touch }: { hud: Hud; touch: boolean }) {
   const { teams } = rulesOf(hud), mine = hud.ranks.find((r) => r.id === me)?.team;
   const no = (id: string) => mateNumber(net.state?.players.values() ?? [], id);
   let list = teams ? [...hud.ranks.filter((r) => r.team === mine), ...hud.ranks.filter((r) => r.team !== mine)] : hud.ranks;
+  // With many bots around, the list keeps to the team, or to the best few and yourself.
+  const crowd = list.length > 10, first = list.slice(0, 5);
+  if (crowd) list = teams ? list.filter((r) => r.team === mine).slice(0, 10) : first.some((r) => r.id === me) ? first : [...first, ...list.filter((r) => r.id === me)];
   // A phone has room for three lines between the map and the controls.
   if (touch) list = teams ? list.filter((r) => r.team === mine).slice(0, 3) : list.length > 3 ? [...list.slice(0, 3 - Number(list.findIndex((r) => r.id === me) > 2)), ...list.filter((r, i) => r.id === me && i > 2)] : list;
   return (
@@ -21,7 +24,7 @@ export function Leaderboard({ hud, touch }: { hud: Hud; touch: boolean }) {
         <li key={p.id} className={`relative flex items-center gap-2 px-2 text-lg leading-7 touch:gap-1 touch:px-1 touch:text-xs touch:leading-[17px] ${p.id === me ? "bg-bone/20 font-bold" : "font-medium"} ${p.alive ? "" : "opacity-50"}`}>
           {teams && p.team === mine
             ? <b className="flex h-5 w-5 shrink-0 items-center justify-center text-base font-bold leading-none text-ink [text-shadow:none] touch:h-3.5 touch:w-3.5 touch:text-[11px]" style={{ background: mateColor(no(p.id)) }}>{no(p.id)}</b>
-            : <i className="h-4 w-1.5 shrink-0 touch:h-2.5 touch:w-1" style={{ background: teams ? TEAM_COLORS[p.team] : SLOT_COLORS[p.slot] }} />}
+            : <i className="h-4 w-1.5 shrink-0 touch:h-2.5 touch:w-1" style={{ background: teams ? teamColor(p.team) : slotColor(p.slot) }} />}
           <span className={`min-w-0 flex-1 truncate ${p.alive ? "" : "line-through"}`}>{p.name}</span>
           {p.down && <span className="text-base text-ember touch:text-xs">Down</span>}
           <span className="tabular-nums" aria-label={`Score ${p.score}`}>{p.score}</span>
@@ -40,7 +43,7 @@ export function Progress({ hud }: { hud: Hud }) {
   const sides = hud.teams.map((_, t) => t).filter((t) => !rulesOf(hud).crew || hud.ranks.some((r) => r.team === t));
   if (rulesOf(hud).teams && hud.mode !== "gungame") return (
     <span className="flex items-center gap-2" data-testid="score">
-      {sides.map((t) => <b key={t} className="min-w-8 px-1.5 text-center text-ink [text-shadow:none]" style={{ background: TEAM_COLORS[t] }} aria-label={`${TEAM_NAMES[t]} team`}>{hud.teams[t] ?? 0}</b>)}
+      {sides.map((t) => <b key={t} className="min-w-8 px-1.5 text-center text-ink [text-shadow:none]" style={{ background: teamColor(t) }} aria-label={teamName(t)}>{hud.teams[t] ?? 0}</b>)}
       {hud.goal > 0 && <span className="text-ash">of {hud.goal}</span>}
     </span>
   );
@@ -51,12 +54,14 @@ export function Progress({ hud }: { hud: Hud }) {
 export function Board({ hud }: { hud: Hud }) {
   const me = useGame((s) => s.me);
   const teams = rulesOf(hud).teams;
+  // No screen has room for fifty bots: the best ones, and yourself.
+  const best = hud.ranks.slice(0, 14), rows = best.some((r) => r.id === me) || hud.ranks.length <= 14 ? best : [...best, ...hud.ranks.filter((r) => r.id === me)];
   return (
     <div className="absolute inset-0 flex items-center justify-center">
       <table className="w-[34rem] bg-ink/85 text-left text-xl" data-testid="board">
         <thead className="text-base text-ash"><tr className="border-b border-line"><th className="px-4 py-2 font-medium">{rulesOf(hud).name}</th><th className="w-24 text-right font-medium">{hud.mode === "gungame" ? "Weapons" : hud.wave ? "Points" : "Score"}</th><th className="w-20 text-right font-medium">{hud.wave ? "Zombies" : "Kills"}</th><th className="w-24 pr-4 text-right font-medium">Deaths</th></tr></thead>
-        <tbody>{hud.ranks.map((p) => (
-          <tr key={p.id} className={p.id === me ? "bg-steel" : ""}><td className="px-4 py-1.5"><i className="mr-3 inline-block h-4 w-1.5" style={{ background: teams ? TEAM_COLORS[p.team] : SLOT_COLORS[p.slot] }} />{p.name}</td><td className="text-right tabular-nums">{p.score}</td><td className="text-right tabular-nums">{p.kills}</td><td className="pr-4 text-right tabular-nums">{p.deaths}</td></tr>
+        <tbody>{rows.map((p) => (
+          <tr key={p.id} className={p.id === me ? "bg-steel" : ""}><td className="px-4 py-1.5"><i className="mr-3 inline-block h-4 w-1.5" style={{ background: teams ? teamColor(p.team) : slotColor(p.slot) }} />{p.name}</td><td className="text-right tabular-nums">{p.score}</td><td className="text-right tabular-nums">{p.kills}</td><td className="pr-4 text-right tabular-nums">{p.deaths}</td></tr>
         ))}</tbody>
       </table>
     </div>

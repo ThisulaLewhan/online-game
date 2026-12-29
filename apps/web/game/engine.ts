@@ -9,7 +9,8 @@ import { mapImage } from "@/components/hud/mapImage";
 import { canRecall, fallenMates, net, type NetPlayer, type NetState } from "@/lib/net";
 import { EMPTY_HUD, useGame, type Hud, type Use } from "@/stores/game";
 import { isTouch } from "@/lib/device";
-import { lineup, standing } from "@/lib/lineup";
+import { inLobby, lineup, standing } from "@/lib/lineup";
+import { Wedge } from "./world/wedge";
 import { qualitySpec, useSettings, type Quality } from "@/stores/settings";
 import { sfx } from "./audio";
 import { TEAM_BANDS } from "./characters/parts";
@@ -483,7 +484,7 @@ export class Engine {
   }
 
   private lobby(dt: number, s: NetState) {
-    const list = lineup(s.players.values(), net.id), n = 1 + 2 * Math.max(0, ...list.map((l) => Math.abs(standing(l.place, list.length).side))), { x, z, yaw } = this.built!.theme.stage;
+    const list = lineup(inLobby(s.players.values()), net.id), n = 1 + 2 * Math.max(0, ...list.map((l) => Math.abs(standing(l.place, list.length).side))), { x, z, yaw } = this.built!.theme.stage;
     const fx = -Math.sin(yaw), fz = -Math.cos(yaw), rx = Math.cos(yaw), rz = -Math.sin(yaw);
     this.syncActors(list.map(({ p }) => p.id), s);
     const upright = this.cam.aspect < 1, gap = upright ? 0.78 : 1.02;
@@ -555,9 +556,25 @@ export class Engine {
     const sx = -az, sz = ax; this.cam.lookAt(x + sx * side, base + (upright ? 1.2 - dist * 0.27 : isTouch() ? 0.92 : 1), z + sz * side);
   }
 
+  /**
+   * Whose body is needed at all: with fifty bots on an island most of them are far behind the haze, where nobody could see them.
+   * Someone who already has a body keeps it a little longer, so that nobody at the edge gets a new one every moment.
+   */
+  private around(ids: string[], s: NetState) {
+    if (ids.length <= 12) return ids;
+    const c = this.cam.position, me = s.players.get(net.id)!, near = this.q.view * 1.05;
+    return ids.filter((id) => { const p = s.players.get(id)!; return id === net.id || id === this.watch || p.lead === net.id || me.lead === id || (!(p.flags & FLAG.PLANE) && Math.hypot(p.x - c.x, p.z - c.z) < near * (this.actors.has(id) ? 1.1 : 1)); });
+  }
+  /** Whom somebody who is out can watch: team mates first. The first one picked is whoever is nearest, so that it goes on where it ended. */
+  private others(s: NetState, ids: string[], near = true) {
+    const me = s.players.get(net.id), teams = rulesOf(s).teams, c = this.cam.position, live = ids.map((id) => s.players.get(id)!).filter((p) => p.alive);
+    const far = (p: NetPlayer) => (teams && me && p.team === me.team ? 0 : 1e6) + (near ? Math.hypot(p.x - c.x, p.z - c.z) : 0);
+    return live.sort((a, b) => far(a) - far(b)).map((p) => p.id);
+  }
+  private wedge = new Wedge();
   private syncActors(ids: string[], s: NetState) {
     // Everyone wears the outfit they picked; team matches give both sides one colour of armband and helmet stripe.
-    const band = (p: NetPlayer) => (rulesOf(s).teams ? TEAM_BANDS[p.team] : p.slot);
+    const band = (p: NetPlayer) => (rulesOf(s).teams ? TEAM_BANDS[p.team] ?? 8 : p.slot < 10 ? p.slot : 8);
     for (const [id, a] of this.actors) { const p = s.players.get(id); if (!ids.includes(id) || !p || a.look !== p.look || a.woman !== p.woman || a.band !== band(p)) { a.dispose(); this.actors.delete(id); } }
     for (const id of ids) if (!this.actors.has(id)) {
       const p = s.players.get(id)!, a = new Soldier(p.look, band(p), this.q.shadow > 0, this.touch && !this.q.shadow, p.woman);
@@ -598,7 +615,7 @@ export class Engine {
   private match(dt: number, s: NetState, me: NetPlayer, phase: Phase) {
     const g = useGame.getState(), now = performance.now(), play = phase === "playing";
     const ids = [...s.players.values()].filter((p) => p.inMatch).map((p) => p.id);
-    this.syncActors(ids, s);
+    this.syncActors(this.around(ids, s), s); this.wedge.aim(this.cam, 0.15);
     if (phase !== this.lastStage) { this.lastStage = phase; this.watch = ""; this.nextFire = 0; this.lastCount = 9; this.recoil = 0; this.stepY = session.cur.y; }
     if (phase === "countdown") { const c = Math.ceil((s.startAt - session.serverNow()) / 1000); if (c !== this.lastCount && c >= 0 && c <= 3) sfx.count(c === 0); this.lastCount = c; }
 
@@ -639,8 +656,11 @@ export class Engine {
     // remote players
     for (const id of ids) {
       if (id === net.id) continue;
-      const p = session.sample(id), actor = this.actors.get(id)!;
+      const actor = this.actors.get(id); if (!actor) continue;
+      const p = session.sample(id);
       if (!p || p.flags & FLAG.PLANE) { actor.group.visible = false; continue; }
+      // Out of the picture and too far off for a shadow or a step to matter.
+      if (Math.hypot(p.x - this.cam.position.x, p.z - this.cam.position.z) > 45 && !this.wedge.sees(p.x, p.z, 4)) { actor.group.visible = false; continue; }
       actor.group.visible = true;
       const q = s.players.get(id)!, on = q.ride && p.flags & FLAG.RIDE ? session.cars.get(q.ride) : null;
       actor.wear(q.vest, q.lid, this.shag(q.suit, p.y, actor));
@@ -662,8 +682,7 @@ export class Engine {
     // camera
     const spectating = !alive && now - session.deathAt > 2600;
     if (spectating && phase !== "lobby") {
-      const live = ids.filter((id) => s.players.get(id)!.alive);
-      if (!live.includes(this.watch) && live.length) this.watch = live[0];
+      if (!s.players.get(this.watch)?.alive || !ids.includes(this.watch)) this.watch = this.others(s, ids)[0] ?? this.watch;
     }
     const watch = spectating && this.watch ? this.actors.get(this.watch) : null;
     const chase = pose && car && !(this.buttons & BTN.AIM) ? car.def : null;
@@ -968,6 +987,7 @@ export class Engine {
   private markAllies(s: NetState, ids: string[], me: NetPlayer) {
     const teams = rulesOf(s).teams;
     if (!teams && !this.marks.size) return;
+    ids = ids.filter((id) => s.players.get(id)!.team === me.team);
     for (const [id, m] of this.marks) if (!teams || !ids.includes(id)) { this.scene.remove(m); m.geometry.dispose(); (m.material as THREE.Material).dispose(); this.marks.delete(id); }
     if (!teams) return;
     for (const id of ids) {
@@ -979,8 +999,7 @@ export class Engine {
       }
       const down = !!(p.flags & FLAG.DOWN), mat = m.material as THREE.MeshBasicMaterial;
       mat.map = mateBadge(numberOf(id), down); mat.opacity = down && (session.calls.get(id) ?? 0) > performance.now() && performance.now() % 400 < 200 ? 0.25 : 1;
-      const a = this.actors.get(id)!.group;
-      m.visible = show && a.visible;
+      const a = this.actors.get(id)?.group; m.visible = show && !!a?.visible; if (!a) continue;
       m.position.copy(a.position); m.position.y += 2.35;
       m.quaternion.copy(this.cam.quaternion);
       m.scale.setScalar(Math.max(1, m.position.distanceTo(this.cam.position) / 18));
@@ -1118,7 +1137,7 @@ export class Engine {
     if (!s || !me || (net.phase !== "playing" && !(a === "lead" && net.phase === "countdown"))) return;
     if (!me.alive) {
       if (a === "next" || a === "prev") {
-        const live = [...s.players.values()].filter((p) => p.alive).map((p) => p.id);
+        const live = this.others(s, [...s.players.values()].filter((p) => p.inMatch).map((p) => p.id), false);
         if (live.length) this.watch = live[(live.indexOf(this.watch) + (a === "next" ? 1 : -1) + live.length) % live.length];
       }
       return;

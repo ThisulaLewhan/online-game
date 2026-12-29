@@ -4,12 +4,12 @@ import { useState, type ReactNode } from "react";
 import { LOOKS, MAX_PLAYERS, TEAM_NAMES, hasZombies, isWaves, nextTeam, rulesOf } from "@dropzone/shared";
 import { useCanFullscreen, useTouch } from "@/lib/device";
 import { sfx } from "@/game/audio";
-import { inRows, lineup } from "@/lib/lineup";
+import { inLobby, inRows, lineup } from "@/lib/lineup";
 import { net } from "@/lib/net";
 import { useGame } from "@/stores/game";
 import { useSettings } from "@/stores/settings";
-import { SLOT_COLORS, useFullscreen } from "../ui";
-import { TEAM_COLORS } from "./MatchSetup";
+import { slotColor, useFullscreen } from "../ui";
+import { teamColor } from "./MatchSetup";
 import NightGuide from "./NightGuide";
 import MatchPicker, { MatchCard } from "./MatchPicker";
 
@@ -32,7 +32,7 @@ function Corner({ label, onClick, children }: { label: string; onClick: () => vo
 export default function LobbyView({ lobby, me, status, start }: { lobby: LobbyState; me: string | null; status: string; /** the one big button */ start: ReactNode }) {
   const go = useGame((s) => s.go), [picking, setPicking] = useState(false), [copied, setCopied] = useState<"code" | "link" | null>(null), [asked, setAsked] = useState<string | null>(null);
   const [full, toggleFull] = useFullscreen(), canFull = useCanFullscreen(), touch = useTouch();
-  const host = lobby.hostId === me, edit = host && !lobby.running, teams = rulesOf(lobby).teams, open = MAX_PLAYERS - lobby.players.length, many = lobby.players.length > 5, url = `${window.location.origin}/join/${lobby.code}`;
+  const host = lobby.hostId === me, edit = host && !lobby.running, teams = rulesOf(lobby).teams, shown = inLobby(lobby.players), extra = lobby.players.length - shown.length, open = MAX_PLAYERS - (extra ? lobby.players.filter((p) => !p.bot).length : lobby.players.length), many = shown.length > 5, url = `${window.location.origin}/join/${lobby.code}`;
   const mine = lobby.players.find((p) => p.id === me);
   const other = mine && teams && !lobby.running ? nextTeam(rulesOf(lobby), lobby.players.filter((p) => !p.bot).map((p) => p.team), mine.team) : null;
   const copy = async (what: "code" | "link") => {
@@ -63,12 +63,13 @@ export default function LobbyView({ lobby, me, status, start }: { lobby: LobbySt
           <MatchCard s={lobby} canEdit={edit} onClick={() => setPicking(true)} />
           <div className={`flex items-stretch bg-ink/75 text-sm desk:text-base ${other !== null ? "h-11" : "h-7 desk:h-9"}`}>
             <p className="flex min-w-0 flex-1 items-center px-3 leading-tight tabular-nums" data-testid="ready-count">{status}</p>
-            {other !== null && <button type="button" onClick={() => net.send("team", other)} className="flex items-center gap-2 border-x border-line bg-steel px-3 font-display text-base font-semibold hover:bg-line active:bg-line desk:text-lg"><i className="size-3" style={{ background: TEAM_COLORS[other] }} />Join {TEAM_NAMES[other]}</button>}
+            {other !== null && <button type="button" onClick={() => net.send("team", other)} className="flex items-center gap-2 border-x border-line bg-steel px-3 font-display text-base font-semibold hover:bg-line active:bg-line desk:text-lg"><i className="size-3" style={{ background: teamColor(other) }} />Join {TEAM_NAMES[other]}</button>}
           </div>
           {start}
         </section>
         <ul className={`min-w-0 flex-1 items-end justify-center gap-1.5 ${many ? "grid grid-cols-5 desk:min-[1024px]:[&>li]:max-w-none" : "flex"} max-[740px]:grid max-[740px]:grid-cols-3 desk:max-lg:grid desk:max-lg:grid-cols-3 tall:grid tall:grid-cols-3 tall:items-stretch`} aria-label="Players">
-          {inRows(lineup(lobby.players, me)).map(({ p }) => <Slot key={p.id} p={p} me={p.id === me} isHost={p.id === lobby.hostId} color={teams ? TEAM_COLORS[p.team] : SLOT_COLORS[p.slot]} canKick={edit && p.id !== me} running={lobby.running} asked={asked === p.id} onAsk={(on) => setAsked(on ? p.id : null)} />)}
+          {inRows(lineup(shown, me)).map(({ p }) => <Slot key={p.id} p={p} me={p.id === me} isHost={p.id === lobby.hostId} color={teams ? teamColor(p.team) : slotColor(p.slot)} canKick={edit && p.id !== me} running={lobby.running} asked={asked === p.id} onAsk={(on) => setAsked(on ? p.id : null)} />)}
+          {extra > 0 && <li className="flex h-14 min-w-0 max-w-32 flex-1 items-center justify-center bg-ink/75 px-1 text-center font-display text-lg font-semibold leading-tight max-[740px]:max-w-none tall:max-w-none desk:h-16 desk:text-xl desk:min-[741px]:max-w-44" data-testid="more-bots">{extra} more bots</li>}
           {open > 0 && (
             <li className="min-w-0 max-w-32 flex-1 max-[740px]:max-w-none tall:max-w-none desk:min-[741px]:max-w-44">
               <button type="button" onClick={invite} data-testid="invite" className="flex h-14 w-full items-center justify-center gap-2 border-2 border-dashed border-ash bg-ink/75 px-1 hover:bg-steel active:bg-steel desk:h-16">

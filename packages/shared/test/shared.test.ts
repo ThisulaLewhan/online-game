@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   packBody, unpackBody, hasZombies, packZombies, unpackZombies, hitZombie, hitLamp, Z, clockText, dayAt, DARK, PALE, hasNight,
-  ARENA_IDS, ONE_TEAM, isCoop, MAX_PLAYERS, TEAM_NAMES, ISLE_SHIFT, royaleMaps, type Box, type MapId, sizesOf, SQUADS, mapsOf, rulesOf, BREATH_S, DROWN_DPS, GRID, SWIM_DEPTH, WATER_LEVEL, layoutOf, submerged, type MapSize, DOOR, THROWS, VEHICLES, VEHICLE_IDS, blastAt, canReach, driveSpeed, driveStep, exposure, nadeStep, newDrive, newHull, seatAt, setHull, smoked, throwFrom,
+  BOT_SKILLS, SKILL_NOTES, maxBots, teamName, ARENA_IDS, ONE_TEAM, isCoop, MAX_PLAYERS, TEAM_NAMES, ISLE_SHIFT, royaleMaps, type Box, type MapId, sizesOf, SQUADS, mapsOf, rulesOf, BREATH_S, DROWN_DPS, GRID, SWIM_DEPTH, WATER_LEVEL, layoutOf, submerged, type MapSize, DOOR, THROWS, VEHICLES, VEHICLE_IDS, blastAt, canReach, driveSpeed, driveStep, exposure, nadeStep, newDrive, newHull, seatAt, setHull, smoked, throwFrom,
   DIAL, SIGHTS, dialZoom, nextMark, turnDial, zoomFov, BTN, GUNS, MODE, MODES, World, allowedGuns, damageAt, defaultSettings, mergeSettings, ZONE_SECONDS, ZONE_STAGES, zonePace, buildMap, planFlight, flightAt, spreadFor, heatNow, heatUp, recoilOf, nextTeam, seatTeam, teamGap, makeRng, newMoveState, type MoveState, pelletDirs, planZones, rayPlayer, MAPS, MAP_IDS, MAX_HP, getWorld, heightOf, stanceOf, FLAG, CROUCH_HEIGHT, WEAPONS, zoneAt, PLAYER_RADIUS, inRock, rayRock,
 } from "../src";
 
@@ -813,7 +813,7 @@ describe("teams in a royale", () => {
     expect(nextTeam(two, [0, 1, 1, 1], 0)).toBe(1); expect(nextTeam(two, [1], 1)).toBe(2); expect(nextTeam(size(0), [1], 1)).toBe(0); expect(nextTeam(two, [0, 1, 1, 1, 1], 0)).toBe(2); expect(nextTeam(two, [0, 1, 1, 1, 1, 2, 2, 2, 2], 0)).toBeNull();
     for (const squad of SQUADS) {
       const m = size(squad), n = Array.from({ length: m.sides }, () => 0); expect(m.teams).toBe(squad !== 1);
-      if (m.teams) { for (let i = 0; i < MAX_PLAYERS; i++) n[seatTeam(m, n)]++; expect(n.reduce((a, b) => a + b)).toBe(MAX_PLAYERS); expect(TEAM_NAMES.length).toBeGreaterThanOrEqual(m.sides); if (m.crew) expect(Math.max(...n)).toBeLessThanOrEqual(m.crew); }
+      if (m.teams) { for (let i = 0; i < MAX_PLAYERS; i++) n[seatTeam(m, n)]++; expect(n.reduce((a, b) => a + b)).toBe(MAX_PLAYERS); expect(Math.max(...n.map((k, i) => (k > 0 ? i : -1)))).toBeLessThan(TEAM_NAMES.length); if (m.crew) expect(Math.max(...n)).toBeLessThanOrEqual(m.crew); }
     }
   });
   it("comes in every size in every mode, starting out as each mode always was", () => {
@@ -832,6 +832,14 @@ describe("teams in a royale", () => {
     expect(teamGap(m, [0, 0, 0, 0])).toBeNull(); expect(nextTeam(m, [0, 0], 0)).toBeNull(); expect(ONE_TEAM).toBeGreaterThanOrEqual(MAX_PLAYERS);
     expect(mergeSettings(s, { mode: "tdm" }).squad).toBe(0); expect(mergeSettings(defaultSettings("tdm"), { squad: ONE_TEAM }).squad).toBe(0);
     for (const squad of SQUADS) expect(isCoop(rulesOf({ mode: "classic", squad }))).toBe(false);
+  });
+  it("has room for fifty bots in a royale, and for nine everywhere else", () => {
+    const of = (mode: "classic" | "tdm" | "waves", squad: number) => mergeSettings(defaultSettings(mode), { squad, bots: 50 }).bots;
+    for (const squad of SQUADS) { expect(of("classic", squad)).toBe(50); const m = size(squad); if (m.crew) expect(m.sides * m.crew).toBeGreaterThanOrEqual(60); }
+    expect(of("tdm", 0)).toBe(0); expect(of("waves", ONE_TEAM)).toBe(0); expect(of("classic", ONE_TEAM)).toBe(0);
+    const many = mergeSettings(defaultSettings("classic"), { bots: 40 }); expect(mergeSettings(many, { mode: "tdm" }).bots).toBe(9); expect(mergeSettings(many, { squad: ONE_TEAM }).bots).toBe(9); expect(mergeSettings(many, { mode: "waves" }).bots).toBe(0);
+    for (const bots of [1, 17, 43]) expect(mergeSettings(defaultSettings("classic"), { bots }).bots).toBe(bots);
+    expect(teamName(0)).toBe("Orange team"); expect(teamName(7)).toBe("Team 8"); expect(SKILL_NOTES).toHaveLength(BOT_SKILLS.length);
   });
   it("needs two teams before a match can start", () => {
     expect(teamGap(size(2), [2, 2])).toBeTruthy(); expect(teamGap(size(2), [1, 2])).toBeNull(); expect(teamGap(size(2), [0])).toBeNull();

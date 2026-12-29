@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
-  LADDER, MAPS, MAP_SIZES, MODES, RESPAWN_S, SQUAD_NAMES, BOT_SKILLS, MAX_BOTS, aboutMap, acrossOf, mayBots, durationsOf, isWaves, mayHaunt, mayRecall, RECALL_TOWERS, mapsOf, mergeSettings, rulesOf, squadsOf, sizesOf, targetsOf,
+  LADDER, MAPS, MAP_SIZES, MODES, RESPAWN_S, SQUAD_NAMES, BOT_SKILLS, SKILL_NOTES, maxBots, MAX_PLAYERS, aboutMap, acrossOf, mayBots, durationsOf, isWaves, mayHaunt, mayRecall, RECALL_TOWERS, mapsOf, mergeSettings, rulesOf, squadsOf, sizesOf, targetsOf,
   type GameModeId, type MatchSettings, type RoyaleSize,
 } from "@dropzone/shared";
 import { sfx } from "@/game/audio";
@@ -10,7 +10,8 @@ import { useTouch } from "@/lib/device";
 import { useGame } from "@/stores/game";
 import { MapImage, MiniMap } from "../MapPicker";
 import { Btn } from "../ui";
-import { Facts, ModeImage, targetLabel } from "./MatchSetup";
+import { Facts, ModeImage, targetIcon, targetLabel } from "./MatchSetup";
+import { LevelIcon, RuleIcon, TeamIcon, type RuleId } from "./ruleIcons";
 
 /** The limits of a match in a few words. */
 export function brief(s: MatchSettings) {
@@ -58,18 +59,67 @@ function Tile({ on, name, note, onPick, testid, children, className = "" }: { on
   );
 }
 
-/** One rule: what it is on the left, every answer in view on the right. */
-function Rule<T extends string | number>({ label, value, options, onChange }: { label: string; value: T; options: { id: T; name: string }[]; onChange: (v: T) => void }) {
+const Name = ({ icon, children }: { icon: RuleId; children: ReactNode }) => <span className="flex min-w-0 items-center gap-2.5 font-display text-lg font-semibold leading-tight desk:text-xl desk:leading-tight"><RuleIcon id={icon} className="size-6 text-ember desk:size-7" />{children}</span>;
+/** One rule with every answer in view. */
+function Rule<T extends string | number>({ icon, label, value, options, onChange, wide }: { icon: RuleId; label: string; value: T; options: { id: T; name: string; picture?: ReactNode }[]; onChange: (v: T) => void; wide?: boolean }) {
+  const tall = options.some((o) => o.picture);
   return (
-    <div className="flex items-center gap-4 border-b border-steel py-2 tall:block" role="radiogroup" aria-label={label}>
-      <span className="w-40 shrink-0 leading-tight desk:w-60 tall:mb-1.5 tall:block tall:w-auto">{label}</span>
-      <span className="flex min-w-0 flex-1 gap-1.5">
+    <div className={`bg-coal p-3 ${tall || wide ? "col-span-2 tall:col-span-1" : ""}`} role="radiogroup" aria-label={label}>
+      <Name icon={icon}>{label}</Name>
+      <span className={`mt-2 ${options.length > 4 && tall ? "grid auto-cols-fr grid-flow-col gap-1.5 tall:grid-flow-row tall:grid-cols-3" : "flex gap-1.5"}`}>
         {options.map((o) => (
           <button key={o.id} type="button" role="radio" aria-checked={o.id === value} onClick={() => { sfx.ui(); onChange(o.id); }}
-            className={`h-11 min-w-0 flex-1 font-display font-semibold leading-none ${options.length > 5 ? "text-lg touch:text-[15px] tall:text-[13px]" : "text-lg"} ${o.id === value ? "bg-ember text-[#1a130b]" : "bg-steel hover:bg-line active:bg-line"}`}>{o.name}</button>
+            className={`flex min-w-0 flex-1 flex-col items-center justify-center gap-1 px-1 font-display text-lg font-semibold leading-none ${tall ? "h-16" : "h-11 min-h-[44px]"} ${o.id === value ? "bg-ember text-[#1a130b]" : "bg-steel hover:bg-line active:bg-line"}`}>{o.picture}{o.name}</button>
         ))}
       </span>
     </div>
+  );
+}
+/** Something that is on or off. The whole field can be pressed. */
+function Switch({ icon, label, on, note, onChange }: { icon: RuleId; label: string; on: boolean; note: string; onChange: (on: boolean) => void }) {
+  return (
+    <button type="button" role="switch" aria-checked={on} aria-label={label} onClick={() => { sfx.ui(); onChange(!on); }} className="block bg-coal p-3 text-left hover:bg-steel/70 active:bg-steel">
+      <span className="flex min-h-8 items-center justify-between gap-3">
+        <Name icon={icon}>{label}</Name>
+        <span className="flex shrink-0 items-center gap-2 font-display text-lg font-semibold">{on ? "On" : "Off"}
+          <span className={`flex h-7 w-12 p-1 ${on ? "justify-end bg-ember" : "bg-line"}`}><span className={`h-5 w-5 ${on ? "bg-[#1a130b]" : "bg-ash"}`} /></span>
+        </span>
+      </span>
+      <span className="mt-1.5 block leading-snug text-ash">{note}</span>
+    </button>
+  );
+}
+/** Less and more. Held down it runs, after a while in fives. The arrow keys work too. */
+function Stepper({ label, value, max, onChange }: { label: string; value: number; max: number; onChange: (v: number) => void }) {
+  const now = useRef(value), timer = useRef(0);
+  useEffect(() => { now.current = value; }, [value]);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const to = (v: number) => { const n = Math.min(max, Math.max(0, v)); if (n === now.current) return false; now.current = n; sfx.ui(); onChange(n); return true; };
+  const stop = () => window.clearTimeout(timer.current);
+  const hold = (dir: number) => {
+    let n = 0;
+    const run = () => { const v = now.current, five = dir > 0 ? Math.floor(v / 5) * 5 + 5 : Math.ceil(v / 5) * 5 - 5; if (to(n++ < 6 ? v + dir : five)) timer.current = window.setTimeout(run, n < 6 ? 110 : 150); };
+    stop(); to(now.current + dir); timer.current = window.setTimeout(run, 400);
+  };
+  const key = (e: React.KeyboardEvent) => {
+    const v = { ArrowUp: now.current + 1, ArrowRight: now.current + 1, ArrowDown: now.current - 1, ArrowLeft: now.current - 1, PageUp: now.current + 10, PageDown: now.current - 10, Home: 0, End: max }[e.key];
+    if (v !== undefined) { e.preventDefault(); to(v); }
+  };
+  const side = (dir: number) => (
+    <button type="button" aria-label={dir > 0 ? "More bots" : "Fewer bots"} disabled={dir > 0 ? value >= max : value <= 0} data-testid={dir > 0 ? "bots-more" : "bots-less"}
+      onPointerDown={(e) => { if (e.button) return; e.currentTarget.setPointerCapture(e.pointerId); hold(dir); }} onPointerUp={stop} onPointerCancel={stop} onLostPointerCapture={stop} onContextMenu={(e) => e.preventDefault()}
+      onClick={(e) => { if (!e.detail) to(now.current + dir); }}
+      className="grid h-12 min-h-[44px] w-14 min-w-[52px] touch-manipulation select-none place-items-center bg-steel enabled:hover:bg-line enabled:active:bg-ember enabled:active:text-[#1a130b] disabled:text-ash/40">
+      <svg viewBox="0 0 20 20" className="size-6" stroke="currentColor" strokeWidth="3" aria-hidden><path d={dir > 0 ? "M3 10h14M10 3v14" : "M3 10h14"} /></svg>
+    </button>
+  );
+  return (
+    <span className="flex shrink-0 gap-1.5">
+      {side(-1)}
+      <span role="spinbutton" tabIndex={0} aria-label={label} aria-valuemin={0} aria-valuemax={max} aria-valuenow={value} aria-valuetext={value ? String(value) : "Off"} onKeyDown={key} data-testid="bots-count"
+        className="grid h-12 min-h-[44px] w-20 place-items-center bg-ink font-display text-3xl font-bold tabular-nums leading-none">{value || <span className="text-2xl text-ash">Off</span>}</span>
+      {side(1)}
+    </span>
   );
 }
 
@@ -82,6 +132,8 @@ const num = (list: readonly number[], none = "None") => list.map((id) => ({ id, 
 export default function MatchPicker({ value, canEdit, onDone, onClose }: { value: MatchSettings; canEdit: boolean; onDone: (s: MatchSettings) => void; onClose: () => void }) {
   const touch = useTouch(), [s, setS] = useState(value), [tab, setTab] = useState<Tab>("mode");
   const set = (p: Partial<MatchSettings>) => setS((q) => mergeSettings(q, p)), m = MODES[s.mode], map = MAPS[s.map], maps = mapsOf(s.mode), about = aboutMap(s.map, s.size);
+  // The rules stand in pairs. With an odd number of them the first takes the whole width.
+  const halves = [durationsOf(s.mode, s.size).length > 1, m.hasTarget, mayHaunt(s), mayRecall(s)].filter(Boolean).length;
   useEffect(() => {
     const k = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } };
     window.addEventListener("keydown", k, true);
@@ -125,19 +177,37 @@ export default function MatchPicker({ value, canEdit, onDone, onClose }: { value
               {(Object.keys(MODES) as GameModeId[]).map((id) => <Tile key={id} testid={`mode-${id}`} on={id === s.mode} name={MODES[id].name} note={NOTES[id]} onPick={() => id !== s.mode && set({ mode: id })}><ModeImage id={id} className="aspect-[2/1] w-full desk:aspect-[5/2]" /></Tile>)}
             </div>
             <p className="leading-snug desk:text-lg" data-testid="mode-about">{rulesOf(s).summary}</p>
-            <section aria-label="Rules" className="border-t border-steel" data-testid="rules">
-              {squadsOf(s.mode).length > 1 && <Rule<number> label="Team size" value={s.squad} options={squadsOf(s.mode).map((id) => ({ id, name: SQUAD_NAMES[id] }))} onChange={(squad) => set({ squad })} />}
-              {durationsOf(s.mode, s.size).length > 1 && <Rule label="Match length in minutes" value={s.duration} options={num(durationsOf(s.mode, s.size))} onChange={(duration) => set({ duration })} />}
-              {mayHaunt(s) && <Rule<number> label="Zombies at night" value={Number(s.zombies)} options={[{ id: 0, name: "Off" }, { id: 1, name: "On" }]} onChange={(v) => set({ zombies: !!v })} />}
-              {s.zombies && <p className="py-2 leading-snug text-ash">{s.size === "XL" ? "" : "The match then lasts from 2 PM into the next morning, as on the extra large map. "}From 8 PM to 4 AM zombies rise one by one all over the map and wander alone. They hear running from 40 m and walking from 18 m, but not somebody who crouches or lies down. They climb roofs and towers, and six of them can break a door down. More bullets lie about. The sunrise kills them.</p>}
-              {mayRecall(s) && <Rule<number> label="Recall towers" value={Number(s.recall)} options={[{ id: 0, name: "Off" }, { id: 1, name: "On" }]} onChange={(v) => set({ recall: !!v })} />}
-              {mayRecall(s) && s.recall && <p className="py-2 leading-snug text-ash">{RECALL_TOWERS[s.size]} tall towers stand far apart on this map. Press the button on one to bring back a dead team mate by parachute, without guns or loot. The tower then blinks red for 30 seconds, where everybody can see it. Each tower works for one player only.</p>}
-              {m.hasTarget && <Rule label={targetLabel(s)} value={s.target} options={num(targetsOf(s.mode), isWaves(s) ? "No end" : "None")} onChange={(target) => set({ target })} />}
-              {isWaves(s) && <p className="py-2 leading-snug text-ash">Everybody plays in one team. Whoever is knocked out comes back when the wave is over. When nobody is left standing, the match ends.</p>}
-              {mayBots(s) && <Rule label="Bots" value={s.bots} options={num(Array.from({ length: MAX_BOTS + 1 }, (_, i) => i), "Off")} onChange={(bots) => set({ bots })} />}
-              {s.bots > 0 && <Rule<number> label="Bot difficulty" value={s.skill} options={BOT_SKILLS.map((name, id) => ({ id, name }))} onChange={(skill) => set({ skill })} />}
-              {s.bots > 0 && <p className="py-2 leading-snug text-ash">Bots are players the computer controls. In teams they fill up whichever side has fewer players. A friend who joins a full room takes the place of a bot.{m.royale && " Bots in your team jump after you, follow you, and ride along when you drive."}</p>}
-              {m.respawns && <p className="py-2 text-ash">{s.mode === "gungame" ? `${LADDER.length} weapons to clear. ` : ""}Back in the fight {RESPAWN_S} seconds after every death.</p>}
+            <section aria-label="Rules" className="grid grid-cols-2 gap-2 tall:grid-cols-1 desk:gap-3" data-testid="rules">
+              {squadsOf(s.mode).length > 1 && <Rule<number> icon="team" label="Team size" value={s.squad} options={squadsOf(s.mode).map((id) => ({ id, name: SQUAD_NAMES[id], picture: <TeamIcon squad={id} /> }))} onChange={(squad) => set({ squad })} />}
+              {durationsOf(s.mode, s.size).length > 1 && <Rule icon="clock" wide={halves % 2 === 1} label="Match length in minutes" value={s.duration} options={num(durationsOf(s.mode, s.size))} onChange={(duration) => set({ duration })} />}
+              {m.hasTarget && <Rule icon={targetIcon(s.mode)} wide={halves === 1} label={targetLabel(s)} value={s.target} options={num(targetsOf(s.mode), isWaves(s) ? "No end" : "None")} onChange={(target) => set({ target })} />}
+              {mayHaunt(s) && <Switch icon="zombie" label="Zombies at night" on={s.zombies} onChange={(zombies) => set({ zombies })}
+                note={`From 8 PM to 4 AM they rise all over the map. Crouch and they do not hear you.${s.size === "XL" ? "" : " The match then lasts until the next morning."}`} />}
+              {mayRecall(s) && <Switch icon="tower" label="Recall towers" on={s.recall} onChange={(recall) => set({ recall })}
+                note={`${RECALL_TOWERS[s.size]} towers on this map. Each brings back one dead team mate, without guns, and then blinks red for 30 seconds.`} />}
+              {mayBots(s) && (
+                <div className="col-span-2 bg-coal p-3 tall:col-span-1" role="group" aria-label="Bots">
+                  <div className="flex items-center justify-between gap-4">
+                    <span className="min-w-0"><Name icon="bot">Bots</Name><span className="mt-1 block leading-snug text-ash">Players the computer controls, up to {maxBots(s)}.</span></span>
+                    <Stepper label="Number of bots" value={s.bots} max={maxBots(s)} onChange={(bots) => set({ bots })} />
+                  </div>
+                  <span className="mt-2 flex items-center gap-3 font-display text-lg font-semibold tabular-nums text-ash">0
+                    <input type="range" min={0} max={maxBots(s)} value={s.bots} aria-label="Bots, slide" data-testid="bots-slide" onChange={(e) => set({ bots: Number(e.target.value) })} className="h-11 min-h-[44px] w-full min-w-0 flex-1 cursor-pointer touch-pan-y accent-ember" />
+                    {maxBots(s)}</span>
+                  {s.bots > 0 && <>
+                    <div role="radiogroup" aria-label="Bot difficulty" className="mt-2 flex gap-1.5">
+                      {BOT_SKILLS.map((name, id) => (
+                        <button key={name} type="button" role="radio" aria-checked={id === s.skill} onClick={() => { sfx.ui(); set({ skill: id }); }}
+                          className={`flex h-12 min-h-[44px] min-w-0 flex-1 items-center justify-center gap-2.5 font-display text-lg font-semibold leading-none ${id === s.skill ? "bg-ember text-[#1a130b]" : "bg-steel hover:bg-line active:bg-line"}`}><LevelIcon level={id} />{name}</button>
+                      ))}
+                    </div>
+                    <p className="mt-2.5 leading-snug" aria-live="polite" data-testid="skill-about">{SKILL_NOTES[s.skill]}</p>
+                    <p className="mt-1.5 leading-snug text-ash">In teams they fill up whichever side has fewer players.{maxBots(s) < MAX_PLAYERS && " A friend who joins a full room takes the place of a bot."}{m.royale && " Bots in your team jump after you, follow you, and ride along when you drive."}</p>
+                  </>}
+                </div>
+              )}
+              {isWaves(s) && <p className="col-span-2 leading-snug text-ash tall:col-span-1">Everybody plays in one team. Whoever is knocked out comes back when the wave is over. When nobody is left standing, the match ends.</p>}
+              {m.respawns && <p className="col-span-2 text-ash tall:col-span-1">{s.mode === "gungame" ? `${LADDER.length} weapons to clear. ` : ""}Back in the fight {RESPAWN_S} seconds after every death.</p>}
             </section>
           </div>
         ) : (

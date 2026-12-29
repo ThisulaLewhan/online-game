@@ -6,6 +6,7 @@ import { useCanFullscreen, useInstallKind } from "@/lib/device";
 import { useGame } from "@/stores/game";
 
 export const SLOT_COLORS = ["#d9813a", "#6f9fc2", "#a9bf5c", "#c9594a", "#c7b36b", "#9a86b8", "#5fb0a5", "#cf8aa8", "#ddd8c6", "#a47350"];
+export const slotColor = (slot: number) => SLOT_COLORS[slot] ?? "#8c8f86";
 
 export function Btn({ main, className = "", onClick, ...p }: React.ButtonHTMLAttributes<HTMLButtonElement> & { main?: boolean }) {
   return <button type="button" {...p} onClick={(e) => { sfx.ui(); onClick?.(e); }} onPointerEnter={() => sfx.hover()} className={`btn ${main ? "btn-main" : ""} ${className}`} />;

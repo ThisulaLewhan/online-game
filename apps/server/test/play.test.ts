@@ -187,7 +187,7 @@ it.concurrent("knocks, bleeds, revives and finally eliminates in team modes", as
   await until(() => !seen().alive, 40000, "eliminated"); expect(foe.state.players.get(foe.room.sessionId).kills).toBe(1);
   // the last one standing has nobody to wait for
   foe.test({ inv: { slots: [{ w: "sniper", mag: 5 }, null], active: 0 } }); mate.test({ state: { hp: 3 }, at }); await sleep(200); await shoot(1.1);
-  await until(() => foe.results.length, 5000, "team wiped out"); expect(foe.results[0]).toMatchObject({ team: 1, winner: "Blue" }); expect(foe.kills.at(-1)!.down).toBe(false);
+  await until(() => foe.results.length, 5000, "team wiped out"); expect(foe.results[0]).toMatchObject({ team: 1, winner: "Blue team" }); expect(foe.kills.at(-1)!.down).toBe(false);
   expect(foe.results[0].rows.slice(0, 2).every((r) => r.team === 1)).toBe(true);
   await leave(all);
 }, 90000);
@@ -310,7 +310,7 @@ it.concurrent("duos: full teams stay full, partners revive each other and the la
   await until(() => mate.me.flags & FLAG.DOWN, 3000, "partner knocked"); expect(mate.me.alive).toBe(true);
   foe.room.leave(); foe2.room.leave(); await until(() => a.state.alive === 3, 5000, "one team gone"); expect(a.state.phase).toBe("playing");
   third.room.leave(); await until(() => a.results.length, 5000, "a winner");
-  const r = a.results[0]; expect([r.mode, r.squad]).toEqual(["classic", 2]); expect(r.team).toBe(0); expect(r.winner).toBe("Orange"); expect(r.rows.slice(0, 2).every((x) => x.team === 0)).toBe(true);
+  const r = a.results[0]; expect([r.mode, r.squad]).toEqual(["classic", 2]); expect(r.team).toBe(0); expect(r.winner).toBe("Orange team"); expect(r.rows.slice(0, 2).every((x) => x.team === 0)).toBe(true);
   await leave([a, mate]);
 }, 40000);
 

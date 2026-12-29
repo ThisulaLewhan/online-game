@@ -53,7 +53,11 @@ export const isCoop = (m: GameMode) => m.teams && m.sides === 1;
 export const SQUAD_NAMES: Record<number, string> = { 1: "Solo", 2: "Duo", 3: "Trio", 4: "Squad", 0: "Two teams", [ONE_TEAM]: "One team" };
 /** Room for everybody in teams of that size. */
 const SQUAD_SIDES: Record<number, number> = { 2: 5, 3: 4, 4: 3, 0: 2, [ONE_TEAM]: 1 };
-const played = new Map<string, GameMode>(Object.values(MODES).flatMap((m) => [...SQUADS, ONE_TEAM].map((n): [string, GameMode] => [`${m.id}${n}`, n === 1 ? { ...m, name: m.id === "tdm" ? "Deathmatch" : m.name } : { ...m, teams: true, sides: SQUAD_SIDES[n], crew: n, ...(n === ONE_TEAM && m.royale && { summary: "Everybody jumps from the plane as one team, against the closing zone and the zombies if you switch them on. You win if somebody is still alive when the final circle closes." }) }])));
+/** Bots a royale has room for beside the people. */
+export const ROYALE_BOTS = 50;
+/** Teams of a royale: enough for everybody, bots included. */
+const royaleSides = (n: number) => (n === 0 || n === ONE_TEAM ? SQUAD_SIDES[n] : Math.ceil((MAX_PLAYERS + ROYALE_BOTS) / n));
+const played = new Map<string, GameMode>(Object.values(MODES).flatMap((m) => [...SQUADS, ONE_TEAM].map((n): [string, GameMode] => [`${m.id}${n}`, n === 1 ? { ...m, name: m.id === "tdm" ? "Deathmatch" : m.name } : { ...m, teams: true, sides: m.royale ? royaleSides(n) : SQUAD_SIDES[n], crew: n, ...(n === ONE_TEAM && m.royale && { summary: "Everybody jumps from the plane as one team, against the closing zone and the zombies if you switch them on. You win if somebody is still alive when the final circle closes." }) }])));
 /** A mode as this room plays it: the host picks how large the teams are. */
 export const rulesOf = (s: { mode: string; squad: number }): GameMode => played.get(`${s.mode}${s.squad}`) ?? MODES[s.mode as GameModeId];
 /** The side somebody is on: their team, or in a match without teams a side of their own. */
@@ -103,7 +107,14 @@ export interface MatchSettings {
 
 /** Names of the levels, from 0 on. */
 export const BOT_SKILLS = ["Easy", "Normal", "Hard"] as const;
-export const MAX_BOTS = MAX_PLAYERS - 1;
+/** How many can play. An island has room for many more than an arena, unless everybody is in one team. */
+export const maxBots = (s: Pick<MatchSettings, "mode" | "squad">) => (s.mode === "waves" ? 0 : MODES[s.mode].royale && s.squad !== ONE_TEAM ? ROYALE_BOTS : MAX_PLAYERS - 1);
+/** What each level is like, in the words of the lobby. The numbers behind it are in the bots' own code. */
+export const SKILL_NOTES = [
+  "Easy: slow to notice you, and only up to 45 m away. They aim slowly, and lose you as soon as you change direction. Easy bots rarely throw grenades or smoke, seldom wait in ambush and shoot as soon as they see somebody.",
+  "Normal: they see up to 70 m, react in about half a second and aim fairly well, but fall behind when you keep moving from side to side. Normal bots take cover, look for you after you hide, flank, use some smoke, and sometimes keep watch from a house or a hill.",
+  "Hard: they see up to 110 m, react in about a quarter of a second, and follow you quickly. They still overshoot when you turn, and have to fight the recoil. Hard bots wait for the better shot, camp in good places, join the fights of others, use smoke, change places after shooting and leave early for the next circle.",
+] as const;
 /** Where bots can play: everywhere except in zombie waves. */
 export const mayBots = (s: Pick<MatchSettings, "mode">) => s.mode !== "waves";
 
@@ -135,12 +146,12 @@ export function mergeSettings(cur: MatchSettings, raw: unknown): MatchSettings {
   if (MODES[s.mode].royale && s.size !== was) { if (s.size === "XL") s.duration = 30; else if (!durationsOf(s.mode, s.size).includes(s.duration)) s.duration = MODES[s.mode].duration; }
   if (typeof o.recall === "boolean") s.recall = o.recall;
   if (typeof o.zombies === "boolean") s.zombies = o.zombies;
-  if (Number.isInteger(o.bots) && (o.bots as number) >= 0 && (o.bots as number) <= MAX_BOTS) s.bots = o.bots as number;
   if (Number.isInteger(o.skill) && BOT_SKILLS[o.skill as number]) s.skill = o.skill as number;
-  if (!mayBots(s)) s.bots = 0;
   if (!mayHaunt(s)) s.zombies = false;
   const m = MODES[s.mode], one = (list: readonly number[], v: unknown): v is number => list.includes(v as number);
   if (one(squadsOf(s.mode), o.squad)) s.squad = o.squad;
+  if (Number.isInteger(o.bots) && (o.bots as number) >= 0 && (o.bots as number) <= maxBots(s)) s.bots = o.bots as number;
+  s.bots = Math.min(s.bots, maxBots(s));
   if (one(durationsOf(s.mode, s.size), o.duration)) s.duration = o.duration;
   if (m.royale) return s;
   if (one(targetsOf(s.mode), o.target)) s.target = o.target;
@@ -176,9 +187,12 @@ export const LADDER: GunId[] = ["rifle", "smg", "ak", "scar", "pdw", "lmg", "sho
 export const goalOf = (s: Pick<MatchSettings, "mode" | "target">) => (s.mode === "gungame" ? LADDER.length : MODES[s.mode].hasTarget ? s.target : 0);
 
 export const TEAM_NAMES = ["Orange", "Blue", "Green", "Red", "Purple"] as const;
+/** People sit in the teams with a colour. The ones after that hold nothing but bots. */
+export const teamName = (t: number) => TEAM_NAMES[t] ? `${TEAM_NAMES[t]} team` : `Team ${t + 1}`;
 /** The next team with a free place for someone in team `mine`, or null. `all` holds everyone's team, theirs included. */
 export function nextTeam(m: GameMode, all: number[], mine: number): number | null {
-  for (let i = 1; i < m.sides; i++) { const t = (mine + i) % m.sides; if (!m.crew || all.filter((x) => x === t).length < m.crew) return t; }
+  const n = m.crew ? Math.min(m.sides, Math.ceil(MAX_PLAYERS / m.crew)) : m.sides;
+  for (let i = 1; i < n; i++) { const t = (mine + i) % n; if (!m.crew || all.filter((x) => x === t).length < m.crew) return t; }
   return null;
 }
 /** Where someone new belongs, given how many are in each team. Small teams fill up once there are two teams to play each other. */

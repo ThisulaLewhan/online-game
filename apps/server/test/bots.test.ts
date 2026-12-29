@@ -58,7 +58,14 @@ it.concurrent("bots fight each other, come back, and are still there for the nex
 it.concurrent("bots do not see through walls, and shoot whoever stands in front of them", async () => {
   const h = await make({ mode: "survival", map: "ruins", bots: 1, skill: 2 }); await until(() => robots(h).length === 1);
   await play(h);
-  await until(() => h.damage.some((d) => d.src === "gun"), 90000, "being shot");
+  // Finding somebody who stands still and makes no sound takes luck, so after a while they step into its view.
+  const hit = () => h.damage.some((d) => d.src === "gun");
+  for (let k = 0; k < 7 && !hit(); k++) {
+    for (let i = 0; i < 100 && !hit(); i++) await sleep(100);
+    const b = robots(h)[0], open = [0, 0.4, -0.4, 0.8, -0.8].map((t) => ({ dx: -Math.sin(b.yaw + t), dz: -Math.cos(b.yaw + t) })).find((d) => h.world.raycast(b.x, b.y + 1.2, b.z, d.dx, 0, d.dz, 14, false) >= 14);
+    if (k > 1 && open && !hit()) h.test({ at: [b.x + open.dx * 12, b.y + 0.5, b.z + open.dz * 12] });
+  }
+  expect(hit()).toBe(true);
   // Every bullet that hurt had a clear way.
   const s = h.shots.find((q) => q.k.includes(2))!; expect(s).toBeTruthy();
   const [x, y, z] = s.o, [a, b, c] = s.e, l = Math.hypot(a - x, b - y, c - z);

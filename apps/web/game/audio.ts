@@ -23,24 +23,33 @@ class Sfx {
       window.setInterval(this.watch, 1500);
       return;
     }
+    // A tap that still finds it stopped after several tries: this one will not start again.
+    if (this.ctx.state === "running") this.asked = 0; else if (++this.asked > 6) this.renew();
     this.wake(); if (this.songOn && this.song?.el.paused) this.tune();
   };
   /** A call, another app or a locked screen stops the sound, and nothing but this starts it again. */
   private wake = () => { if (this.ctx && !document.hidden && this.ctx.state !== "running") this.ctx.resume().catch(() => { /* needs a tap first */ }); };
-  private clock = -1; private frozen = 0;
+  private clock = -1; private frozen = 0; private asked = 0; private mute = 0; private ear: AnalyserNode | null = null; private heard = new Float32Array(1024);
   /**
-   * After a change of headphones or a sleep the sound can claim to run while its clock stands still. It never recovers from that, so a new
-   * one takes over.
+   * After a change of headphones or a sleep the sound can claim to run while its clock stands still. And one number that is none, from any
+   * filter, stays in the last one for ever and silences all that comes after it. Neither ever recovers, so a new one takes over. The wind
+   * is always there, if only faintly: complete silence means that something is broken.
    */
   private watch = () => {
     const c = this.ctx; if (!c || document.hidden) { this.clock = -1; this.frozen = 0; return; }
     if (c.state !== "running") { this.wake(); this.clock = -1; this.frozen = 0; return; }
     this.frozen = c.currentTime === this.clock ? this.frozen + 1 : 0; this.clock = c.currentTime;
-    if (this.frozen < 2) return;
-    this.frozen = 0; this.clock = -1; this.song?.el.pause(); this.song = this.wind = this.windLp = this.bugs = null; this.motors.clear(); this.guns.length = 0;
+    const s = useSettings.getState(); let dead = false;
+    if (this.ear && !s.muted && s.volume > 0.02) { this.ear.getFloatTimeDomainData(this.heard); dead = this.heard.some((v) => !Number.isFinite(v)) || this.heard.every((v) => v === 0); }
+    this.mute = dead ? this.mute + 1 : 0;
+    if (this.frozen >= 2 || this.mute >= 2) this.renew();
+  };
+  private renew() {
+    const c = this.ctx!; window.clearTimeout(this.songEnd);
+    this.frozen = this.mute = this.asked = this.earAt = 0; this.clock = -1; this.song?.el.pause(); this.song = this.wind = this.windLp = this.bugs = null; this.motors.clear(); this.guns.length = 0;
     void c.close().catch(() => { /* already gone */ });
     this.start();
-  };
+  }
   private start() {
     const c = (this.ctx = new AudioContext({ latencyHint: "interactive" }));
     const comp = c.createDynamicsCompressor();
@@ -48,6 +57,7 @@ class Sfx {
     this.out = c.createGain();
     this.lid = c.createBiquadFilter(); this.lid.type = "lowpass"; this.lid.frequency.value = 20000;
     this.out.connect(this.lid).connect(comp).connect(c.destination);
+    this.ear = c.createAnalyser(); this.ear.fftSize = 1024; comp.connect(this.ear);
     this.noise = c.createBuffer(1, c.sampleRate * 2, c.sampleRate);
     const d = this.noise.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
@@ -83,6 +93,8 @@ class Sfx {
     if (!this.song) {
       // Streamed by the browser, so a phone never holds the whole piece unpacked. It ends in silence, which hides the seam of the loop.
       const el = new Audio("/music/lobby.mp3"), gain = c.createGain(); el.loop = true; gain.gain.value = 0;
+      // A lost connection ends the stream for good. The next try starts with a new one.
+      el.onerror = () => { if (this.song?.el === el) { this.song = null; if (this.songOn) window.setTimeout(() => this.tune(), 4000); } };
       c.createMediaElementSource(el).connect(gain).connect(c.destination); this.song = { el, gain };
     }
     const { el, gain } = this.song; window.clearTimeout(this.songEnd);

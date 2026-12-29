@@ -416,7 +416,10 @@ class Session implements NetEvents {
   }
   kill(m: KillMsg) {
     const g = useGame.getState(), e = { ...m, key: nextKey() };
-    g.set({ feed: [...g.feed.slice(-4), e] });
+    // Five lines at most. With fifty bots the news of strangers must not push out one's own.
+    const feed = [...g.feed, e], mine = (f: KillMsg) => f.killerId === net.id || f.victimId === net.id;
+    if (feed.length > 5) feed.splice(Math.max(0, feed.findIndex((f) => !mine(f))), 1);
+    g.set({ feed });
     setTimeout(() => useGame.getState().set({ feed: useGame.getState().feed.filter((f) => f.key !== e.key) }), FEED_MS);
     if (m.killerId === net.id) g.toast(m.down ? `You knocked ${m.victim}` : `You eliminated ${m.victim}`, "good");
     const s = net.state, own = s?.players.get(net.id), lost = s?.players.get(m.victimId);

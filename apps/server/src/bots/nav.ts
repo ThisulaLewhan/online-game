@@ -1,9 +1,15 @@
-import { STEP_HEIGHT, WATER_LEVEL, recallTowers, towerBoxes, type World } from "@dropzone/shared";
+import { CROUCH_HEIGHT, PLAYER_RADIUS, STEP_HEIGHT, WATER_LEVEL, recallTowers, towerBoxes, type World } from "@dropzone/shared";
 
 export interface Spot { x: number; y: number; z: number }
+/** A ladder on the way: its foot, the way it faces, how high it goes, and whether somebody climbs up it or down. */
+export interface Rung { x: number; z: number; nx: number; nz: number; y0: number; y1: number; up: boolean }
+/** One place of a way. `rung` is there if a ladder leads to it, and `leap` if it is behind a window or a wall to climb over. */
+export interface Stop extends Spot { rung?: Rung; leap?: boolean }
 
 /** Metres between two places a bot can stand on, and the room it needs around it. */
 const CELL = 0.5, WIDE = 0.36, TALL = 1.6;
+/** Highest edge a bot climbs over, and how far it lets itself fall behind it without getting hurt. */
+const LEAP = 1.9, FALL = 4.5;
 const DX = [1, -1, 0, 0, 1, 1, -1, -1], DZ = [0, 0, 1, -1, 1, -1, 1, -1];
 /** Which straight steps have to be free for a step across: the two it passes between. */
 const PASS = [[0, 2], [0, 3], [1, 2], [1, 3]];
@@ -61,6 +67,10 @@ export class Nav {
   /** a little extra for places beside a wall, so that ways keep some distance from corners */
   private tight: number[] = [];
   private half: number; private finder = new Finder();
+  /** where ladders lead to from a place, once they have been looked at */
+  /** Straight ahead over a sill, a fence or a low wall, down to the ground behind it: where that leads, for the places it can be done from. */
+  private leaps = new Map<number, number[]>();
+  private rungs: Map<number, { to: number; rung: Rung }[]> | null = null;
   /** the map with every door open, for whoever thinks about where people can go */
   readonly w: World;
 
@@ -73,10 +83,30 @@ export class Nav {
 
   async build(stop: () => boolean) {
     for (const s of this.w.map.spawns ?? []) this.put(s.x, s.y, s.z);
+    this.rig();
     let until = performance.now() + SHARE_MS;
     for (let i = 0; i < this.x.length; i++) {
       this.look(i);
       if (i % 32 === 0 && performance.now() > until) { await rest(); if (stop()) return; until = performance.now() + SHARE_MS; }
+    }
+  }
+
+  /** Joins the foot of every ladder to the place at its top, if there is room to stand at both. */
+  private rig() {
+    const { w } = this, list = (this.rungs = new Map<number, { to: number; rung: Rung }[]>());
+    const stand = (x: number, z: number, y: number) => { const g = w.groundAt(x, z, y + STEP_HEIGHT, 0.12); return g > DEEP && Math.abs(g - y) < 1.4 && w.clear(x, z, WIDE, g + STEP_HEIGHT + 0.01, g + TALL) ? g : null; };
+    /** The nearest place of the net to a point at the ladder, on the side `s` of it. */
+    const place = (l: Omit<Rung, "up">, s: number, y: number) => {
+      let best = -1, near = 1.3; const mx = l.x + l.nx * s, mz = l.z + l.nz * s;
+      for (let j = -3; j <= 3; j++) for (let k = -3; k <= 3; k++) {
+        const x = Math.round(mx / CELL + j) * CELL, z = Math.round(mz / CELL + k) * CELL, d = Math.hypot(x - mx, z - mz), out = (x - l.x) * l.nx + (z - l.z) * l.nz; if (d >= near || out * s < 0.3) continue;
+        const g = stand(x, z, y); if (g !== null) { near = d; best = this.put(x, g, z); }
+      }
+      return best;
+    };
+    for (const { x, z, nx, nz, y0, y1 } of w.map.ladders) {
+      const l = { x, z, nx, nz, y0, y1 }, foot = place(l, 0.6, y0), top = place(l, -1, y1); if (foot < 0 || top < 0) continue;
+      for (const [a, b, up] of [[foot, top, true], [top, foot, false]] as const) { const o = list.get(a) ?? []; o.push({ to: b, rung: { ...l, up } }); list.set(a, o); }
     }
   }
 
@@ -97,7 +127,27 @@ export class Nav {
       next[i * 8 + k] = to;
     }
     for (let k = 4; k < 8; k++) if (PASS[k - 4].some((s) => next[i * 8 + s] < 0)) next[i * 8 + k] = -1;
+    const over: number[] = []; for (let k = 0; k < 4; k++) if (next[i * 8 + k] < 0) { const to = this.leap(x0, y0, z0, DX[k], DZ[k]); if (to >= 0) over.push(to); } if (over.length) this.leaps.set(i, over);
     this.tight[i] ??= 0; for (let k = 0; k < 4; k++) if (next[i * 8 + k] < 0 && !this.tight[i]) this.tight[i] = 0.35;
+  }
+
+  /** The place behind what stands in the way, if a player could climb over it or through it there. The same limits hold as for people. */
+  private leap(x0: number, y0: number, z0: number, dx: number, dz: number) {
+    const { w } = this; let top = -Infinity, at = 0;
+    for (const d of [0.45, 0.65, 0.85]) {
+      const x = x0 + dx * d, z = z0 + dz * d, h = w.groundAt(x, z, y0 + LEAP, 0.1);
+      if (h - y0 > STEP_HEIGHT && h > w.map.height(x, z) + 0.05 && !w.blocked(x, z, 0.3, h + 0.05, h + CROUCH_HEIGHT)) { top = h; at = d; break; }
+    }
+    if (!at) return -1;
+    if (w.blocked(x0 + dx * at, z0 + dz * at, PLAYER_RADIUS + 0.03, top + 0.05, top + CROUCH_HEIGHT)) return -1;
+    for (let d = 1; d <= 2; d += CELL) {
+      const x = x0 + dx * d, z = z0 + dz * d; if (Math.hypot(x, z) > w.map.radius - 1 || w.blocked(x, z, PLAYER_RADIUS + 0.03, top + 0.05, top + CROUCH_HEIGHT)) return -1;
+      const g = w.groundAt(x, z, top + 0.1, 0.12); if (g > top - 0.3) continue;
+      // After a deep drop nobody stops on the spot, so there has to be more than a ledge or a stair to land on.
+      if (y0 - g > 1.5 && [0.6, 1.2].some((e) => Math.abs(w.groundAt(x + dx * e, z + dz * e, top + 0.1, 0.12) - g) > 0.6)) return -1;
+      if (g > DEEP && top - g < FALL && w.clear(x, z, WIDE, g + STEP_HEIGHT + 0.01, g + TALL)) return this.put(x, g, z);
+    }
+    return -1;
   }
 
   /** Somebody got stuck on the way to this place, so others rather take another one. */
@@ -116,7 +166,7 @@ export class Nav {
     return i;
   }
   /** Forgets everything when too much of an island has been looked at. */
-  private trim() { if (this.x.length < 300000) return; this.x.length = this.y.length = this.z.length = this.next.length = this.more.length = this.tight.length = 0; this.head.clear(); this.finder = new Finder(); }
+  private trim() { if (this.x.length < 300000) return; this.x.length = this.y.length = this.z.length = this.next.length = this.more.length = this.tight.length = 0; this.head.clear(); this.leaps.clear(); this.rungs = null; this.finder = new Finder(); }
 
   /** The place nearest to a point, or -1. */
   private at(p: Spot) {
@@ -135,8 +185,9 @@ export class Nav {
     return -1;
   }
 
-  *way(a: Spot, to: Spot, most = 60000): Generator<void, { way: Spot[]; there: boolean } | null> {
-    this.trim();
+  *way(a: Spot, to: Spot, most = 60000): Generator<void, { way: Stop[]; there: boolean } | null> {
+    this.trim(); if (!this.rungs) this.rig();
+    const rungs = this.rungs!;
     const { x, y, z, next, tight } = this, start = this.at(a); if (start < 0) return null;
     // Something may stand on the very spot. Beside it is near enough.
     const by = this.at(to), b = by < 0 ? to : { x: x[by], y: y[by], z: z[by] };
@@ -144,8 +195,12 @@ export class Nav {
     const r = yield* this.finder.find(start, left, (i) => Math.abs(x[i] - b.x) < 0.7 && Math.abs(z[i] - b.z) < 0.7 && Math.abs(y[i] - b.y) < 1, (i, visit) => {
       if (next[i * 8] === -2) this.look(i);
       for (let k = 0; k < 8; k++) { const j = next[i * 8 + k]; if (j >= 0) visit(j, (k < 4 ? CELL : CELL * 1.414) + tight[i]); }
+      // Over something takes as long as three or four steps.
+      const over = this.leaps.get(i); if (over) for (const j of over) visit(j, 3 + tight[i]);
+      // Hand over hand is slower than walking, and nobody can shoot meanwhile.
+      for (const r of rungs.get(i) ?? []) visit(r.to, 3 + (r.rung.y1 - r.rung.y0) * 2);
     }, most);
-    return { way: r.way.map((i) => ({ x: x[i], y: y[i], z: z[i] })), there: r.there };
+    return { way: r.way.map((i, k) => { const rung = k ? rungs.get(r.way[k - 1])?.find((o) => o.to === i)?.rung : undefined; return { x: x[i], y: y[i], z: z[i], ...(rung && { rung }), ...(k && !rung && this.leaps.get(r.way[k - 1])?.includes(i) && { leap: true }) }; }), there: r.there };
   }
 
   /** Whether somebody can walk straight from one point to the other, as far as it is known. */
@@ -254,7 +309,7 @@ export class Far {
 }
 
 /** A way that was asked for. `way` is there once `done` is set, and null when there is none. */
-export interface Ticket { done: boolean; way: Spot[] | null; legs: Leg[] | null; there: boolean }
+export interface Ticket { done: boolean; way: Stop[] | null; legs: Leg[] | null; there: boolean }
 
 /** Both nets of one map, and everybody who waits for a way on them. */
 export class Paths {

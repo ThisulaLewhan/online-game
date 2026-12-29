@@ -1,4 +1,5 @@
 export const ROOM_NAME = "dropzone";
+/** People in one room. Bots come on top of that in a royale; see `maxBots`. */
 export const MAX_PLAYERS = 10;
 export const CODE_LENGTH = 5;
 /** No 0/O/1/I/L: codes get read out loud. */
@@ -23,7 +24,7 @@ export const ALONE_MS = 2 * 60000;
 export const ROOM_KEEP_MS = 15 * 60000;
 
 /** Bumped whenever client and server must be deployed together. */
-export const PROTOCOL = 24;
+export const PROTOCOL = 25;
 
 export const MAX_HP = 250;
 /**
@@ -87,7 +88,7 @@ export const LOAD_GRACE_MS = 20000;
 /** Backstop for matches without a timer. */
 export const LONGEST_MATCH_MS = 60 * 60000;
 
-/** Team modes: a knocked player crawls with this much left, losing it by the second, until a team mate helps. */
+/** A royale with teams: a knocked player crawls with this much left, losing it by the second, until a team mate helps. */
 export const DOWN_HP = 100;
 export const BLEED_PER_S = 3.5;
 export const REVIVE_MS = 5000;
