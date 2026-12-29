@@ -1,12 +1,12 @@
 import * as THREE from "three";
 import { spareOf,
   BOARDS, BOON_LASTS_MS, STATION_REACH, WIND_MS, atStation, hasPerk, isWaves, offerAt, type Wallet,
-  BREATH_S, BTN, CRATE, FLARE_REACH, crateY, flareAt, DOOR, FLAG, HEAL_MS, MODE, PICKUP_RANGE, REVIVE_MS, REVIVE_RANGE, RIDE_RANGE, THROWS, VEHICLES, WEAPONS, canReach, canUseDoor, seatAt, byRank, clamp, clockText, dayAt, dayOf, hasNight, BOOMS, goalOf, LADDER, MAPS, rulesOf, heightOf, lerp, pelletDirs, heatNow, heatUp, recoilOf, flightAt, shotOrigin, smoothstep, EMOTE_S, type ResultMsg, spreadFor, stanceOf, dialZoom, nextMark, turnDial, submerged, wrapAngle, zoomFov, WATER_LEVEL, isMapSize, mapKey, MAX_HP, SIGHTS,
+  BREATH_S, BTN, CRATE, FLARE_REACH, atButton, buttonOf, nextBack, crateY, flareAt, DOOR, FLAG, HEAL_MS, MODE, PICKUP_RANGE, REVIVE_MS, REVIVE_RANGE, RIDE_RANGE, THROWS, VEHICLES, WEAPONS, canReach, canUseDoor, seatAt, byRank, clamp, clockText, dayAt, dayOf, hasNight, BOOMS, goalOf, LADDER, MAPS, rulesOf, heightOf, lerp, pelletDirs, heatNow, heatUp, recoilOf, flightAt, shotOrigin, smoothstep, EMOTE_S, type ResultMsg, spreadFor, stanceOf, dialZoom, nextMark, turnDial, submerged, wrapAngle, zoomFov, WATER_LEVEL, isMapSize, mapKey, MAX_HP, SIGHTS,
   hasLamps, hasZombies, sees, hitZombie, behind, sirenOn, stepNoise, STAB_REACH, SLASH_MS, inKnifeReach, Z, ZK, Z_GIVEN_MS, Z_HEAR, Z_NOTICE, DARK, SUNRISE, type DropWhat, type Daytime, type FireMsg, type MapId, type MapSize, type Phase, type SightId, type VehicleKind, type WeaponId,
 } from "@dropzone/shared";
 import { nextHeld, throwables, type Held } from "@/lib/throwables";
 import { mapImage } from "@/components/hud/mapImage";
-import { net, type NetPlayer, type NetState } from "@/lib/net";
+import { canRecall, fallenMates, net, type NetPlayer, type NetState } from "@/lib/net";
 import { EMPTY_HUD, useGame, type Hud, type Use } from "@/stores/game";
 import { isTouch } from "@/lib/device";
 import { lineup, standing } from "@/lib/lineup";
@@ -39,6 +39,7 @@ import { breathe, earlyTextures, groundMask, heightTexture, loadTextures } from 
 import { shagsOf, dye } from "./characters/ghillie";
 import { ZombieView } from "./characters/zombies";
 import { DropView } from "./vehicles/drops";
+import { TowerView, blink } from "./world/recallTowers";
 import { StageView, lineUp, type Place } from "./world/stage";
 import { HAZE, SUN_DIR, applyTheme, clearStage, themeOf, type Theme } from "./world/themes";
 import { makeVegetation } from "./world/vegetation";
@@ -69,7 +70,7 @@ export class Engine {
   private post: Post | null = null;
   private loot!: LootView;
   private fx = new Effects();
-  private drops!: DropView; private stage = new StageView();
+  private drops!: DropView; private towers!: TowerView; private stage = new StageView();
   private wall = makeZoneWall(); private round = 0;
   private hold = makeHoldMark(); private heldBy = -1; private holdAt = 0; private leader = ""; private ends = 0;
   private smoke = new SmokeView(); private nades!: NadeView; private cars!: VehicleView; private plane!: PlaneView;
@@ -126,7 +127,7 @@ export class Engine {
     this.hemi = new THREE.HemisphereLight();
     this.sky = makeSky();
     this.lights = new NightLights(this.touch || !q.post); scene.add(this.lights.group);
-    this.loot = new LootView(); this.nades = new NadeView(); this.cars = new VehicleView(q.shadow > 0); this.plane = new PlaneView(); this.drops = new DropView(q.shadow > 0); scene.add(this.drops.group, this.stage.group);
+    this.loot = new LootView(); this.nades = new NadeView(); this.cars = new VehicleView(q.shadow > 0); this.plane = new PlaneView(); this.drops = new DropView(q.shadow > 0); this.towers = new TowerView(q.shadow > 0); scene.add(this.drops.group, this.towers.group, this.stage.group);
     scene.add(this.sun, this.sun.target, this.hemi, this.sky, this.loot.group, this.fx.group, this.wall.mesh, this.hold.group, this.smoke.mesh, this.nades.group, this.cars.group, this.plane.group);
     // Someone who joins a room meanwhile gets the map of that room first.
     while (!this.dead && !this.built) if (!(await this.loadMap(this.wanted))) break;
@@ -292,7 +293,7 @@ export class Engine {
     this.wall.update(inMatch && s.zone && rulesOf(s).royale && !(s.zone.r > 0.5 && s.zone.nr >= s.zone.r) ? s.zone : null);
     this.hold.update(inMatch ? s.hold : null, inMatch && s.hold?.team >= 0 ? holderOf(roster(s), s.hold.team, net.id)?.color ?? null : null, this.cam);
     this.pins(inMatch ? s : null, me);
-    if (!inMatch) { if (!this.haunt) this.horde?.clear(); this.drops.update(dt, undefined, 0, this.cam.position, 1); this.cars.clear(); this.plane.group.visible = false; }
+    if (!inMatch) { if (!this.haunt) this.horde?.clear(); this.drops.update(dt, undefined, 0, this.cam.position, 1); this.towers.update(undefined, 0, 1); this.cars.clear(); this.plane.group.visible = false; }
     this.built.doors.update(dt); this.built.waves?.update(dt, inMatch && s.wave?.n ? s.wave : null, session.serverNow(), session.world.doors, this.fx);
     // shared follow-ups
     const low = this.cam.position.y < WATER_LEVEL && session.world.map.height(this.cam.position.x, this.cam.position.z) < WATER_LEVEL;
@@ -632,7 +633,7 @@ export class Engine {
     this.water(b, px, pz, alive && play);
     const aboard = alive && b.mode === MODE.PLANE;
     this.plane.update(dt, s.flight, session.serverNow(), this.cam.position, aboard);
-    this.drops.update(dt, s.drops, session.serverNow(), this.cam.position, this.gl.domElement.height);
+    this.drops.update(dt, s.drops, session.serverNow(), this.cam.position, this.gl.domElement.height); this.towers.update(s.towers, session.serverNow(), this.gl.domElement.height);
     this.signals(s, session.serverNow());
     this.cars.update(dt, k, this.cam.position, this.fx, 0.16);
     // remote players
@@ -772,6 +773,12 @@ export class Engine {
       const y = crateY(d, now); if (y === null) return;
       this.beacons.push({ x: d.x, y: y + CRATE.h + (now < d.land ? 0.4 : 1.1), z: d.z, tone: CRATE_LIGHT, size: 2.6 + 0.5 * Math.sin(now / 500), power: 9, reach: 46 });
       if (sirenOn(d, now) && turn(`d${id}`, Math.floor(now / 2600)) && cam.distanceTo(tmp.set(d.x, d.y, d.z)) < 340) sfx.siren([d.x, d.y + 1, d.z]);
+    });
+    // A tower that calls somebody back: red light on the ground around it at night, and a siren.
+    s.towers.forEach((t, id) => {
+      if (now >= t.until) return;
+      const k = blink(t.until, now); if (k > 0.02) this.beacons.push({ x: t.x, y: t.y + 9, z: t.z, tone: RECALL_RED.clone().multiplyScalar(k), size: 2.4 * k, power: 16 * k, reach: 60 });
+      if (turn(`t${id}`, Math.floor((t.until - now) / 2600)) && cam.distanceTo(tmp.set(t.x, t.y, t.z)) < 420) sfx.siren([t.x, t.y + 12, t.z]);
     });
     for (const c of session.cars.values()) if (c.net.alarm > now && turn(`c${c.id}`, Math.floor(now / 800)) && cam.distanceTo(tmp.set(c.net.x, c.net.y, c.net.z)) < 260) sfx.horn([c.net.x, c.net.y + 0.8, c.net.z]);
   }
@@ -1225,6 +1232,11 @@ export class Engine {
       if (Math.abs(d.x - b.x) > 3 || Math.abs(d.z - b.z) > 3 || !canUseDoor(w, b, i)) return;
       offer({ k: "door", id: String(i), text: w.doors[i] === DOOR.OPEN ? "Close door" : "Open door" }, score(d.x, d.y + 1.1, d.z) + Math.hypot(d.x - b.x, d.z - b.z) * 0.04);
     });
+    s.towers.forEach((t, id) => {
+      if (!atButton(b, t)) return;
+      const back = nextBack(fallenMates(s, me)), q = buttonOf(t);
+      offer({ k: "recall", id, text: back && !t.until ? `Recall ${back.name}` : "Recall tower", why: t.until ? "Already used" : back ? undefined : "No team mate to call back" }, score(q.x, q.y, q.z));
+    });
     for (const c of session.cars.values()) {
       if (c.net.wreck || c.net.hp <= 0 || Math.hypot(c.net.x - b.x, c.net.z - b.z) > 7) continue;
       const gap = this.nearCar(c, RIDE_RANGE); if (gap === Infinity) continue;
@@ -1287,7 +1299,7 @@ export class Engine {
       swim: me.alive && b.swim && !session.ride, air: clamp(b.air / BREATH_S, 0, 1), worn: me.alive && !session.ride ? Math.round(b.worn * 50) / 50 : 0,
       loot, reload: session.reloadEnd > now ? 1 - (session.reloadEnd - now) / (session.reloadMs || 1) : 0, heal: session.healEnd > now ? 1 - (session.healEnd - now) / HEAL_MS : 0,
       spread: (Math.tan(spreadFor(w, aiming, Math.hypot(b.vx, b.vz), b.stance, !b.grounded, heatNow(w, this.heat, now - session.lastShot))) / Math.tan((this.fov * Math.PI) / 360)) * (window.innerHeight / 2),
-      blocked: this.blocked, aiming, stance: input.stance, watching: target ? target.name : null, fps: this.fps, ping: net.ping,
+      blocked: this.blocked, aiming, stance: input.stance, watching: target ? target.name : null, recall: !me.alive && canRecall(s) && [...s.players.values()].some((p) => p.alive && p.team === me.team), fps: this.fps, ping: net.ping,
       vestLevel: me.vest, lidLevel: me.lid, suit: me.suit, use, also, down: me.alive && b.down, help: me.help ? clamp(1 - (me.help - sv) / (wind ? WIND_MS : REVIVE_MS), 0, 1) : null, wind,
       wave: wv ? { n: wv.n, goal: s.target, left: wv.left, wait: wv.at ? Math.max(0, (wv.at - Math.max(sv, s.startAt)) / 1000) : null, boss: wv.boss, points: me.points, perks: me.perks, double: clamp((wv.double - sv) / BOON_LASTS_MS, 0, 1), onehit: clamp((wv.onehit - sv) / BOON_LASTS_MS, 0, 1) } : null,
       busy: session.busyEnd > now ? { text: session.busyKind === "refuel" ? "Refuelling" : session.busyKind === "stab" ? "Silent kill" : session.busyKind === "board" ? "Boarding up" : "Reviving", t: 1 - (session.busyEnd - now) / (session.busyMs || 1) } : null,
@@ -1303,7 +1315,7 @@ export class Engine {
   }
 }
 /** The light of a flare and of the crate that comes at midnight. */
-const FLARE = new THREE.Color(1, 0.62, 0.36), CRATE_LIGHT = new THREE.Color(0.78, 0.9, 1);
+const FLARE = new THREE.Color(1, 0.62, 0.36), CRATE_LIGHT = new THREE.Color(0.78, 0.9, 1), RECALL_RED = new THREE.Color(1, 0.06, 0.03);
 const tmpC = new THREE.Color();
 const tmp = new V(), tmp2 = new V(), tmp3 = new V(), hand = new V();
 const NONE = { x: 0, y: 0, z: 0 };

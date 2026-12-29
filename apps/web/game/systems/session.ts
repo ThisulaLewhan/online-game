@@ -1,9 +1,9 @@
-import { BOONS, type BoonId, AWM_ROUNDS, flightAt, EMOTES, crateBox, type EmoteId } from "@dropzone/shared";
+import { BOONS, type BoonId, AWM_ROUNDS, flightAt, EMOTES, crateBox, towerBoxes, type EmoteId } from "@dropzone/shared";
 import {
   BREATH_S, DOOR, FLAG, INTERP_DELAY_MS, MODE, MODES, STEP_DT, VEHICLES, driveSpeed, driveStep, getWorld, hasWorld, lerp, nadeStep, throwFrom, newHull, newMoveState, seatAt, setHull, wrapAngle, unpackZombies, type ZombiePose, type ZombieSnap,
   type Box, type BoomMsg, type DriveState, type Nade, type NadeMsg, type KnifeMsg, type SpitMsg, type VehicleDef, type World, type AckMsg, type DamageMsg, type HitMsg, type InvMsg, type InputTuple, type KillMsg, type MapId, type MapSize, type PickedMsg, type MoveState, type ResultMsg, type ShotMsg, type SpawnMsg, type WeaponId,
 } from "@dropzone/shared";
-import { net, type NetEvents, type NetState, type NetVehicle } from "@/lib/net";
+import { canRecall, net, type NetEvents, type NetState, type NetVehicle } from "@/lib/net";
 import { FEED_MS, nextKey, useGame } from "@/stores/game";
 import { sfx } from "../audio";
 import { input } from "./input";
@@ -40,7 +40,7 @@ class Session implements NetEvents {
 
   // --- vehicles, grenades and explosions ---
   cars = new Map<string, Car>();
-  private crates = new Map<string, Box>(); private dropsSeen = 0;
+  private crates = new Map<string, Box>(); private dropsSeen = 0; private masts: Box[] = [];
   /** what everybody does on the winners' stage: which one, and when it began */
   emotes = new Map<string, { k: EmoteId; at: number }>();
   emote(id: string, k: number) { if (EMOTES[k]) this.emotes.set(id, { k: EMOTES[k], at: performance.now() }); }
@@ -144,7 +144,8 @@ class Session implements NetEvents {
     for (const [id, d] of s.drops) if (!this.crates.has(id) && s.time >= d.land) this.crates.set(id, crateBox(d));
     for (const id of this.crates.keys()) if (!s.drops.has(id)) this.crates.delete(id);
     if (s.drops.size !== this.dropsSeen) { if (s.drops.size > this.dropsSeen && !first) { sfx.zone(); useGame.getState().toast("An air drop is coming. Watch the sky"); } this.dropsSeen = s.drops.size; }
-    const solid = [...[...this.cars.values()].map((c) => c.hull), ...this.crates.values()];
+    if (s.towers.size !== this.masts.length / 2 || (this.masts[0] && [...s.towers.values()].every((t) => t.x !== this.masts[0].x))) this.masts = [...s.towers.values()].flatMap((t) => towerBoxes(t));
+    const solid = [...[...this.cars.values()].map((c) => c.hull), ...this.crates.values(), ...this.masts];
     if (w.movers.length !== solid.length || solid.some((b, i) => w.movers[i] !== b)) w.movers = solid;
     // Whoever sits in a vehicle looks and shoots out of it.
     w.skip = this.ride ? this.cars.get(this.ride)?.hull ?? null : null;
@@ -418,6 +419,8 @@ class Session implements NetEvents {
     g.set({ feed: [...g.feed.slice(-4), e] });
     setTimeout(() => useGame.getState().set({ feed: useGame.getState().feed.filter((f) => f.key !== e.key) }), FEED_MS);
     if (m.killerId === net.id) g.toast(m.down ? `You knocked ${m.victim}` : `You eliminated ${m.victim}`, "good");
+    const s = net.state, own = s?.players.get(net.id), lost = s?.players.get(m.victimId);
+    if (s?.towers && canRecall(s) && !m.down && own?.alive && lost && lost !== own && lost.team === own.team && m.weapon !== "left") g.toast(`Recall ${m.victim} at a tower, a red dot on the map`);
     if (m.victimId === net.id && m.down) { input.stand(); input.aim = false; this.cur.down = true; sfx.defeat(); g.set({ mapOpen: false }); return; }
     if (m.victimId === net.id) {
       input.stand();
@@ -428,7 +431,7 @@ class Session implements NetEvents {
   }
   /** Back in the match after an elimination. */
   spawn(m: SpawnMsg) {
-    this.cur = newMoveState(m.x, m.y, m.z);
+    this.cur = newMoveState(m.x, m.y, m.z, m.mode);
     this.prev = { ...this.cur };
     this.pending = []; this.acc = 0; this.err = { x: 0, y: 0, z: 0 }; this.deathAt = 0; this.reloadEnd = this.healEnd = 0; this.lastShot = -1e9;
     input.yaw = m.yaw; input.pitch = 0; input.aim = false; input.stand();

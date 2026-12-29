@@ -77,7 +77,7 @@ export type SpitMsg = [number, number, number, number, number, number, number];
 export type BoomKind = "frag" | "fuelcan" | "vehicle";
 export interface BoomMsg { k: BoomKind; x: number; y: number; z: number; r: number; /** grenade that caused it */ id: number }
 /** What a player can use besides loot. In zombie waves also a station, a locked gate and a window that lost boards. */
-export type UseKind = "door" | "ride" | "seat" | "revive" | "refuel" | "stab" | "slash" | "help" | "buy" | "gate" | "board";
+export type UseKind = "door" | "ride" | "seat" | "revive" | "refuel" | "stab" | "slash" | "help" | "buy" | "gate" | "board" | "recall";
 /** Who uses the knife, and whether it is the quiet stab from behind or a strike. */
 export type KnifeMsg = [string, "stab" | "slash"];
 export interface UseMsg { k: UseKind; id: string }
@@ -116,7 +116,7 @@ export interface ResultMsg {
   rows: ResultRow[];
 }
 /** Sent to a player who is back in the match. */
-export interface SpawnMsg { x: number; y: number; z: number; yaw: number }
+export interface SpawnMsg { x: number; y: number; z: number; yaw: number; /** in the air: MODE.CHUTE */ mode?: number }
 
 /** Answer to a pickup request: what was taken and how much, or why not. */
 export interface PickedMsg { kind?: string; n?: number; why?: string }

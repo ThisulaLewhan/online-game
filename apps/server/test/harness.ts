@@ -65,6 +65,7 @@ export class Bot {
     r.onMessage("damage", (m) => this.damage.push(m));
     r.onMessage("notice", (m) => this.notices.push(m));
     r.onMessage("picked", (m) => this.picked.push(m));
+    r.onMessage("recalled", (m) => this.notices.push(m));
     r.onMessage("spawn", (m) => this.spawns.push(m));
     r.onMessage("nade", (m) => this.nades.push(m));
     r.onMessage("boom", (m) => this.booms.push(m));

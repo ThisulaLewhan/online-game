@@ -34,12 +34,12 @@ const leave = (all: Bot[]) => Promise.all(all.map((b) => b.room.leave()));
 
 it.concurrent("only the host changes settings, and only to valid values", async () => {
   const host = await new Bot(REAL, "Host").create({ mode: "survival" }), guest = await new Bot(REAL, "Guest").join(host.state.code);
-  const now = () => { const { map, size, mode, duration, target, squad, zombies } = guest.state; return { map, size, mode, duration, target, squad, zombies }; };
-  expect(now()).toEqual({ map: "depot", size: "A", mode: "survival", duration: 10, target: 0, squad: 1, zombies: false });
+  const now = () => { const { map, size, mode, duration, target, squad, zombies, recall } = guest.state; return { map, size, mode, duration, target, squad, zombies, recall }; };
+  expect(now()).toEqual({ map: "depot", size: "A", mode: "survival", duration: 10, target: 0, squad: 1, zombies: false, recall: true });
   guest.room.send("settings", { duration: 30 });
   host.room.send("settings", { duration: 7, target: -1, squad: 9, map: "island", size: "L", mode: "constructor" });
   await sleep(200);
-  expect(now()).toEqual({ map: "depot", size: "A", mode: "survival", duration: 10, target: 0, squad: 1, zombies: false });
+  expect(now()).toEqual({ map: "depot", size: "A", mode: "survival", duration: 10, target: 0, squad: 1, zombies: false, recall: true });
   host.room.send("settings", { duration: 15, target: 30, map: "library" });
   await until(() => guest.state.duration === 15);
   expect(now()).toMatchObject({ target: 30, map: "library" });

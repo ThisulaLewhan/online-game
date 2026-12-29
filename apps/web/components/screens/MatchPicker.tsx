@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import {
-  LADDER, MAPS, MAP_SIZES, MODES, RESPAWN_S, SQUAD_NAMES, aboutMap, acrossOf, durationsOf, isWaves, mayHaunt, mapsOf, mergeSettings, rulesOf, squadsOf, sizesOf, targetsOf,
+  LADDER, MAPS, MAP_SIZES, MODES, RESPAWN_S, SQUAD_NAMES, aboutMap, acrossOf, durationsOf, isWaves, mayHaunt, mayRecall, RECALL_TOWERS, mapsOf, mergeSettings, rulesOf, squadsOf, sizesOf, targetsOf,
   type GameModeId, type MatchSettings, type RoyaleSize,
 } from "@dropzone/shared";
 import { sfx } from "@/game/audio";
@@ -129,6 +129,8 @@ export default function MatchPicker({ value, canEdit, onDone, onClose }: { value
               {durationsOf(s.mode, s.size).length > 1 && <Rule label="Match length in minutes" value={s.duration} options={num(durationsOf(s.mode, s.size))} onChange={(duration) => set({ duration })} />}
               {mayHaunt(s) && <Rule<number> label="Zombies at night" value={Number(s.zombies)} options={[{ id: 0, name: "Off" }, { id: 1, name: "On" }]} onChange={(v) => set({ zombies: !!v })} />}
               {s.zombies && <p className="py-2 leading-snug text-ash">{s.size === "XL" ? "" : "The match then lasts from 2 PM into the next morning, as on the extra large map. "}From 8 PM to 4 AM zombies rise one by one all over the map and wander alone. They hear running from 40 m and walking from 18 m, but not somebody who crouches or lies down. They climb roofs and towers, and six of them can break a door down. More bullets lie about. The sunrise kills them.</p>}
+              {mayRecall(s) && <Rule<number> label="Recall towers" value={Number(s.recall)} options={[{ id: 0, name: "Off" }, { id: 1, name: "On" }]} onChange={(v) => set({ recall: !!v })} />}
+              {mayRecall(s) && s.recall && <p className="py-2 leading-snug text-ash">{RECALL_TOWERS[s.size]} tall towers stand far apart on this map. Press the button on one to bring back a dead team mate by parachute, without guns or loot. The tower then blinks red for 30 seconds, where everybody can see it. Each tower works for one player only.</p>}
               {m.hasTarget && <Rule label={targetLabel(s)} value={s.target} options={num(targetsOf(s.mode), isWaves(s) ? "No end" : "None")} onChange={(target) => set({ target })} />}
               {isWaves(s) && <p className="py-2 leading-snug text-ash">Everybody plays in one team. Whoever is knocked out comes back when the wave is over. When nobody is left standing, the match ends.</p>}
               {m.respawns && <p className="py-2 text-ash">{s.mode === "gungame" ? `${LADDER.length} weapons to clear. ` : ""}Back in the fight {RESPAWN_S} seconds after every death.</p>}

@@ -240,7 +240,7 @@ export default function TouchControls({ alive, playing, l }: { alive: boolean; p
   );
 }
 
-const USE_ICON: Record<string, IconId> = { door: "door", ride: "ride", revive: "heal", refuel: "fuel", stab: "knife", slash: "knife", gate: "door" };
+const USE_ICON: Record<string, IconId> = { door: "door", ride: "ride", revive: "heal", refuel: "fuel", stab: "knife", slash: "knife", gate: "door", recall: "help" };
 /** Says what it does in words, since it does something else at every door, car and friend. */
 function UseStrip({ l }: { l: Layout }) {
   const use = useGame((s) => s.hud.use), also = useGame((s) => s.hud.also), riding = useGame((s) => !!s.hud.ride);

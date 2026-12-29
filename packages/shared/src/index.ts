@@ -17,6 +17,7 @@ export * from "./waves";
 export * from "./flow";
 export * from "./flight";
 export * from "./drops";
+export * from "./recall";
 export * from "./vehicles";
 export * from "./explosives";
 export * from "./flares";

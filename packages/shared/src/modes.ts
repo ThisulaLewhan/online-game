@@ -93,6 +93,8 @@ export interface MatchSettings {
   squad: number;
   /** the dead rise at night; only ever true where `mayHaunt` */
   zombies: boolean;
+  /** towers call dead team mates back; only counts where `mayRecall` */
+  recall: boolean;
 }
 
 /** Whether the host can switch zombies on: in a royale on Military Island, at any size. */
@@ -101,7 +103,7 @@ export const mayHaunt = (s: Pick<MatchSettings, "mode" | "map">) => MODES[s.mode
 export const defaultSettings = (mode: GameModeId): MatchSettings => {
   const m = MODES[mode], map = mapsOf(mode)[0];
   const size = sizesOf(map).at(-1)!;
-  return { map, size, mode, duration: size === "XL" ? 30 : m.duration, target: m.target, squad: m.squad, zombies: false };
+  return { map, size, mode, duration: size === "XL" ? 30 : m.duration, target: m.target, squad: m.squad, zombies: false, recall: true };
 };
 
 /** Applies a request from the network to valid settings. Anything malformed or not allowed in the mode is ignored. */
@@ -121,6 +123,7 @@ export function mergeSettings(cur: MatchSettings, raw: unknown): MatchSettings {
   if (sizes.includes(o.size as MapSize)) s.size = o.size as MapSize; else if (!sizes.includes(s.size)) s.size = sizes.at(-1)!;
   // The extra large map brings its half hour along, and takes it away again.
   if (MODES[s.mode].royale && s.size !== was) { if (s.size === "XL") s.duration = 30; else if (!durationsOf(s.mode, s.size).includes(s.duration)) s.duration = MODES[s.mode].duration; }
+  if (typeof o.recall === "boolean") s.recall = o.recall;
   if (typeof o.zombies === "boolean") s.zombies = o.zombies;
   if (!mayHaunt(s)) s.zombies = false;
   const m = MODES[s.mode], one = (list: readonly number[], v: unknown): v is number => list.includes(v as number);

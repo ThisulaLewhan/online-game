@@ -235,6 +235,7 @@ export default function Hud() {
           {dead.back && phase === "playing" && <p className="mt-6 text-3xl font-semibold tabular-nums touch:mt-2 touch:text-xl" data-testid="back">Back in {Math.max(1, Math.ceil(hud.back))}</p>}
           {dead.back && phase === "playing" && mode.loadout && <ChangeWeapons touch={touch} className="mt-4 touch:mt-2" />}
           {hud.wave && phase === "playing" && <p className="mt-4 text-2xl font-semibold touch:mt-1 touch:text-lg" data-testid="wave-back">You come back when this wave is over</p>}
+          {hud.recall && phase === "playing" && <p className="mt-4 text-2xl font-semibold touch:mt-1 touch:text-lg" data-testid="can-recall">A team mate can call you back at a recall tower</p>}
           {hud.watching && !dead.back && phase === "playing" && <p className="mt-6 text-xl touch:mt-2 touch:text-lg">Watching <b>{hud.watching}</b>.{!touch && " Press A or D to switch."}</p>}
         </div>
       )}

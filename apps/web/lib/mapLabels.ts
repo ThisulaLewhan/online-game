@@ -1,5 +1,5 @@
 /** Names on the map: which of them fit, and where each one goes. */
-export interface Named { text: string; /** place on the canvas, in its pixels */ x: number; y: number; /** how large the place is there */ r: number; size: number; /** always written, even when it is tight */ must?: boolean; tone: "big" | "site" | "town" }
+export interface Named { text: string; /** place on the canvas, in its pixels */ x: number; y: number; /** how large the place is there */ r: number; size: number; /** always written, even when it is tight */ must?: boolean; tone: "big" | "site" | "town" | "recall" }
 export interface Label extends Named { /** middle of the text */ tx: number; ty: number; w: number }
 
 /**

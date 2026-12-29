@@ -1,6 +1,6 @@
 import type { ChildProcess } from "node:child_process";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { ONE_TEAM, WEAPONS, getWorld } from "@dropzone/shared";
+import { FLAG, MODE, ONE_TEAM, RECALL_TOWERS, WEAPONS, buttonOf, getWorld } from "@dropzone/shared";
 import { Bot, sleep, startServer, until } from "./harness";
 
 const FAST = "http://localhost:2602", REAL = "http://localhost:2603", CREW = "http://localhost:2604";
@@ -120,3 +120,48 @@ it.concurrent("one team loses when nobody is left", async () => {
   expect(all[0].results[0]).toMatchObject({ why: "last", team: -1 }); expect(all[0].kills.every((k) => !k.place)).toBe(true);
   await Promise.all(all.map((p) => p.room.leave()));
 }, 70000);
+
+it.concurrent("a recall tower brings one dead team mate back by parachute with empty hands, and works only once", async () => {
+  const all = await lobby(REAL, 3, "classic", { squad: ONE_TEAM, map: "desert", size: "S" }), [a, b, c] = all, w = getWorld("desert", "S");
+  const towers = [...a.state.towers.entries()] as [string, any][]; expect(towers).toHaveLength(RECALL_TOWERS.S);
+  const [id, t] = towers[0], other = towers[1][1], q = buttonOf(t), foot = [q.x, t.y + 0.5, q.z + 0.6];
+  await until(() => all.every((p) => p.inv));
+  a.test({ at: foot }); b.test({ inv: { slots: [{ w: "scar", mag: 20 }, null], ammo: { ...b.inv!.ammo, ammo556: 60 }, medkits: 2 } });
+  await until(() => Math.hypot(a.me.x - q.x, a.me.z - q.z) < 1.5 && b.me.weapon === "scar", 8000, "standing at the tower");
+  // Nobody is dead yet: the press does nothing.
+  a.room.send("use", { k: "recall", id }); await sleep(300); expect(t.until).toBe(0);
+  // A fall from high up knocks them down, and with no health left they bleed out at once.
+  const drop = () => [b, c].forEach((p, i) => p.me.alive && !(p.me.flags & FLAG.DOWN) && p.test({ at: [other.x + 8 + i * 3, w.groundAt(other.x + 8 + i * 3, other.z, 1e3) + 30, other.z] }));
+  drop(); const kill = setInterval(() => [b, c].forEach((p) => { p.input(0, 0); if (p.me.alive) p.test({ state: { hp: 1 } }); }), 60);
+  try { await until(() => !b.me.alive && !c.me.alive, 60000, "two dead"); } finally { clearInterval(kill); }
+  await until(() => a.state.alive === 1, 2000, "one alive"); expect(a.results).toHaveLength(0);
+  // Not from the other tower, not by the dead, and not from behind the mast.
+  a.test({ at: foot }); await sleep(300);
+  b.room.send("use", { k: "recall", id }); a.room.send("use", { k: "recall", id: towers[1][0] }); await sleep(300); expect(t.until + other.until).toBe(0);
+  a.test({ at: [t.x, t.y + 0.5, t.z - 1.6] }); await sleep(300); a.room.send("use", { k: "recall", id }); await sleep(300); expect(t.until).toBe(0);
+  a.test({ at: foot }); await sleep(300); a.room.send("use", { k: "recall", id });
+  const [p, rest] = b.me.fell <= c.me.fell ? [b, c] : [c, b];
+  await until(() => p.me.alive, 3000, "back");
+  await sleep(400); expect(rest.me.alive).toBe(false);
+  expect(t.until).toBeGreaterThan(a.state.time + 25000); await until(() => a.state.alive === 2, 2000, "two alive"); expect(other.until).toBe(0);
+  {
+    expect(p.spawns.at(-1)).toMatchObject({ mode: MODE.CHUTE }); expect(p.me.hp).toBe(250); expect(p.me.weapon).toBe("fists");
+    expect(Math.hypot(p.me.x - t.x, p.me.z - t.z)).toBeLessThan(40); expect(p.me.y - t.y).toBeGreaterThan(60);
+    await until(() => p.inv!.slots.every((s) => !s) && !p.inv!.medkits && !Object.values(p.inv!.ammo).some(Boolean), 3000, "empty hands");
+  }
+  expect(a.notices.at(-1)).toBe(`${p.me.name} is back`); expect(p.notices.at(-1)).toBe("P0 called you back");
+  const fly = setInterval(() => p.input(0, 0), 33);
+  try { await until(() => p.me.y < t.y + 12, 40000, "landed"); } finally { clearInterval(fly); }
+  // It is used up, also when it no longer blinks. The other one still brings the second player back.
+  await until(() => a.state.time > t.until + 200, 40000, "dark again");
+  const was = t.until; a.room.send("use", { k: "recall", id }); await sleep(400); expect(t.until).toBe(was); expect(rest.me.alive).toBe(false);
+  const far = buttonOf(other); a.test({ at: [far.x, other.y + 0.5, far.z + 0.6] }); await sleep(400); a.room.send("use", { k: "recall", id: towers[1][0] });
+  await until(() => rest.me.alive, 3000, "the second one back"); await until(() => a.state.alive === 3, 2000, "three alive");
+  await Promise.all(all.map((p) => p.room.leave()));
+}, 170000);
+
+it.concurrent("there are no recall towers when they are switched off or nobody has a team", async () => {
+  for (const more of [{ squad: 2, recall: false }, { squad: 1 }]) {
+    const all = await lobby(CREW, 2, "classic", more); expect(all[0].state.towers.size).toBe(0); await Promise.all(all.map((p) => p.room.leave()));
+  }
+}, 60000);

@@ -2,10 +2,10 @@ import { Room, ServerError, type Client } from "@colyseus/core";
 import {
   ALONE_MS, ROOM_KEEP_MS, ARMOR_VALUE, LOOKS, goodLook, SNIPER_DROPPED_MS, SNIPER_ROUNDS, LEAVE_MOVED, REJOIN_MS, AMMO, BLEED_PER_S, BOOMS, BTN, CAN_FUEL, CAN_HP, COUNTDOWN_MS, DOOR, DOOR_HP, DOWN_HP, DROPPED_MS, HEAL_AMOUNT, HEAL_MS, HARM, HOLD_RADIUS, HOLD_WORTH, LEAVE_KICKED, LOADOUT_MS, LOAD_GRACE_MS, LOBBY_RECONNECT_S, LONGEST_MATCH_MS, MATCH_RECONNECT_S, MAX_HP,
   MAX_PLAYERS, MAX_REWIND_MS, MODE, MODES, PATCH_MS, READY_MS, REFUEL_MS, RESTOCK_MS, REVIVE_HP, REVIVE_MS, REVIVE_RANGE, RIDE_RANGE, SERVER_ERR, SMOKE_GROW_MS, SMOKE_MS, SMOKE_R, SPAWN_SAFE_MS, STEP_DT, SUNK, THROWS, TEAM_NAMES, TICK_HZ, WEAPONS, ZONE_STAGES, allowedGuns, blastAt, byRank, canReach, canUseDoor, cleanLoadout, cleanNickname, damageAt, driveSpeed, exposure, heightOf, nadeStep, throwFrom, zonePace,
-  ALARM_MS, CRATE, STAB_MS, SLASH_MS, slashDamage, inKnifeReach, sirenOn, STAB_REACH, Z_HP, FLARE_BURN_MS, FLARE_RISE_MS, MIDNIGHT, DROP_FALL_MS, DROP_LEAD_MS, DROWN_DPS, EMOTES, ZONE_REVEAL, crateBox, dropSeconds, planDrops, flightAt, heatNow, heatUp, nextTeam, planFlight, seatTeam, sideOf, isCoop, teamGap, fallDamage, goalOf, hasNight, hasZombies, packBody, Z_HEAR, hitLamp, hitZombie, sees, lampsOf, dayOf, DARK, PALE, SUNRISE, type Lamp, getWorld, mapKey, LADDER, RESPAWN_S, mayDrop, rulesOf, isAmmo, isWeapon, makeRng, mergeSettings, pelletDirs, planZones, shotOrigin, spreadFor, zoneAt,
+  ALARM_MS, RECALL_GLOW_MS, RECALL_HEIGHT, RECALL_RING, atButton, nextBack, hasRecall, recallTowers, towerBoxes, CRATE, STAB_MS, SLASH_MS, slashDamage, inKnifeReach, sirenOn, STAB_REACH, Z_HP, FLARE_BURN_MS, FLARE_RISE_MS, MIDNIGHT, DROP_FALL_MS, DROP_LEAD_MS, DROWN_DPS, EMOTES, ZONE_REVEAL, crateBox, dropSeconds, planDrops, flightAt, heatNow, heatUp, nextTeam, planFlight, seatTeam, sideOf, isCoop, teamGap, fallDamage, goalOf, hasNight, hasZombies, packBody, Z_HEAR, hitLamp, hitZombie, sees, lampsOf, dayOf, DARK, PALE, SUNRISE, type Lamp, getWorld, mapKey, LADDER, RESPAWN_S, mayDrop, rulesOf, isAmmo, isWeapon, makeRng, mergeSettings, pelletDirs, planZones, shotOrigin, spreadFor, zoneAt,
   BOARD_MS, START_POINTS, WAVE_SLASH, WIND_MS, hasPerk, isWaves, PERKS, type AckMsg, type BoomKind, type BoomMsg, type DropWhat, type FireMsg, type KillCause, type Nade, type NadeMsg, type HandMsg, type KnifeMsg, type Rng, type SpitMsg, SPIT_R, type ThrowMsg, type UseMsg, type GameModeId, type GunId, type KillMsg, type MapId, type MapSize, type MatchSettings, type Phase, type ResultMsg, type ResultRow, type ShotMsg, type SpawnMsg, type World, type ZoneCircle,
 } from "@dropzone/shared";
-import { DropState, FlareState, PlayerState, HoldState, RoomState, SmokeState, WaveState, ZoneState } from "../schemas/state";
+import { DropState, FlareState, PlayerState, HoldState, RoomState, TowerState, SmokeState, WaveState, ZoneState } from "../schemas/state";
 import { spawnPoint } from "../systems/arena";
 import { dropItem, dropLoot, dropSpot, fillDrop, fillFlareDrop, fillNightDrop, gather, layPrize, leaveRounds, scatterLoot, spillInventory, stockArena, stockHouses, strewStones, takeLoot } from "../systems/loot";
 import { Combatant, soak } from "../systems/player";
@@ -262,8 +262,8 @@ export class BattleRoom extends Room<{ state: RoomState }> {
   }
 
   private get settings(): MatchSettings {
-    const { map, size, mode, duration, target, squad, zombies } = this.state;
-    return { map: map as MapId, size: size as MapSize, mode: mode as GameModeId, duration, target, squad, zombies };
+    const { map, size, mode, duration, target, squad, zombies, recall } = this.state;
+    return { map: map as MapId, size: size as MapSize, mode: mode as GameModeId, duration, target, squad, zombies, recall };
   }
   private applySettings(raw: unknown) {
     const next = mergeSettings(this.settings, raw);
@@ -488,6 +488,14 @@ export class BattleRoom extends Room<{ state: RoomState }> {
       c.busy = { k: "revive", id: m.id, until: now + REVIVE_MS, x: c.move.x, z: c.move.z };
       q.state.help = c.busy.until;
       c.invDirty = true;
+    } else if (m.k === "recall") {
+      const t = s.towers.get(m.id);
+      if (!t || c.state.ride || t.until || !atButton(c.move, t, 0.5)) return;
+      const back = nextBack(this.fallen(c).map((q) => ({ q, fell: q.state.fell })))?.q;
+      if (!back) return;
+      // One press is enough, and it is the only one of this tower. Everybody on the map sees the light.
+      t.until = now + RECALL_GLOW_MS;
+      this.callBack(c, back, t);
     } else if (m.k === "stab") {
       const q = this.dead?.prey(Number(m.id), c.move, 0.8);
       if (!q || now < q.held || c.state.ride || c.move.climb || c.move.swim || !canReach(world, c.move, q, 0.8)) return;
@@ -508,6 +516,18 @@ export class BattleRoom extends Room<{ state: RoomState }> {
       this.waves?.scored(c, q, killed, "knife");
       c.client.send("hit", { dmg: Math.round(dmg), head: false, killed, zombie: true, x: q.x, y: q.y + 1.2, z: q.z });
     }
+  }
+  /** Dead team mates of a player who are still here to come back. */
+  private fallen(c: Combatant) { return [...this.combatants.values()].filter((q) => q !== c && !q.state.alive && q.state.inMatch && q.state.connected && !q.away && this.friends(c, q)); }
+  /** Brings one of them back into the match under a parachute near a tower, with nothing but their hands. */
+  private callBack(c: Combatant, back: Combatant, t: { x: number; y: number; z: number }) {
+    const lim = this.world.map.radius - 5, a = this.rng.next() * Math.PI * 2, x = t.x + Math.cos(a) * RECALL_RING, z = t.z + Math.sin(a) * RECALL_RING, k = Math.min(1, lim / Math.hypot(x, z));
+    const at = { x: x * k, y: t.y + RECALL_HEIGHT, z: z * k, yaw: Math.atan2(x * k - t.x, z * k - t.z), mode: MODE.CHUTE };
+    back.spawn(at.x, at.y, at.z, at.yaw, at.mode, true);
+    const row = this.roster.get(back.state.id); if (row) row.place = row.survived = 0;
+    this.state.alive++;
+    back.client.send("spawn", at satisfies SpawnMsg);
+    for (const q of this.combatants.values()) if (q.state.inMatch && this.friends(c, q)) q.client.send("recalled", q === back ? `${c.state.name} called you back` : `${back.state.name} is back`);
   }
   private friends(a: Combatant, b?: Combatant) { return !!b && (a === b || (this.mode.teams && a.state.team === b.state.team)); }
   private canRevive(c: Combatant, q: Combatant, slack: number) {
@@ -863,6 +883,8 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     s.startAt = this.now + (mode.loadout ? LOADOUT_MS : COUNTDOWN_MS);
     const world = (this.room = getWorld(s.map as MapId, s.size as MapSize).fork());
     this.zones = planZones(rng, world.map.radius, (x, z) => world.map.height(x, z) > 1 && world.clear(x, z, 0.6, world.map.height(x, z) + 0.4, world.map.height(x, z) + 1.6));
+    s.towers.clear();
+    if (hasRecall(this.settings)) recallTowers(getWorld(s.map as MapId, s.size as MapSize)).forEach((t, i) => { const q = new TowerState(); q.x = t.x; q.y = t.y; q.z = t.z; s.towers.set(String(i), q); world.movers.push(...towerBoxes(t)); });
     this.garage = new Garage(s, world);
     s.vehicles.clear(); s.doors.clear(); s.broken.clear(); s.dark.clear(); s.bodies.clear(); s.smokes.clear(); s.drops.clear(); s.flares.clear();
     this.lamps = hasNight(s as any) ? lampsOf(world.map, getWorld(s.map as MapId, s.size as MapSize)) : []; if (isWaves(s)) this.lamps.forEach((l, i) => { if (!l.street) this.breakLamp(i); }); else this.blackOut(rng); this.told = this.rumble = 0;
@@ -1333,6 +1355,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     c.state.hp = 0;
     c.state.safe = false;
     c.state.deaths++;
+    c.state.fell = this.now;
     c.cancelActions();
     const back = mode.respawns && weapon !== "left" ? RESPAWN_S * 1000 : 0;
     const place = mode.respawns ? 0 : s.alive;
@@ -1465,7 +1488,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     for (const c of this.combatants.values()) c.away = false;
     s.alive = 0;
     s.endAt = 0;
-    s.loot.clear(); s.doors.clear(); s.broken.clear(); s.dark.clear(); s.bodies.clear(); s.vehicles.clear(); s.smokes.clear(); s.drops.clear(); s.flares.clear();
+    s.loot.clear(); s.doors.clear(); s.broken.clear(); s.dark.clear(); s.bodies.clear(); s.vehicles.clear(); s.smokes.clear(); s.drops.clear(); s.flares.clear(); s.towers.clear();
     this.room = null; this.nades = []; this.due = []; this.dead = this.waves = null; this.lamps = [];
     Object.assign(s.wave, { n: 0, left: 0, at: 0, boss: 0, power: false, by: "", gun: "", out: 0, double: 0, onehit: 0 }); s.wave.boons.clear(); s.wave.boards.clear();
     for (const p of s.players.values()) { p.inMatch = p.out = p.tow = false; p.lead = ""; p.alive = false; p.ready = false; p.hp = MAX_HP; p.armor = p.helmet = p.vest = p.lid = 0; p.suit = p.lamp = false; p.ride = ""; p.help = p.hunt = 0; p.weapon = "fists"; p.flags = 0; p.backAt = 0; p.safe = false; p.points = p.slain = p.perks = 0; }

@@ -23,7 +23,7 @@ export const ALONE_MS = 2 * 60000;
 export const ROOM_KEEP_MS = 15 * 60000;
 
 /** Bumped whenever client and server must be deployed together. */
-export const PROTOCOL = 22;
+export const PROTOCOL = 23;
 
 export const MAX_HP = 250;
 /**

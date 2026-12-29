@@ -130,8 +130,8 @@ it("lets one of a team jump for the others, and any of them go alone", async () 
   two.room.send("lead", true); await until(() => lead.me.lead === two.room.sessionId, 3000, "follows");
   lead.room.send("lead", true); await until(() => all.every((b) => b.me.lead === lead.room.sessionId), 3000, "taken over");
   await until(() => lead.state.phase === "playing" && all.every((b) => b.ack?.m === 3), 15000, "in the air"); await sleep(1500);
-  four.room.send("jump"); await until(() => four.ack?.m === 1, 3000, "alone"); expect(four.me.lead).toBe(""); expect(two.ack!.m).toBe(3);
-  lead.room.send("jump"); await until(() => two.ack?.m === 1 && three.ack?.m === 1, 2000, "all out at once"); expect(two.me.tow && three.me.tow).toBe(true); expect(four.me.tow).toBe(false);
+  four.room.send("jump"); await until(() => four.ack?.m === 1, 3000, "alone"); await until(() => four.me.lead === "", 1000, "no leader"); expect(two.ack!.m).toBe(3);
+  lead.room.send("jump"); await until(() => two.ack?.m === 1 && three.ack?.m === 1, 2000, "all out at once"); await until(() => two.me.tow && three.me.tow, 1000, "both towed"); expect(four.me.tow).toBe(false);
   const near = (b: Bot) => Math.hypot(b.me.x - lead.me.x, b.me.y - lead.me.y, b.me.z - lead.me.z);
   // The leader steers; what the others press does not matter.
   for (let i = 0; i < 25; i++) { lead.input(BTN.FWD, 1); two.input(BTN.FWD, -2); await sleep(33); }

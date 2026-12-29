@@ -87,6 +87,7 @@ export default function MapView({ size, span, follow, look, className = "" }: { 
         const at = { x: px(p.x), y: pz(p.z), r: p.r * k };
         if (!follow || (at.x > 0 && at.x < S && at.y > 0 && at.y < S)) names.push({ text, ...at, size, tone, must });
       };
+      s.towers?.forEach((t) => put("Recall", { x: t.x, z: t.z, r: 0 }, f2, "recall", true));
       for (const p of map.pois) if (p.big && p.name) put(p.name, p, f1, "big", !follow);
       for (const p of map.sites) if (SPECIAL[p.kind] && (follow || near)) put(SPECIAL[p.kind], p, f2, "site");
       if (!follow) {
@@ -98,10 +99,12 @@ export default function MapView({ size, span, follow, look, className = "" }: { 
       for (const l of placeLabels(names, (t, size) => { const id = `${size}|${t}`; let w = widths.get(id); if (w === undefined) { font(size); w = c.measureText(t).width; widths.set(id, w); } return w; }, 4 * dpr)) {
         // On the small map a name stays inside the frame.
         const tx = follow ? clamp(l.tx, l.w / 2 + 3 * dpr, S - l.w / 2 - 3 * dpr) : l.tx, ty = follow ? clamp(l.ty, l.size, S - l.size) : l.ty;
-        font(l.size); c.lineWidth = l.size * 0.24; c.fillStyle = l.tone === "big" ? "#ffcf5c" : l.tone === "site" ? "#e6d9a8" : "#f1eee2";
+        font(l.size); c.lineWidth = l.size * 0.24; c.fillStyle = l.tone === "recall" ? "#ff8a78" : l.tone === "big" ? "#ffcf5c" : l.tone === "site" ? "#e6d9a8" : "#f1eee2";
         c.strokeText(l.text, tx, ty); c.fillText(l.text, tx, ty);
       }
       c.textBaseline = "alphabetic"; c.lineJoin = "miter";
+      // Recall towers look the same whether they were used or not: that shows only at the tower itself.
+      s.towers?.forEach((t) => { c.beginPath(); c.arc(px(t.x), pz(t.z), (follow ? 3.2 : 4.5) * dpr, 0, 7); c.fillStyle = "#ff3322"; c.fill(); c.lineWidth = 1.5 * dpr; c.strokeStyle = "#14170f"; c.stroke(); });
       // the plane's line, until it is through
       const f = s.flight, now = session.serverNow();
       if (f?.ms && now < f.from + f.ms) {

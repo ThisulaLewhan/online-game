@@ -42,7 +42,7 @@ export interface Hud {
   loot: { id: string; kind: string; n: number; y: number } | null;
   reload: number; heal: number;
   spread: number; blocked: boolean; aiming: boolean; stance: 0 | 1 | 2;
-  watching: string | null; fps: number; ping: number;
+  watching: string | null; /** dead, with towers and a team mate who can still use them */ recall: boolean; fps: number; ping: number;
   /** kind of vest and helmet worn: 0, 1 or 2 */
   vestLevel: number; lidLevel: number; suit: boolean;
   use: Use | null; /** a second thing to do here, on its own key */ also: Use | null; ride: RideInfo | null;
@@ -131,7 +131,7 @@ interface GameStore {
 export const EMPTY_HUD: Hud = {
   mode: "classic", squad: 4, timeLeft: null, goal: 0, ranks: [], teams: [], back: 0, safe: false, onTarget: false, scoped: false, sighted: false, sight: "iron", breath: 1, holding: false, nextGun: null,
   hp: MAX_HP, armor: 0, helmet: 0, alive: 0, kills: 0, zoneText: "", zoneTime: 0, shrinking: false, outside: false, way: { far: 0, turn: 0 }, hold: null, elapsed: 0, altitude: null, plane: null, falling: false, jump: null, heading: 0,
-  swim: false, air: 1, worn: 0, loot: null, reload: 0, heal: 0, spread: 0, blocked: false, aiming: false, stance: 0, watching: null, fps: 0, ping: 0, vestLevel: 0, lidLevel: 0, suit: false, use: null, also: null, ride: null, down: false, help: null, wind: false, wave: null, busy: null, cook: null, held: null, pick: "frag", day: null, noise: null, hunt: "", nade: false, fallen: [],
+  swim: false, air: 1, worn: 0, loot: null, reload: 0, heal: 0, spread: 0, blocked: false, aiming: false, stance: 0, watching: null, recall: false, fps: 0, ping: 0, vestLevel: 0, lidLevel: 0, suit: false, use: null, also: null, ride: null, down: false, help: null, wind: false, wave: null, busy: null, cook: null, held: null, pick: "frag", day: null, noise: null, hunt: "", nade: false, fallen: [],
 };
 let key = 1;
 export const nextKey = () => key++;

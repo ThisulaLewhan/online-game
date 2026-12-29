@@ -61,6 +61,8 @@ export const PlayerState = schema({
   perks: t.uint8().default(0),
   /** room time (ms) of the next respawn, 0 when none is due */
   backAt: t.float64().default(0),
+  /** room time of the last elimination */
+  fell: t.float64().default(0),
   /** just respawned and cannot be hurt yet */
   safe: t.boolean().default(false),
 }, "PlayerState");
@@ -134,6 +136,10 @@ export const FlightState = schema({
 export const DropState = schema({ x: t.float32(), y: t.float32(), z: t.float32(), top: t.float32(), yaw: t.float32(), at: t.float64(), land: t.float64(), lit: t.float64().default(0) }, "DropState");
 export type DropState = SchemaType<typeof DropState>;
 
+/** A recall tower; see RecallTower in the shared package. */
+export const TowerState = schema({ x: t.float32(), y: t.float32(), z: t.float32(), until: t.float64().default(0) }, "TowerState");
+export type TowerState = SchemaType<typeof TowerState>;
+
 /** A flare in the sky; see Flare in the shared package. */
 export const FlareState = schema({ x: t.float32(), y: t.float32(), z: t.float32(), at: t.float64() }, "FlareState");
 export type FlareState = SchemaType<typeof FlareState>;
@@ -171,6 +177,7 @@ export const RoomState = schema({
   target: t.uint8().default(0),
   squad: t.uint8().default(4),
   zombies: t.boolean().default(false),
+  recall: t.boolean().default(true),
   hostId: t.string().default(""),
   /** ms since the room opened; clients timestamp snapshots with it */
   time: t.float64().default(0),
@@ -198,6 +205,8 @@ export const RoomState = schema({
   smokes: t.map(SmokeState),
   drops: t.map(DropState),
   flares: t.map(FlareState),
+  /** recall towers of this match, by number */
+  towers: t.map(TowerState),
   wave: WaveState,
 }, "RoomState");
 export type RoomState = SchemaType<typeof RoomState>;

@@ -4,7 +4,7 @@ import { input } from "@/game/systems/input";
 import type { Client, Room } from "@colyseus/sdk";
 import {
   CODE_ALPHABET, CODE_LENGTH, LEAVE_KICKED, LEAVE_MOVED, SEAT_HEADER, PROTOCOL, ROOM_NAME, SERVER_ERR,
-  type AckMsg, type BoomMsg, type NadeMsg, type KnifeMsg, type SpitMsg, type VehicleKind, type DamageMsg, type HitMsg, type GameModeId, type InvMsg, type MatchSettings, type SpawnMsg, type JoinErrorCode, type KillMsg, type PickedMsg, type ResultMsg, type RoomInfo, type ShotMsg,
+  type RecallTower, type AckMsg, type BoomMsg, type NadeMsg, type KnifeMsg, type SpitMsg, type VehicleKind, type DamageMsg, type HitMsg, type GameModeId, type InvMsg, type MatchSettings, type SpawnMsg, type JoinErrorCode, type KillMsg, type PickedMsg, type ResultMsg, type RoomInfo, type ShotMsg,
 } from "@dropzone/shared";
 import { useGame, type LobbyInfo } from "@/stores/game";
 import { useSettings } from "@/stores/settings";
@@ -33,7 +33,7 @@ export interface NetPlayer {
   /** whom this player jumps from the plane with (their own id when they lead, "" alone), and whether that one flies for them now */
   lead: string; tow: boolean;
   x: number; y: number; z: number; yaw: number; pitch: number; hp: number; armor: number; helmet: number; weapon: string; flags: number; kills: number;
-  deaths: number; score: number; team: number; backAt: number; safe: boolean;
+  deaths: number; score: number; team: number; backAt: number; /** room time of the last elimination */ fell: number; safe: boolean;
   /** worn vest and helmet: 0 none, 1 light, 2 heavy */
   vest: number; lid: number; suit: boolean; /** head lamp or headlights on */ lamp: boolean;
   /** vehicle and seat, empty on foot */
@@ -69,6 +69,8 @@ export interface NetState extends MatchSettings {
   smokes: Map<string, NetSmoke>;
   drops: Map<string, AirDrop>;
   flares: Map<string, Flare>;
+  /** recall towers, empty without them */
+  towers: Map<string, RecallTower>;
   wave: NetWave;
 }
 
@@ -84,6 +86,11 @@ export interface NetWave {
   double: number; onehit: number;
   boons: Map<string, { k: string; x: number; y: number; z: number; until: number }>;
 }
+
+/** Whether a recall tower is left that nobody has used. */
+export const canRecall = (s: NetState) => [...s.towers.values()].some((t) => !t.until);
+/** Dead team mates a recall tower could bring back. */
+export const fallenMates = (s: NetState, me: NetPlayer) => (s.towers.size ? [...s.players.values()].filter((p) => p.id !== me.id && p.team === me.team && !p.alive && p.inMatch && p.connected && !p.out) : []);
 
 /** What the running match needs to hear about. Implemented by game/systems/session.ts. */
 export interface NetEvents {
@@ -269,6 +276,7 @@ class Net {
     room.onMessage("boon", (k: string) => ev()?.boon(k));
     room.onMessage("dead", (m: Uint8Array) => ev()?.hear(m));
     room.onMessage("emote", ([id, k]: [string, number]) => ev()?.emote(id, k));
+    room.onMessage("recalled", (t: string) => useGame.getState().toast(t, "good"));
     room.onMessage("notice", (t: string) => useGame.getState().toast(t, "bad"));
     room.onMessage("pong", (t: number) => { this.heard = performance.now(); this.ping = Math.round(performance.now() - t); });
     room.onDrop(() => useGame.getState().set({ link: "dropped" }));
@@ -313,8 +321,8 @@ class Net {
     if (!s?.players) return;
     const players = [...s.players.values()].map(({ id, name, slot, woman, look, ready, connected, loaded, team, inMatch, out }) => ({ id, name, slot, woman, look, ready, connected, loaded, team, playing: s.phase !== "lobby" && inMatch && !out }));
     const me = s.players.get(this.id), running = s.phase !== "lobby";
-    const { map, size, mode, duration, target, squad, zombies } = s;
-    const lobby: LobbyInfo = { code: s.code, phase: this.phase, running, back: running && !!me?.inMatch && me.out && s.phase !== "ended", map, size, mode, duration, target, squad, zombies, hostId: s.hostId, players };
+    const { map, size, mode, duration, target, squad, zombies, recall } = s;
+    const lobby: LobbyInfo = { code: s.code, phase: this.phase, running, back: running && !!me?.inMatch && me.out && s.phase !== "ended", map, size, mode, duration, target, squad, zombies, recall, hostId: s.hostId, players };
     const k = JSON.stringify(lobby);
     if (k === this.lobbyKey) return;
     this.lobbyKey = k;
