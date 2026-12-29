@@ -136,7 +136,7 @@ export default function MatchPicker({ value, canEdit, onDone, onClose }: { value
               {isWaves(s) && <p className="py-2 leading-snug text-ash">Everybody plays in one team. Whoever is knocked out comes back when the wave is over. When nobody is left standing, the match ends.</p>}
               {mayBots(s) && <Rule label="Bots" value={s.bots} options={num(Array.from({ length: MAX_BOTS + 1 }, (_, i) => i), "Off")} onChange={(bots) => set({ bots })} />}
               {s.bots > 0 && <Rule<number> label="Bot difficulty" value={s.skill} options={BOT_SKILLS.map((name, id) => ({ id, name }))} onChange={(skill) => set({ skill })} />}
-              {s.bots > 0 && <p className="py-2 leading-snug text-ash">Bots are players the computer controls. In teams they fill up whichever side has fewer players. A friend who joins a full room takes the place of a bot.</p>}
+              {s.bots > 0 && <p className="py-2 leading-snug text-ash">Bots are players the computer controls. In teams they fill up whichever side has fewer players. A friend who joins a full room takes the place of a bot.{m.royale && " Bots in your team jump after you, follow you, and ride along when you drive."}</p>}
               {m.respawns && <p className="py-2 text-ash">{s.mode === "gungame" ? `${LADDER.length} weapons to clear. ` : ""}Back in the fight {RESPAWN_S} seconds after every death.</p>}
             </section>
           </div>

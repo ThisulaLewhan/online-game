@@ -1,7 +1,7 @@
 import type { ChildProcess } from "node:child_process";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { ARENA_IDS, getWorld, type MatchSettings } from "@dropzone/shared";
-import { Nav } from "../src/bots/nav";
+import { ARENA_IDS, FLAG, getWorld, type MatchSettings } from "@dropzone/shared";
+import { Paths } from "../src/bots/nav";
 import { Bot, poll, sleep, startServer, until } from "./harness";
 
 const URL = "http://localhost:2606";
@@ -9,6 +9,7 @@ let server: ChildProcess;
 beforeAll(async () => { server = await startServer(2606, { DROPZONE_TEST: "1", DROPZONE_WAIT_SCALE: "0.02" }); }, 20000);
 afterAll(() => { server.kill(); });
 
+const AIR = FLAG.PLANE | FLAG.FREEFALL | FLAG.CHUTE;
 const robots = (b: Bot) => [...b.state.players.values()].filter((p: any) => p.bot) as any[];
 const make = (o: Partial<MatchSettings>) => new Bot(URL, "Host").create(o);
 async function play(h: Bot) { h.room.send("start"); await until(() => h.state.phase === "playing", 28000, "playing"); }
@@ -23,7 +24,7 @@ it.concurrent("a room has as many bots as the host wants, and none by itself or 
   h.room.send("settings", { bots: 10 }); h.room.send("settings", { bots: -1, skill: 3 }); await sleep(150); expect([h.state.bots, h.state.skill]).toEqual([1, 2]);
   h.room.send("settings", { bots: 2 }); await until(() => robots(h).length === 2);
   h.room.send("kick", robots(h)[0].id); await until(() => robots(h).length === 1); expect(h.state.bots).toBe(1);
-  h.room.send("settings", { mode: "classic" }); await until(() => robots(h).length === 0); expect(h.state.bots).toBe(0);
+  h.room.send("settings", { mode: "waves" }); await until(() => robots(h).length === 0); expect(h.state.bots).toBe(0);
   await h.room.leave();
 }, 15000);
 
@@ -80,10 +81,44 @@ it.concurrent("a match that only bots are left in ends", async () => {
   await poll(async () => { const r = (await look()) as { started: boolean } | null; return !r || !r.started; }, 15000, "the match to end");
 }, 50000);
 
+it.concurrent("in a royale they jump, land on their feet and find weapons", async () => {
+  const h = await make({ mode: "classic", map: "island", size: "S", bots: 9 }); await until(() => robots(h).length === 9);
+  await play(h);
+  await until(() => robots(h).filter((p) => p.alive && !(p.flags & AIR)).length >= 5, 70000, "bots on the ground");
+  await until(() => new Set(robots(h).filter((p) => p.weapon !== "fists").map((p) => p.id)).size >= 4, 40000, "bots with guns");
+  // Each looked for a place of its own.
+  const on = robots(h).filter((p) => p.alive); expect(Math.max(...on.map((p) => Math.hypot(p.x - on[0].x, p.z - on[0].z)))).toBeGreaterThan(50);
+  await h.room.leave();
+}, 150000);
+
+it.concurrent("a bot of the same team jumps after its person, helps them up and rides along", async () => {
+  const h = await make({ mode: "classic", map: "island", size: "S", squad: 2, bots: 2 }); await until(() => robots(h).length === 2);
+  await play(h);
+  const pal = () => robots(h).find((p) => p.team === h.me.team), gap = () => Math.hypot(pal().x - h.me.x, pal().z - h.me.z), foe = robots(h).find((p) => p.team !== h.me.team)!;
+  expect(pal()).toBeTruthy(); expect(foe).toBeTruthy();
+  await sleep(6000); expect(pal().flags & FLAG.PLANE).toBeTruthy();
+  h.room.send("jump"); await until(() => !(pal().flags & FLAG.PLANE), 1500, "the bot to leave too");
+  await until(() => !(pal().flags & AIR) && !(h.me.flags & AIR), 60000, "both on the ground");
+  // The person moves on, and the bot comes along.
+  const park = h.world.map.parks.filter((p) => Math.hypot(p.x, p.z) < 200 && h.world.raycast(p.x, p.y + 1.5, p.z, 0, 1, 0, 60, false) >= 60 && ![...h.state.vehicles.values()].some((v: any) => Math.hypot(v.x - p.x, v.z - p.z) < 9)).sort((a, b) => Math.hypot(a.x - pal().x, a.z - pal().z) - Math.hypot(b.x - pal().x, b.z - pal().z))[0];
+  h.test({ at: [park.x, park.y + 0.3, park.z] }); await until(() => gap() < 30, 90000, "the bot to follow");
+  // Hurt by a fall, they are helped up.
+  h.test({ at: [park.x, park.y + 45, park.z] }); for (let i = 0; i < 150 && !(h.me.flags & FLAG.DOWN); i++) { h.input(0, 0); await sleep(33); }
+  expect(h.me.flags & FLAG.DOWN).toBeTruthy();
+  await until(() => !(h.me.flags & FLAG.DOWN) && h.me.alive, 45000, "to be helped up");
+  const had = new Set(h.state.vehicles.keys()); h.test({ car: ["buggy", park.x + 3, park.y, park.z, 0, 80] }); await until(() => h.state.vehicles.size > had.size);
+  const car = [...h.state.vehicles.keys()].find((k: any) => !had.has(k)) as string;
+  await sleep(500); h.use("ride", car); await until(() => h.me.ride === car, 3000, "to get in");
+  await until(() => pal().ride === car, 30000, "the bot to get in"); expect(pal().seat).not.toBe(0);
+  h.use("ride"); await until(() => !pal().ride, 3000, "the bot to get out");
+  await h.room.leave();
+}, 280000);
+
 it("every place to start and every zone can be reached on foot in every arena", async () => {
   for (const id of ARENA_IDS) {
-    const w = getWorld(id, "A"), n = new Nav(w); await n.build(() => false);
+    const w = getWorld(id, "A"), n = new Paths(w); await n.build(() => false);
+    const way = (a: any, b: any) => { const t = n.walk(a, b); while (!t.done) n.work(50); return t.there; };
     const all = [...w.map.spawns!, ...w.map.holds!.map(([x, y, z]) => ({ x, y, z }))], hub = all.at(-1)!;
-    for (const p of all) { if (p !== hub) { expect(n.way(p, hub), `${id} from ${p.x} ${p.z}`).toBeTruthy(); expect(n.way(hub, p), `${id} to ${p.x} ${p.z}`).toBeTruthy(); } }
+    for (const p of all) { if (p !== hub) { expect(way(p, hub), `${id} from ${p.x} ${p.z}`).toBeTruthy(); expect(way(hub, p), `${id} to ${p.x} ${p.z}`).toBeTruthy(); } }
   }
 }, 20000);

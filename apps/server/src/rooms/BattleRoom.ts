@@ -285,6 +285,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
       this.crewOfBots = new Crew({
         state: this.state, now: () => this.now, world: () => this.world, mode: () => this.mode, foes: (c) => this.foesOf(c), mates: (c) => this.crew(c), clouds: () => this.clouds(),
         fire: (c, m) => this.fire(c, m), toss: (c, m) => this.throwNade(c, m), use: (c, m) => this.use(c, m), swap: (c, slot) => this.swap(c, slot), heal: (c) => this.startHeal(c),
+        jump: (c) => this.jump(c), zombies: () => this.dead?.all ?? [], fallen: (c) => this.fallen(c), vehicles: () => this.garage.all.values(), crated: this.crated,
       });
     } catch (e) { console.error("bots could not be loaded", e); return; } finally { this.hiring = false; }
     this.staff();
@@ -1133,7 +1134,8 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     if (s.phase === "countdown" && now >= s.startAt) { s.phase = "playing"; this.started = now; }
     if (s.phase === "playing") {
       // Bots rest while nobody is there to play with.
-      if (this.crewOfBots && this.attended) this.crewOfBots.tick(this.robots, ms);
+      // Whatever goes wrong with them must never stop the match for the people in it.
+      if (this.crewOfBots && this.attended) try { this.crewOfBots.tick(this.robots, ms); } catch (e) { console.error("bots", e); }
       for (const c of [...this.combatants.values()]) {
         if (!c.state.alive) continue;
         const v = this.garage.of(c), { impact, crash } = c.simulate(this.world, ms, v), fall = v ? 0 : fallDamage(impact);

@@ -104,8 +104,8 @@ export interface MatchSettings {
 /** Names of the levels, from 0 on. */
 export const BOT_SKILLS = ["Easy", "Normal", "Hard"] as const;
 export const MAX_BOTS = MAX_PLAYERS - 1;
-/** Where bots can play: in every arena mode. */
-export const mayBots = (s: Pick<MatchSettings, "mode">) => MODES[s.mode].respawns;
+/** Where bots can play: everywhere except in zombie waves. */
+export const mayBots = (s: Pick<MatchSettings, "mode">) => s.mode !== "waves";
 
 /** Whether the host can switch zombies on: in a royale on Military Island, at any size. */
 export const mayHaunt = (s: Pick<MatchSettings, "mode" | "map">) => MODES[s.mode].royale && hasLamps(s.map);
