@@ -11,8 +11,37 @@ class Sfx {
   private lastHover = 0;
   private song: { el: HTMLAudioElement; gain: GainNode } | null = null; private songOn = false; private songEnd = 0;
 
+  /** Called on every tap and key: browsers let sound start, or go on after an interruption, only then. */
   unlock = () => {
-    if (this.ctx) { if (this.ctx.state !== "running") void this.ctx.resume(); if (this.songOn && this.song?.el.paused) this.tune(); return; }
+    if (!this.ctx) {
+      // Without this an iPhone whose side switch is on silent plays nothing but the music of the lobby.
+      const session = (navigator as { audioSession?: { type: string } }).audioSession; if (session) session.type = "playback";
+      this.start();
+      useSettings.subscribe(() => { this.volume(); this.tune(); });
+      document.addEventListener("visibilitychange", () => { this.tune(); this.wake(); });
+      window.addEventListener("pageshow", this.wake); window.addEventListener("focus", this.wake);
+      window.setInterval(this.watch, 1500);
+      return;
+    }
+    this.wake(); if (this.songOn && this.song?.el.paused) this.tune();
+  };
+  /** A call, another app or a locked screen stops the sound, and nothing but this starts it again. */
+  private wake = () => { if (this.ctx && !document.hidden && this.ctx.state !== "running") this.ctx.resume().catch(() => { /* needs a tap first */ }); };
+  private clock = -1; private frozen = 0;
+  /**
+   * After a change of headphones or a sleep the sound can claim to run while its clock stands still. It never recovers from that, so a new
+   * one takes over.
+   */
+  private watch = () => {
+    const c = this.ctx; if (!c || document.hidden) { this.clock = -1; this.frozen = 0; return; }
+    if (c.state !== "running") { this.wake(); this.clock = -1; this.frozen = 0; return; }
+    this.frozen = c.currentTime === this.clock ? this.frozen + 1 : 0; this.clock = c.currentTime;
+    if (this.frozen < 2) return;
+    this.frozen = 0; this.clock = -1; this.song?.el.pause(); this.song = this.wind = this.windLp = this.bugs = null; this.motors.clear(); this.guns.length = 0;
+    void c.close().catch(() => { /* already gone */ });
+    this.start();
+  };
+  private start() {
     const c = (this.ctx = new AudioContext({ latencyHint: "interactive" }));
     const comp = c.createDynamicsCompressor();
     comp.threshold.value = -14; comp.ratio.value = 5; comp.attack.value = 0.002; comp.release.value = 0.16;
@@ -23,8 +52,6 @@ class Sfx {
     const d = this.noise.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
     this.volume(); this.tune();
-    useSettings.subscribe(() => { this.volume(); this.tune(); });
-    document.addEventListener("visibilitychange", () => this.tune());
     // wind bed
     const n = c.createBufferSource(); n.buffer = this.noise; n.loop = true;
     this.windLp = c.createBiquadFilter(); this.windLp.type = "lowpass"; this.windLp.frequency.value = 320;
@@ -32,7 +59,7 @@ class Sfx {
     this.wind = c.createGain(); this.wind.gain.value = 0.05;
     const lfo = c.createOscillator(), lg = c.createGain(); lfo.frequency.value = 0.11; lg.gain.value = 110; lfo.connect(lg).connect(this.windLp.frequency); lfo.start();
     n.connect(this.windLp).connect(hp).connect(this.wind).connect(this.out); n.start();
-  };
+  }
   private bugs: GainNode | null = null;
   /** Crickets after dark, 0..1. */
   night(k: number) {
@@ -66,13 +93,15 @@ class Sfx {
 
   private volume() { const s = useSettings.getState(); if (this.ctx) this.out.gain.setTargetAtTime(s.muted ? 0 : s.volume * s.volume * 1.3, this.ctx.currentTime, 0.03); }
 
+  private earAt = 0;
   listener(x: number, y: number, z: number, fx: number, fy: number, fz: number, rush: number) {
     const c = this.ctx; if (!c) return;
     const l = c.listener, t = c.currentTime;
-    if (l.positionX) {
-      l.positionX.setTargetAtTime(x, t, 0.02); l.positionY.setTargetAtTime(y, t, 0.02); l.positionZ.setTargetAtTime(z, t, 0.02);
-      l.forwardX.setTargetAtTime(fx, t, 0.02); l.forwardY.setTargetAtTime(fy, t, 0.02); l.forwardZ.setTargetAtTime(fz, t, 0.02);
-    } else { l.setPosition(x, y, z); l.setOrientation(fx, fy, fz, 0, 1, 0); }
+    if (t - this.earAt < 0.03) return;
+    this.earAt = t;
+    // Set, never faded: while the ear fades, the browser works out the direction of every sound anew for each sample, many times the work.
+    if (l.positionX) { l.positionX.value = x; l.positionY.value = y; l.positionZ.value = z; l.forwardX.value = fx; l.forwardY.value = fy; l.forwardZ.value = fz; }
+    else { l.setPosition(x, y, z); l.setOrientation(fx, fy, fz, 0, 1, 0); }
     this.wind?.gain.setTargetAtTime(0.045 + rush * 0.3, t, 0.25);
     this.windLp?.frequency.setTargetAtTime(320 + rush * 900, t, 0.25);
   }
@@ -99,8 +128,17 @@ class Sfx {
     o.connect(g).connect(d); o.start(t); o.stop(t + dur + 0.02);
   }
 
+  /** when each shot of others that can still be heard is over */
+  private guns: number[] = [];
+  /** Whether one more shot of others gets a voice. A phone that has to mix too many falls behind and goes silent altogether. */
+  private room(now: number, dist: number) {
+    this.guns = this.guns.filter((end) => end > now);
+    if (this.guns.length >= 14 || (dist > 60 && this.guns.length >= 8)) return false;
+    this.guns.push(now + (dist > 60 ? 0.35 : 0.5)); return true;
+  }
   shot(w: WeaponId, at: [number, number, number] | null, dist = 0) {
     const c = this.ctx; if (!c) return;
+    if (at && !this.room(c.currentTime, dist)) return;
     // sound arrives late from far away
     const t = c.currentTime + Math.min(dist, 340) / 340;
     if (w === "fists") { this.burst(this.dest(at, 0.4), t, 0.12, "bandpass", 700, 250, 0.7); return; }
@@ -110,7 +148,7 @@ class Sfx {
       pistol: [0.78, 2900, 190, 0.22], magnum: [1.1, 2200, 120, 0.4], lmg: [1.02, 2300, 135, 0.3], dmr: [1.12, 2400, 115, 0.46], scout: [1.2, 2700, 105, 0.6], sniper: [1.4, 1900, 80, 0.85],
     }[w];
     const d = this.dest(at, p[0] * (at ? 1.1 : 0.62), 14, 1.05), far = Math.min(1, dist / 160);
-    this.burst(d, t, 0.03, "highpass", 2400, 1500, 0.85 * (1 - far));
+    if (far < 1) this.burst(d, t, 0.03, "highpass", 2400, 1500, 0.85 * (1 - far));
     this.burst(d, t, p[3] * 0.45, "lowpass", p[1] * (1 - far * 0.7), 300, 1.15);
     this.tone(d, t, 0.13, p[2], 42, 1.0);
     this.burst(d, t + 0.025, p[3] * 2.6, "lowpass", 900 - far * 400, 120, 0.3 + far * 0.25);

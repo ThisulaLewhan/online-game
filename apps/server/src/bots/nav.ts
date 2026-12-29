@@ -60,7 +60,9 @@ export class Nav {
   private head = new Map<number, number>(); private more: number[] = [];
   /** a little extra for places beside a wall, so that ways keep some distance from corners */
   private tight: number[] = [];
-  private half: number; private finder = new Finder(); private w: World;
+  private half: number; private finder = new Finder();
+  /** the map with every door open, for whoever thinks about where people can go */
+  readonly w: World;
 
   /** `drop` is how far down somebody steps off something. */
   constructor(world: World, private drop = 2.2) {

@@ -314,6 +314,13 @@ export class World {
     return false;
   }
 
+  /** Middles of the bushes and tall grass within `r` of a point. */
+  hides(x: number, z: number, r: number) {
+    const out: [number, number][] = [];
+    for (let i = this.ci(x - r); i <= this.ci(x + r); i++) for (let j = this.ci(z - r); j <= this.ci(z + r); j++) for (const [a, b] of this.cover.get(j * this.side + i) ?? []) if (Math.hypot(a - x, b - z) < r) out.push([a, b]);
+    return out;
+  }
+
   /** Ray against a player standing in this world. */
   hitPlayer(p: Target, ox: number, oy: number, oz: number, dx: number, dy: number, dz: number) {
     return rayPlayer(p, ox, oy, oz, dx, dy, dz, p.stance > 1.5 ? this.tilt(p, p.yaw) : 0);
