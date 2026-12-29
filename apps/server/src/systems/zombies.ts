@@ -13,11 +13,11 @@ const RISE_FROM = 45, RISE_TO = 118, NEAR = 120, LOST = 170, SEND = 140, APART =
 const FILL_MS = 450, REFILL_MS = 2500;
 /** Those within so many metres join in when one of them has found somebody, and at most so many. */
 const JOIN = 25, JOINERS = 4;
-const WALK = 1, RUSH = 2.1, RUN = 3.25, RADIUS = 0.32;
+const WALK = 1.2, RUSH = 2.65, RUN = 4.1, RADIUS = 0.32;
 /** They notice somebody who stands in plain sight from SIGHT. Somebody low is only noticed close by and in front of them, FRONT being how narrow that is (0.5 is 60 degrees to either side), so anybody can sneak up from the side or from behind. Steps closer than CLOSE give away exactly where somebody is. */
 const SIGHT = 36, SIGHT_IDLE = 20, SIGHT_CROUCHED = 5, SIGHT_LYING = 2, FRONT = 0.5, CLOSE = 11;
 /** One that is after somebody knows where they are for so long after it saw them last. Then it only goes to that place, and gives up after LOST_FOR, or much sooner when they are in smoke. */
-const KNOWS = 400, LOST_FOR = 4000, FOG_FOR = 800;
+const KNOWS = 400, LOST_FOR = 8000, FOG_FOR = 800;
 /** Low in grass or a bush somebody is only noticed from this close, and smoke hides everybody who is not within TOUCH. */
 const SIGHT_COVER = 1.6, TOUCH = 1.6;
 /** A stone turns this many away from whom they are after, for so long, unless they are closer to them than LED_NEAR. The same one falls for it again only after FOOLED. */
@@ -54,6 +54,8 @@ export interface Zombie extends ZombiePose {
   target: Combatant | null; seen: number;
   /** where it saw them last */
   sx: number; sy: number; sz: number;
+  /** it has reached that place and looks around */
+  there: boolean;
   /** a stone keeps it from whom it was after until then, who that was, and when it falls for one again */
   led: number; from: Combatant | null; wise: number;
   /** where it is heading right now */
@@ -133,7 +135,7 @@ export class Zombies {
   rise(x: number, z: number, now: number, pack: Pack = { x, z, until: now + 8000, loud: 0 }, quick = false, k: number = ZK.HOLLOW): Zombie {
     const { rng, world } = this.host, yaw = rng.next() * Math.PI * 2;
     const q: Zombie = {
-      id: (this.id = (this.id % 65000) + 1), k, next: 0, act: 0, did: true, s: quick ? Z.WALK : Z.RISE, hp: Z_KIND_HP[k], pack, x, y: world.map.height(x, z), z, yaw, at: now + (quick ? 0 : Z_RISE_MS), target: null, seen: 0, sx: x, sy: world.map.height(x, z), sz: z, led: 0, from: null, wise: 0, wx: x, wz: z, speed: 0, pace: 0.86 + rng.next() * 0.28,
+      id: (this.id = (this.id % 65000) + 1), k, next: 0, act: 0, did: true, s: quick ? Z.WALK : Z.RISE, hp: Z_KIND_HP[k], pack, x, y: world.map.height(x, z), z, yaw, at: now + (quick ? 0 : Z_RISE_MS), target: null, seen: 0, sx: x, sy: world.map.height(x, z), sz: z, there: false, led: 0, from: null, wise: 0, wx: x, wz: z, speed: 0, pace: 0.86 + rng.next() * 0.28,
       door: -1, nextThink: now + rng.next() * 250, bite: 0, bitten: true, lx: x, lz: z, stuck: 0, turn: 0, turnUntil: 0, way: null, leg: 0, goal: { x, y: 0, z }, to: -1, wayUntil: 0, nextSearch: 0, slow: 0, called: -1e9, held: 0, wall: null, nextWall: 0, pen: -1, rush: 0, fury: 0, past: [],
     };
     this.all.push(q);
@@ -409,14 +411,19 @@ export class Zombies {
     if (q.target) {
       const m = q.target.move, seen = q.seen === now, d = Math.hypot(m.x - q.x, m.z - q.z);
       if (now - q.seen < KNOWS) {
+        q.there = false;
         // Whoever drops into the grass before its eyes is somewhere there, but not exactly where it looks.
         const blur = !seen && covered(world, q.target) ? 2.5 + rng.next() * 1.5 : 0, a = rng.next() * Math.PI * 2;
         q.sx = m.x + Math.cos(a) * blur; q.sy = m.y; q.sz = m.z + Math.sin(a) * blur;
       } else {
-        if (d < steps(q.target) && !this.inSmoke(q.target)) { q.sx = m.x; q.sy = m.y; q.sz = m.z; }
+        if (d < steps(q.target) && !this.inSmoke(q.target)) { q.sx = m.x; q.sy = m.y; q.sz = m.z; q.there = false; }
         q.wall = null;
-        if (Math.hypot(q.sx - q.x, q.sz - q.z) > 1.2) { q.s = Z.RUN; q.speed = RUN * q.pace * (q.k === ZK.CLIMBER ? SWIFT : 1); this.head(q, q.sx, q.sy, q.sz, now, q.target); }
-        else { q.s = Z.WALK; q.way = null; q.speed = 0.02; if (rng.next() < 0.4) { const a = q.yaw + (rng.next() - 0.5) * 3; q.wx = q.x - Math.sin(a) * 3; q.wz = q.z - Math.cos(a) * 3; } }
+        if (!q.there && Math.hypot(q.sx - q.x, q.sz - q.z) > 1.2) { q.s = Z.RUN; q.speed = RUN * q.pace * (q.k === ZK.CLIMBER ? SWIFT : 1); this.head(q, q.sx, q.sy, q.sz, now, q.target); }
+        else {
+          // There it looks around, a few steps this way and that.
+          q.s = Z.WALK; q.way = null; q.there = true;
+          if (rng.next() < 0.3) { const a = rng.next() * Math.PI * 2, r = 1 + rng.next() * 3; q.wx = q.sx + Math.cos(a) * r; q.wz = q.sz + Math.sin(a) * r; q.speed = rng.next() < 0.35 ? 0.02 : WALK * q.pace; }
+        }
         this.unstick(q, now); return;
       }
       if (q.k === ZK.SCREAMER && seen && now >= q.next) { q.next = now + SCREAM_GAP; q.act = now + SCREAM_MS; q.did = false; q.s = Z.SCREAM; q.speed = 0; q.way = null; return; }
