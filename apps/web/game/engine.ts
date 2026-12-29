@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { spareOf,
   BOARDS, BOON_LASTS_MS, STATION_REACH, WIND_MS, atStation, hasPerk, isWaves, offerAt, type Wallet,
   BREATH_S, BTN, CRATE, FLARE_REACH, crateY, flareAt, DOOR, FLAG, HEAL_MS, MODE, PICKUP_RANGE, REVIVE_MS, REVIVE_RANGE, RIDE_RANGE, THROWS, VEHICLES, WEAPONS, canReach, canUseDoor, seatAt, byRank, clamp, clockText, dayAt, dayOf, hasNight, BOOMS, goalOf, LADDER, MAPS, rulesOf, heightOf, lerp, pelletDirs, heatNow, heatUp, recoilOf, flightAt, shotOrigin, smoothstep, EMOTE_S, type ResultMsg, spreadFor, stanceOf, dialZoom, nextMark, turnDial, submerged, wrapAngle, zoomFov, WATER_LEVEL, isMapSize, mapKey, MAX_HP, SIGHTS,
-  hasLamps, hasZombies, sees, hitZombie, behind, sirenOn, stepNoise, STAB_REACH, SLASH_MS, inKnifeReach, Z, ZK, Z_HEAR, DARK, SUNRISE, type DropWhat, type Daytime, type FireMsg, type MapId, type MapSize, type Phase, type SightId, type VehicleKind, type WeaponId,
+  hasLamps, hasZombies, sees, hitZombie, behind, sirenOn, stepNoise, STAB_REACH, SLASH_MS, inKnifeReach, Z, ZK, Z_GIVEN_MS, Z_HEAR, Z_NOTICE, DARK, SUNRISE, type DropWhat, type Daytime, type FireMsg, type MapId, type MapSize, type Phase, type SightId, type VehicleKind, type WeaponId,
 } from "@dropzone/shared";
 import { nextHeld, throwables, type Held } from "@/lib/throwables";
 import { mapImage } from "@/components/hud/mapImage";
@@ -1145,21 +1145,25 @@ export class Engine {
     }
   }
 
-  /** Metres from which zombies hear this player: a shot for a moment, otherwise an engine or steps. */
+  /** Metres from which zombies notice this player: a shot for as long as it gives them away, otherwise an engine or steps, and how close one has to come to somebody low and silent. */
   private loudness(gun: boolean) {
-    if (gun && performance.now() - session.lastShot < 1500) return Z_HEAR.shot;
+    if (gun && performance.now() - session.lastShot < Z_GIVEN_MS) return Z_HEAR.shot;
     const c = session.ride ? session.cars.get(session.ride) : null;
-    return c ? (Math.abs(session.carPose(c).speed) > 2 ? Z_HEAR.engine : 0) : session.cur.climb || session.cur.swim ? 0 : stepNoise(session.cur);
+    if (c) return Math.abs(session.carPose(c).speed) > 2 ? Z_HEAR.engine : 0;
+    const b = session.cur;
+    if (b.climb || b.swim) return 0;
+    if (b.stance <= 0.5) return stepNoise(b);
+    const grass = session.world.hidden(b, 2), lies = b.stance > 1.5;
+    return Math.ceil(grass ? (lies ? Z_NOTICE.grassLying : Z_NOTICE.grassCrouched) : lies ? Z_NOTICE.lying : Z_NOTICE.crouched);
   }
   /** A frag grenade has come down so close that it would hurt here. */
   private nadeNear(b: { x: number; y: number; z: number }) { return session.nades.some(({ k, n }) => k === "frag" && n.bounced > 0 && Math.hypot(n.x - b.x, n.y - b.y - 0.8, n.z - b.z) < BOOMS.frag.r); }
 
-  private hunted = 0; private lostAt = -1e9;
-  /** Tells whoever is chased whether they are seen, and for three seconds that they got away. */
+  private nextBeat = 0;
+  /** The heart of whoever is hunted: fast while they are seen, slower while they are searched for. Nobody is told that they got away. */
   private hunt(now: number, level: number) {
-    if (!level && this.hunted) this.lostAt = now;
-    this.hunted = level;
-    return level === 2 ? "seen" : level ? "search" : now - this.lostAt < 3000 ? "lost" : "";
+    if (level && now >= this.nextBeat) { this.nextBeat = now + (level === 2 ? 560 : 950); sfx.heart(level === 2 ? 0.75 : 0.4); }
+    return level === 2 ? "seen" : level ? "search" : "";
   }
   private nextSlash = 0; private lying = false; private wind = 0; /** second winds bought in this match */ private winds = 0; private hadWind = false; private windsOf = 0; private waveOn = false; private waveOf = 0;
   private use(u: Use) {

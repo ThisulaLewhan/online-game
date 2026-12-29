@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Vector3 } from "three";
-import { AMMO, ARMOR_VALUE, BREATH_S, DOWN_HP, MAX_CANS, MAX_FLARES, MAX_FRAGS, MAX_HP, MAX_MEDKITS, MAX_SMOKES, MAX_STONES, REJOIN_MS, carryMax, spareOf, hasZombies, tunedName, mayDrop, rulesOf, isAmmo, lootLabel, shown, WEAPONS, type DropWhat, type InvMsg, type KillMsg } from "@dropzone/shared";
+import { AMMO, ARMOR_VALUE, BREATH_S, DOWN_HP, MAX_CANS, MAX_FLARES, MAX_FRAGS, MAX_HP, MAX_MEDKITS, MAX_SMOKES, MAX_STONES, REJOIN_MS, carryMax, spareOf, hasZombies, tunedName, mayDrop, rulesOf, isAmmo, lootLabel, shown, WEAPONS, Z_NOTICE, type DropWhat, type InvMsg, type KillMsg } from "@dropzone/shared";
 import { eye } from "@/game/systems/glass";
 import { BAG, BAG_KEYS, input } from "@/game/systems/input";
 import { numberOf } from "@/game/systems/pins";
@@ -127,8 +127,6 @@ export default function Hud() {
             </div>
           )}
           <div className="relative flex items-stretch gap-2 touch:h-[24px]">
-            {/* Outside the row, so that nothing moves when it comes and goes. */}
-            {alive && hud.hunt && <p className={`absolute bottom-0 right-[calc(100%+8px)] whitespace-nowrap bg-ink/65 px-2 text-lg font-semibold leading-8 touch:px-1.5 touch:text-sm touch:leading-6 ${hud.hunt === "seen" ? "text-ember" : ""}`} role="status" data-testid="hunt">{HUNT[hud.hunt]}</p>}
             {alive && <Stance stance={hud.stance} />}
             {alive && hud.noise !== null && <Noise far={hud.noise} />}
             <div className="relative h-8 flex-1 touch:h-[24px] border border-bone/40 bg-ink/65" role="meter" aria-label="Health" aria-valuenow={hud.down ? hud.hp : shown(hud.hp)} aria-valuemin={0} aria-valuemax={hud.down ? DOWN_HP : 100}>
@@ -143,6 +141,8 @@ export default function Hud() {
   return (
     <div className="hud-shadow pointer-events-none absolute inset-0 z-10 font-display">
       {/* the air turns blue outside, so there is no missing it when the wall passes */}
+      {/* hunted by zombies: darkness closes in from the edges with every heartbeat */}
+      <div className={`absolute inset-0 transition-opacity duration-700 ${alive && hud.hunt ? "opacity-100" : "opacity-0"}`} data-testid="hunt" data-hunt={hud.hunt} aria-hidden><div className={`absolute inset-0 ${hud.hunt === "seen" ? "dread" : hud.hunt ? "dread dread-slow" : ""}`} /></div>
       <div className="absolute inset-0 transition-opacity duration-500" style={{ opacity: hud.outside && alive ? 1 : 0, background: "radial-gradient(circle at center, rgb(24 92 200 / 0.1) 35%, rgb(18 78 190 / 0.5) 100%)" }} data-testid="blue" data-on={hud.outside && alive} aria-hidden />
       <Pins />
       {alive && <Scope />}
@@ -364,12 +364,12 @@ function Stance({ stance }: { stance: 0 | 1 | 2 }) {
     </span>
   );
 }
-const HUNT = { search: "They search. Stay low", seen: "Zombies see you", lost: "You lost them" };
-/** How far away zombies hear this player, while they are about. */
+/** How far away zombies notice this player, while they are about: an ear for sounds, an eye for somebody low and silent. */
 function Noise({ far }: { far: number }) {
+  const eyes = far > 0 && far <= Z_NOTICE.crouched;
   return (
-    <span className={`flex w-16 items-center justify-center gap-0.5 whitespace-nowrap bg-ink/65 text-base font-semibold tabular-nums touch:w-14 touch:text-sm ${far >= 40 ? "text-ember" : far ? "" : "text-ash"}`} role="img" aria-label={far ? `Zombies hear you from ${far} metres` : "Zombies do not hear you"} data-testid="noise">
-      <Icon id="ear" className="size-5 shrink-0 touch:size-4" />{far} m
+    <span className={`flex w-16 items-center justify-center gap-0.5 whitespace-nowrap bg-ink/65 text-base font-semibold tabular-nums touch:w-14 touch:text-sm ${far >= 40 ? "text-ember" : far ? "" : "text-ash"}`} role="img" aria-label={eyes ? `Zombies see you from ${far} metres` : far ? `Zombies hear you from ${far} metres` : "Zombies do not hear you"} data-testid="noise">
+      <Icon id={eyes ? "eye" : "ear"} className="size-5 shrink-0 touch:size-4" />{far} m
     </span>
   );
 }

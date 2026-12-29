@@ -118,13 +118,13 @@ describe("the dead", () => {
     s.run(0.6, [who]); expect(q.target).toBe(who); return { s, x, y, z, who, m: who.move, q };
   };
   const stop = (m: Combatant["move"], stance: number) => { m.vx = m.vz = 0; m.stance = stance; };
-  it("run to where they last saw somebody behind a wall, and give up after eight seconds", () => {
+  it("run to where they last saw somebody behind a wall, and give up after twelve seconds", () => {
     let lost = 0, stood = 0, tried = 0;
     for (const f of fronts(base).filter((_, i, l) => i % Math.ceil(l.length / 10) === 0)) for (const stance of [1, 0]) {
       const s = stage(3), [ix, iz] = f.at(-2.4), [ox, oz] = f.at(1.5), who = person(ox, f.d.y, oz, 4), q = s.z.rise(...f.at(7), 0, undefined, true); q.target = who; q.seen = 1;
       s.run(0.3, [who]); expect(q.target).toBe(who);
       // Through the door, which falls shut behind them.
-      stop(who.move, stance); who.move.x = ix; who.move.z = iz; s.run(6, [who]); if (stance) expect(q.target, "still searching").toBe(who); s.run(3.5, [who]);
+      stop(who.move, stance); who.move.x = ix; who.move.z = iz; s.run(10, [who]); if (stance) expect(q.target, "still searching").toBe(who); s.run(3.5, [who]);
       if (stance) { tried++; if (!q.target) lost++; } else if (q.target) stood++;
     }
     console.error(`lost ${lost} crouched and followed ${stood} standing of ${tried}`); expect(tried).toBeGreaterThan(5); expect(lost).toBe(tried); expect(stood).toBeGreaterThan(tried * 0.8);
@@ -136,13 +136,25 @@ describe("the dead", () => {
     for (const stance of [1, 2]) {
       let away = 0;
       for (let seed = 1; seed <= 10; seed++) {
-        const { s, x, z, who, m, q } = chase(18, seed); s.world.hidden = (p, st) => st >= 1.5 && Math.hypot(p.x - x, p.z - z) < 6; stop(m, stance); s.run(9, [who]); if (!q.target) away++;
+        const { s, x, z, who, m, q } = chase(18, seed); s.world.hidden = (p, st) => st >= 1.5 && Math.hypot(p.x - x, p.z - z) < 6; stop(m, stance); s.run(13, [who]); if (!q.target) away++;
         // Standing up in it is no cover.
         m.stance = 0; m.vx = 4; s.run(1, [who]); expect(q.target, `seed ${seed}`).toBe(who);
       }
-      console.error(`away in grass ${away} of 10`); expect(away, `stance ${stance}`).toBeGreaterThan(7);
+      console.error(`away in grass ${away} of 10`); expect(away, `stance ${stance}`).toBeGreaterThan(stance === 2 ? 6 : 2);
     }
-    const { s, x, z, who, m, q } = chase(1.4); s.world.hidden = (p, st) => st >= 1.5 && Math.hypot(p.x - x, p.z - z) < 6; stop(m, 1); s.run(9, [who]); expect(q.target).toBe(who);
+    const { s, x, z, who, m, q } = chase(1.4); s.world.hidden = (p, st) => st >= 1.5 && Math.hypot(p.x - x, p.z - z) < 6; stop(m, 1); s.run(13, [who]); expect(q.target).toBe(who);
+    // Nor does it help to drop into it right before its eyes.
+    const n = chase(9); n.s.world.hidden = (p, st) => st >= 1.5 && Math.hypot(p.x - n.x, p.z - n.z) < 6; stop(n.m, 2); n.s.run(5, [n.who]); expect(n.q.target).toBe(n.who); expect(n.s.bites.length).toBeGreaterThan(0);
+  });
+  it("come for whoever shoots out of tall grass, and lose them only once they hold their fire", () => {
+    for (const shoots of [true, false]) {
+      const s = stage(5), [x, y, z] = flat(base, 24), who = person(x, y, z, 0, 2); s.world.hidden = (p, st) => st >= 1.5 && Math.hypot(p.x - x, p.z - z) < 6;
+      const all = Array.from({ length: 6 }, (_, i) => { const q = s.z.rise(x + 15 + i * 1.5, z + (i - 3) * 1.5, 0, undefined, true); q.pack.until = 1e9; return q; }); let next = 0;
+      s.run(12, [who], false, false, () => { if (shoots && s.now() >= next) { next = s.now() + 1500; s.z.shot(who, s.now()); } });
+      if (shoots) { expect(s.bites.length).toBeGreaterThan(3); expect(all.filter((q) => q.target === who).length).toBeGreaterThan(4); } else { expect(s.bites.length).toBe(0); expect(all.some((q) => q.target)).toBe(false); }
+    }
+    const s = stage(5), [x, y, z] = flat(base, 24), who = person(x, y, z, 0, 2); s.world.hidden = (p, st) => st >= 1.5; const q = s.z.rise(x + 38, z, 0, undefined, true); q.pack.until = 1e9;
+    s.z.shot(who, 1); expect(q.target).toBe(who); who.move.z += 12; s.run(30, [who]); expect(q.target).toBeNull();
   });
   it("know the tall grass of the map as cover for whoever is low", () => {
     const t = base.map.tall[0]; expect(base.hidden(t, 2)).toBe(true); expect(base.hidden(t, 0)).toBe(false);

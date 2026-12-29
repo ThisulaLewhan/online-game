@@ -1213,7 +1213,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     for (const v of this.garage.all.values()) v.rewind(t);
     world.skip = this.garage.of(c)?.hull ?? null;
     const dead = (this.dead?.all ?? []).filter((q) => q.hp > 0).map((q) => ({ q, pose: this.dead!.poseAt(q, t) })), felt = new Map<Zombie, { n: number; head: boolean; at: [number, number, number] }>();
-    if (w.ammo) this.dead?.noise(c.move.x, c.move.z, Z_HEAR.shot, now);
+    if (w.ammo) this.dead?.shot(c, now);
     const cans = [...this.state.loot.entries()].filter(([, l]) => l.kind === "fuelcan");
     const wood = new Map<number, number>(), cars = new Map<Vehicle, number>(), fuel = new Map<string, number>();
     const sum = new Map<Combatant, { body: number; head: number; at: [number, number, number] }>();

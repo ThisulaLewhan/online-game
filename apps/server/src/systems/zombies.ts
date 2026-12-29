@@ -1,5 +1,5 @@
 import {
-  behind, DOOR, MAX_HP, MODE, STEP_HEIGHT, WATER_LEVEL, Z, Z_BREAK, Z_HEAR, Z_KIND_HP, ZK, SPIT_FAR, SPIT_R, SCREAM_AT, SCREAM_MS, Z_LAG_MS, Z_LOSE, Z_LIE_MS, Z_RISE_MS, lerp, packZombies, sees, stepNoise, wrapAngle,
+  behind, DOOR, MAX_HP, MODE, STEP_HEIGHT, WATER_LEVEL, Z, Z_BREAK, Z_GIVEN_MS, Z_HEAR, Z_NOTICE, Z_KIND_HP, ZK, SPIT_FAR, SPIT_R, SCREAM_AT, SCREAM_MS, Z_LAG_MS, Z_LOSE, Z_LIE_MS, Z_RISE_MS, lerp, packZombies, sees, stepNoise, wrapAngle,
   sizeOfKind, smoked, type Rng, type World, type ZombiePose, type ZombieSnap,
 } from "@dropzone/shared";
 import { findWay, type Step } from "./way";
@@ -15,13 +15,15 @@ const FILL_MS = 450, REFILL_MS = 2500;
 const JOIN = 25, JOINERS = 4;
 const WALK = 1.2, RUSH = 2.65, RUN = 4.1, RADIUS = 0.32;
 /** They notice somebody who stands in plain sight from SIGHT. Somebody low is only noticed close by and in front of them, FRONT being how narrow that is (0.5 is 60 degrees to either side), so anybody can sneak up from the side or from behind. Steps closer than CLOSE give away exactly where somebody is. */
-const SIGHT = 36, SIGHT_IDLE = 20, SIGHT_CROUCHED = 5, SIGHT_LYING = 2, FRONT = 0.5, CLOSE = 11;
+const SIGHT = 36, SIGHT_IDLE = 20, SIGHT_CROUCHED = Z_NOTICE.crouched, SIGHT_LYING = Z_NOTICE.lying, FRONT = 0.5, CLOSE = 11;
 /** One that is after somebody knows where they are for so long after it saw them last. Then it only goes to that place, and gives up after LOST_FOR, or much sooner when they are in smoke. */
-const KNOWS = 400, LOST_FOR = 8000, FOG_FOR = 800;
-/** Low in grass or a bush somebody is only noticed from this close, and smoke hides everybody who is not within TOUCH. */
-const SIGHT_COVER = 1.6, TOUCH = 1.6;
+const KNOWS = 400, LOST_FOR = 12000, FOG_FOR = 800;
+/** Lying or crouched in grass or a bush somebody is only noticed from this close, but one that saw them drop into it from within TRACK metres keeps its eyes on them. Smoke hides everybody who is not within TOUCH. */
+const COVER_LYING = Z_NOTICE.grassLying, COVER_CROUCHED = Z_NOTICE.grassCrouched, TRACK = 12, TOUCH = 1.6;
+/** A shot gives away where somebody is for so long, however low they are and whatever they lie in. So many of those within Z_LOSE go straight for them, and SHOT_MOST more come running. */
+const GIVEN_MS = Z_GIVEN_MS, SHOT_JOIN = 8, SHOT_MOST = 14;
 /** A stone turns this many away from whom they are after, for so long, unless they are closer to them than LED_NEAR. The same one falls for it again only after FOOLED. */
-const LED_MOST = 8, LED_MS = 5000, LED_NEAR = 4, FOOLED = 12000;
+const LED_MOST = 4, LED_MS = 5000, LED_NEAR = 4, FOOLED = 12000;
 /** Ways searched for in one tick, and how far ahead they plan one. */
 const SEARCHES = 1, AHEAD = 24;
 const BITE_MS = 1300, BITE_AT = 420, BITE = 10 * (MAX_HP / 100);
@@ -56,6 +58,8 @@ export interface Zombie extends ZombiePose {
   sx: number; sy: number; sz: number;
   /** it has reached that place and looks around */
   there: boolean;
+  /** a shot has it running until then */
+  hot: number;
   /** a stone keeps it from whom it was after until then, who that was, and when it falls for one again */
   led: number; from: Combatant | null; wise: number;
   /** where it is heading right now */
@@ -103,8 +107,6 @@ export interface Hunt {
   /** how much harder than usual this one bites */
   bite(q: Zombie): number;
 }
-/** Low in tall grass or a bush. */
-const covered = (w: World, c: Combatant) => low(c) && w.hidden(c.move, 2);
 const low = (c: Combatant) => !c.state.ride && c.move.stance > 0.5;
 const steps = (c: Combatant) => (c.state.ride ? 0 : stepNoise(c.move));
 
@@ -117,6 +119,8 @@ export class Zombies {
   /** ways found lately: others close by take the same one */
   private known: { x: number; z: number; goal: Step; way: Step[]; to: number; until: number }[] = [];
   private doors = new Map<string, number[]>(); private clouds: Cloud[] = [];
+  /** who fired, and until when that gives them away */
+  private given = new Map<Combatant, number>();
 
   constructor(private host: ZombieHost) {
     host.world.map.doors.forEach((d, i) => { const k = this.cell(d.x, d.z), l = this.doors.get(k); if (l) l.push(i); else this.doors.set(k, [i]); });
@@ -135,7 +139,7 @@ export class Zombies {
   rise(x: number, z: number, now: number, pack: Pack = { x, z, until: now + 8000, loud: 0 }, quick = false, k: number = ZK.HOLLOW): Zombie {
     const { rng, world } = this.host, yaw = rng.next() * Math.PI * 2;
     const q: Zombie = {
-      id: (this.id = (this.id % 65000) + 1), k, next: 0, act: 0, did: true, s: quick ? Z.WALK : Z.RISE, hp: Z_KIND_HP[k], pack, x, y: world.map.height(x, z), z, yaw, at: now + (quick ? 0 : Z_RISE_MS), target: null, seen: 0, sx: x, sy: world.map.height(x, z), sz: z, there: false, led: 0, from: null, wise: 0, wx: x, wz: z, speed: 0, pace: 0.86 + rng.next() * 0.28,
+      id: (this.id = (this.id % 65000) + 1), k, next: 0, act: 0, did: true, s: quick ? Z.WALK : Z.RISE, hp: Z_KIND_HP[k], pack, x, y: world.map.height(x, z), z, yaw, at: now + (quick ? 0 : Z_RISE_MS), target: null, seen: 0, sx: x, sy: world.map.height(x, z), sz: z, there: false, hot: 0, led: 0, from: null, wise: 0, wx: x, wz: z, speed: 0, pace: 0.86 + rng.next() * 0.28,
       door: -1, nextThink: now + rng.next() * 250, bite: 0, bitten: true, lx: x, lz: z, stuck: 0, turn: 0, turnUntil: 0, way: null, leg: 0, goal: { x, y: 0, z }, to: -1, wayUntil: 0, nextSearch: 0, slow: 0, called: -1e9, held: 0, wall: null, nextWall: 0, pen: -1, rush: 0, fury: 0, past: [],
     };
     this.all.push(q);
@@ -179,10 +183,30 @@ export class Zombies {
         if (people.some(({ move: m }) => { const l = Math.hypot(m.x - x, m.z - z); return l < RISE_FROM - 5 || (l < 75 && sees(world, x, y, z, m.x, m.y + 1.5, m.z)); })) continue;
         const q = this.rise(x, z, now, undefined, kind === ZK.SLEEPER, kind); if (kind === ZK.SLEEPER) q.s = Z.SLEEP;
         alive.push(q);
-        this.nextFor.set(c, now + (n < AROUND * 0.6 ? FILL_MS : REFILL_MS));
+        this.nextFor.set(c, now + (n < AROUND * 0.6 || this.loud(c, now) ? FILL_MS : REFILL_MS));
         break;
       }
     }
+  }
+
+  private loud(c: Combatant, now: number) { return (this.given.get(c) ?? 0) > now; }
+  /** Low and quiet enough to be missed. */
+  private low(c: Combatant, now: number) { return low(c) && !this.loud(c, now); }
+  /** Low in tall grass or a bush. */
+  private covered(c: Combatant, now: number) { return this.low(c, now) && this.host.world.hidden(c.move, 2); }
+  /** Somebody fired. Everything close by knows where, and those further off come running. */
+  shot(c: Combatant, now: number) {
+    if (this.ended || this.host.hunt) return;
+    // Once in a while is enough for a gun that fires ten times a second.
+    if ((this.given.get(c) ?? 0) > now + GIVEN_MS - 250) return;
+    this.given.set(c, now + GIVEN_MS);
+    const m = c.move, far = (q: Zombie) => Math.hypot(q.x - m.x, q.z - m.z);
+    if (!c.state.ride && !m.swim) {
+      const list = this.all.filter((q) => (q.s === Z.WALK || q.s === Z.RUN) && now >= q.led && now >= q.held && (!q.target || q.target === c) && far(q) <= Z_LOSE && Math.abs(m.y - q.y) < 16 && !this.fogged(q, c)).sort((a, b) => Number(b.target === c) - Number(a.target === c) || far(a) - far(b));
+      list.forEach((q, i) => { if (q.target === c || i < SHOT_JOIN) { q.target = c; q.seen = q.called = now; } });
+    }
+    this.noise(m.x, m.z, Z_HEAR.shot, now, SHOT_MOST);
+    for (const q of this.all) if (!q.target && q.pack.loud > now && now >= q.led && Math.hypot(q.pack.x - m.x, q.pack.z - m.z) < 14) q.hot = now + GIVEN_MS;
   }
 
   /** Something loud: the `most` nearest who hear it come to look, unless they already have somebody in sight. The others stay where they are, so the land never empties. */
@@ -385,10 +409,10 @@ export class Zombies {
       if (m.swim || d >= near || (!nose && (d > Z_LOSE || Math.abs(m.y - q.y) > 16))) continue;
       if ((now < q.led && d > LED_NEAR) || this.fogged(q, c)) continue;
       // Steps close by are enough, even through a wall. Somebody it is after has to keep low to be lost again.
-      if (!nose && !(d < CLOSE && (d < steps(c) || (after && !low(c))))) {
-        const ahead = ((m.x - q.x) * fx + (m.z - q.z) * fz) / (d || 1), far = low(c) && d > SIGHT_COVER && covered(world, c) ? 0 : fresh ? Z_LOSE : c.state.ride ? SIGHT * 1.2 : m.stance > 1.5 ? SIGHT_LYING : low(c) ? SIGHT_CROUCHED : after || q.pack.loud > now ? SIGHT : SIGHT_IDLE;
+      if (!nose && !(d < CLOSE && (d < steps(c) || (after && !this.low(c, now))))) {
+        const ahead = ((m.x - q.x) * fx + (m.z - q.z) * fz) / (d || 1), down = this.low(c, now), far = down && d > (m.stance > 1.5 ? COVER_LYING : COVER_CROUCHED) && !(fresh && d < TRACK) && this.covered(c, now) ? 0 : fresh ? Z_LOSE : c.state.ride ? SIGHT * 1.2 : down ? (m.stance > 1.5 ? SIGHT_LYING : SIGHT_CROUCHED) : after || q.pack.loud > now ? SIGHT : SIGHT_IDLE;
         // They see what is in front of them, not what is behind their back.
-        if (d > far || (!fresh && (low(c) ? ahead < FRONT : d > 1.2 && ahead < -0.2)) || !sees(world, q.x, eye, q.z, m.x, m.y + (m.stance > 1.5 ? 0.3 : 0.9), m.z, c.state.ride ? 2.4 : 0.3)) continue;
+        if (d > far || (!fresh && (down ? ahead < FRONT : d > 1.2 && ahead < -0.2)) || !sees(world, q.x, eye, q.z, m.x, m.y + (m.stance > 1.5 ? 0.3 : 0.9), m.z, c.state.ride ? 2.4 : 0.3)) continue;
       }
       best = c; near = d;
     }
@@ -413,7 +437,7 @@ export class Zombies {
       if (now - q.seen < KNOWS) {
         q.there = false;
         // Whoever drops into the grass before its eyes is somewhere there, but not exactly where it looks.
-        const blur = !seen && covered(world, q.target) ? 2.5 + rng.next() * 1.5 : 0, a = rng.next() * Math.PI * 2;
+        const blur = !seen && this.covered(q.target, now) ? 2.5 + rng.next() * 1.5 : 0, a = rng.next() * Math.PI * 2;
         q.sx = m.x + Math.cos(a) * blur; q.sy = m.y; q.sz = m.z + Math.sin(a) * blur;
       } else {
         if (d < steps(q.target) && !this.inSmoke(q.target)) { q.sx = m.x; q.sy = m.y; q.sz = m.z; q.there = false; }
@@ -422,7 +446,7 @@ export class Zombies {
         else {
           // There it looks around, a few steps this way and that.
           q.s = Z.WALK; q.way = null; q.there = true;
-          if (rng.next() < 0.3) { const a = rng.next() * Math.PI * 2, r = 1 + rng.next() * 3; q.wx = q.sx + Math.cos(a) * r; q.wz = q.sz + Math.sin(a) * r; q.speed = rng.next() < 0.35 ? 0.02 : WALK * q.pace; }
+          if (rng.next() < 0.3) { const a = rng.next() * Math.PI * 2, r = 1 + rng.next() * 4; q.wx = q.sx + Math.cos(a) * r; q.wz = q.sz + Math.sin(a) * r; q.speed = rng.next() < 0.35 ? 0.02 : WALK * q.pace; }
         }
         this.unstick(q, now); return;
       }
@@ -439,7 +463,7 @@ export class Zombies {
       if (now >= p.until || Math.hypot(p.x - q.x, p.z - q.z) > 400) this.roam(p, q, now);
       const loud = p.loud > now;
       const dx = p.x - q.x, dz = p.z - q.z, d = Math.hypot(dx, dz);
-      if (d > (loud ? 7 : 1.5)) { q.speed = (now < q.led ? RUN : loud ? RUSH : WALK) * q.pace; this.head(q, p.x, q.y, p.z, now, null); }
+      if (d > (loud ? 7 : 1.5)) { q.speed = (now < q.led || (loud && now < q.hot) ? RUN : loud ? RUSH : WALK) * q.pace; this.head(q, p.x, q.y, p.z, now, null); }
       // Alone at the end of its way it stands for a while and looks around.
       else if (!loud) { q.way = null; if (q.speed > 0.1) { p.until = now + 2500 + rng.next() * 7000; q.speed = 0; } if (rng.next() < 0.07) { const a = q.yaw + (rng.next() - 0.5) * 3; q.wx = q.x - Math.sin(a) * 3; q.wz = q.z - Math.cos(a) * 3; q.speed = 0.02; } }
       // Where the noise was it shuffles about.

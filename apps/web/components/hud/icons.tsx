@@ -32,6 +32,7 @@ const SHAPES = {
   flare: <><path d="M16 2l2.200 6.300L24.500 6l-2.300 6.300L28.500 14.500l-6.300 2.200 2.300 6.300-6.300-2.300L16 27l-2.200-6.300L7.500 23l2.300-6.300L3.500 14.500l6.300-2.200L7.500 6l6.300 2.300z" {...solid} /><path d="M16 27v4" strokeWidth="2.800" /></>,
   /** a stone thrown in an arc */
   stone: <><path d="M17 17.500l6-2.500 6 3.500 1 6-4.500 4.500h-7.500l-4-5z" {...solid} /><path d="M3 24q1-15 13-17" strokeWidth="2.600" strokeDasharray="4 3.500" /><path d="M14.500 2.500l6 4.500-6.500 4z" {...solid} /></>,
+  eye: <><path d="M3 16c7-10.500 19-10.500 26 0-7 10.500-19 10.500-26 0z" strokeWidth="2.800" strokeLinejoin="round" /><circle cx="16" cy="16" r="3.800" {...solid} /></>,
   /** an ear */
   ear: <><path d="M9 13a7.500 7.500 0 0 1 15 0c0 6-5 6.500-5.500 11a4 4 0 0 1-7.500 1.500" strokeWidth="3" strokeLinecap="round" /><path d="M13 13.500a3.500 3.500 0 0 1 7 0q0 2.500-3.500 4" strokeWidth="2.400" strokeLinecap="round" /></>,
   /** a blade */

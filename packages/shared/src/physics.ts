@@ -55,6 +55,8 @@ export const newMoveState = (x: number, y: number, z: number, mode: number = MOD
 export const RUN_S = 28;
 const REST_S = 10, WALK_REST_S = 15;
 /** What being tired costs: a little running speed and nothing else. Even then running is far quicker than walking. */
+/** Nobody goes as fast sideways or backwards as forwards. At a slant it costs a little. */
+const SIDE_PACE = 0.75, SLANT_PACE = 0.92;
 export const runSpeed = (worn: number) => 6.2 * (1 - 0.1 * clamp((worn - 0.75) / 0.25, 0, 1));
 /** Whether the mouth is under water. */
 export const submerged = (s: { y: number; swim: boolean }) => s.swim && s.y + STAND_HEIGHT - 0.2 < WATER_LEVEL;
@@ -483,6 +485,7 @@ export class World {
       const want = buttons & BTN.PRONE ? (low && !s.down && low.ahead > 0.08 && low.behind > 0.08 && low.ax * low.bx + low.az * low.bz < 0 ? 1 : 2) : buttons & BTN.CROUCH ? 1 : 0;
       speed = 4.3;
       if (buttons & BTN.SPRINT && f > 0 && !aim && !want && s.stance < 0.5) speed = runSpeed(s.worn);
+      if (f <= 0) speed *= SIDE_PACE; else if (r) speed *= SLANT_PACE;
       // Speed follows the body, not the button, so standing up does not start with a dash.
       if (want || s.stance > 0.5) speed = Math.max(want, s.stance) > 1.4 ? 1.1 : 2.3;
       if (aim) speed = Math.min(speed, 2.7);

@@ -60,7 +60,10 @@ button:disabled { cursor: not-allowed; }
 .scope { opacity: 0; transform: scale(1.12); transition: opacity 70ms linear, transform 90ms ease-out; }
 .scope[data-on="true"] { opacity: 1; transform: none; transition: opacity 90ms linear, transform 160ms cubic-bezier(0.2, 0.8, 0.3, 1); }
 @keyframes fade-out { 0%, 70% { opacity: 1; } to { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .slide-in, .taken-in, .feed-row { animation: none; } }
+.dread { background: radial-gradient(ellipse at center, transparent 40%, rgb(48 4 2 / 0.55) 78%, rgb(20 0 0 / 0.92) 100%); animation: dread 0.56s ease-out infinite; }
+.dread-slow { background: radial-gradient(ellipse at center, transparent 48%, rgb(0 0 0 / 0.5) 82%, rgb(0 0 0 / 0.85) 100%); animation-duration: 0.95s; }
+@keyframes dread { 0% { opacity: 1; } 100% { opacity: 0.55; } }
+@media (prefers-reduced-motion: reduce) { .slide-in, .taken-in, .feed-row, .dread { animation: none; } }
 
 /* Phones and tablets. `short` is a phone held sideways. */
 :root { --sl: env(safe-area-inset-left, 0px); --sr: env(safe-area-inset-right, 0px); --st: env(safe-area-inset-top, 0px); --sb: env(safe-area-inset-bottom, 0px); --lift: calc(var(--sb) * 0.6); }

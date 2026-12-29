@@ -60,10 +60,10 @@ export interface Hud {
   pick: Held;
   /** maps that get dark: the time, how dark it is (0..1) and whether the own lamp is on */
   day: { clock: string; night: number; lamp: boolean } | null;
-  /** on a zombie night: metres from which this player can be heard right now */
+  /** on a zombie night: metres from which this player is noticed right now, by ear, or by eye while low and silent */
   noise: number | null;
-  /** what the zombies know of this player: nothing, that they search, that one is on to them, or that they lost them a moment ago */
-  hunt: "" | "search" | "seen" | "lost";
+  /** what the zombies know of this player: nothing, that they search, or that one is on to them */
+  hunt: "" | "search" | "seen";
   /** a frag grenade lies close enough to hurt */
   nade: boolean;
   /** team mates who are down: name and metres away */

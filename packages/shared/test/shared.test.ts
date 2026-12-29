@@ -131,6 +131,12 @@ describe("movement", () => {
     run(BTN.FWD, 4); expect(s.worn).toBeLessThan(0.8); run(0, 8); expect(s.worn).toBeLessThan(0.05);
     expect(run(BTN.FWD | BTN.SPRINT, 1)).toBeGreaterThan(6);
   });
+  it("goes slower sideways, backwards and at a slant than straight ahead", () => {
+    const go = (b: number) => { const s = newMoveState(FX, map.height(FX, FZ), FZ); s.grounded = true; let v = 0; for (let i = 0; i < 40; i++) { world.step(s, b, Math.PI); v = Math.max(v, Math.hypot(s.vx, s.vz)); } return v; };
+    const walk = go(BTN.FWD), run = go(BTN.FWD | BTN.SPRINT), slant = go(BTN.FWD | BTN.RIGHT | BTN.SPRINT);
+    for (const b of [BTN.LEFT, BTN.RIGHT, BTN.BACK, BTN.BACK | BTN.LEFT]) for (const s of [0, BTN.SPRINT]) expect(go(b | s)).toBeCloseTo(walk * 0.75, 1);
+    expect(slant).toBeLessThan(run * 0.95); expect(slant).toBeGreaterThan(walk);
+  });
   it("sprints faster than it walks and jumps about a metre", () => {
     // flat spot: fort yard
     const run = (b: number) => { const s = newMoveState(FX, map.height(FX, FZ), FZ); s.grounded = true; const z = s.z; for (let i = 0; i < 60; i++) world.step(s, b, Math.PI); return Math.abs(s.z - z); };

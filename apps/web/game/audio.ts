@@ -162,7 +162,7 @@ class Sfx {
   zone(now = false) { const c = this.ctx; if (!c) return; const d = this.dest(null, 0.34), t = c.currentTime; for (let i = 0; i < (now ? 3 : 2); i++) { this.tone(d, t + i * 0.62, 0.3, now ? 392 : 330, now ? 520 : 392, 0.5, "sawtooth"); this.tone(d, t + i * 0.62 + 0.3, 0.26, now ? 520 : 392, now ? 510 : 385, 0.4, "sawtooth"); } }
   /** standing outside the circle */
   burn() { const c = this.ctx; if (!c) return; const d = this.dest(null, 0.4), t = c.currentTime; this.burst(d, t, 0.4, "bandpass", 2600, 5200, 0.35, 3); this.tone(d, t, 0.22, 140, 70, 0.6); }
-  heart() { const c = this.ctx; if (!c) return; const d = this.dest(null, 0.6), t = c.currentTime; this.tone(d, t, 0.1, 62, 44, 1); this.tone(d, t + 0.2, 0.13, 54, 38, 0.8); }
+  heart(vol = 0.6) { const c = this.ctx; if (!c) return; const d = this.dest(null, vol), t = c.currentTime; this.tone(d, t, 0.1, 62, 44, 1); this.tone(d, t + 0.2, 0.13, 54, 38, 0.8); }
   /** a short two-note whistle from a teammate who is down */
   callout(at: [number, number, number]) { const c = this.ctx; if (!c) return; const d = this.dest(at, 0.9, 30, 0.5), t = c.currentTime; for (const k of [0, 0.42]) { this.tone(d, t + k, 0.16, 1150, 1720, 0.5); this.tone(d, t + k + 0.17, 0.2, 1720, 1280, 0.5); } }
   clink(at: [number, number, number]) { const c = this.ctx; if (!c) return; const d = this.dest(at, 0.5, 4, 1.3), t = c.currentTime; this.tone(d, t, 0.06, 1900 + Math.random() * 500, 1500, 0.4, "triangle"); this.burst(d, t, 0.05, "bandpass", 3000, 1500, 0.4, 2); }
