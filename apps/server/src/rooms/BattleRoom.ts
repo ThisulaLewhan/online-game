@@ -297,13 +297,15 @@ export class BattleRoom extends Room<{ state: RoomState }> {
       const p = this.state.players.get(client.sessionId);
       if (p && key === mapKey(this.state.map as MapId, this.state.size as MapSize)) p.loaded = true;
     });
+    // Whoever stands in the lobby can change, also while a match goes on without them or has just ended.
+    const dresses = (p: PlayerState) => this.phase === "lobby" || this.phase === "ended" || !p.inMatch || p.out;
     this.onMessage("woman", (client, v: unknown) => {
       const p = this.state.players.get(client.sessionId);
-      if (p && (this.phase === "lobby" || !p.inMatch) && typeof v === "boolean") p.woman = v;
+      if (p && dresses(p) && typeof v === "boolean") p.woman = v;
     });
     this.onMessage("look", (client, v: unknown) => {
       const p = this.state.players.get(client.sessionId);
-      if (p && (this.phase === "lobby" || !p.inMatch) && goodLook(v)) p.look = v;
+      if (p && dresses(p) && goodLook(v)) p.look = v;
     });
     // Weapons for the modes that let players choose: worn at once before the start, from the next life on after it.
     this.onMessage("kit", (client, m: unknown) => {

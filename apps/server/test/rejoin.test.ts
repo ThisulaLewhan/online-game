@@ -131,3 +131,12 @@ it.concurrent("keeps zombie waves for somebody who left them alone", async () =>
   a.room.send("in"); await until(() => a.me.alive && !a.me.out, 3000); expect(a.state.alive).toBe(1);
   a.room.send("out"); await until(() => a.state.phase === "lobby", 9000, "nobody came back"); await leave([a]);
 }, 60000);
+
+it.concurrent("lets whoever went back to the lobby change their character while the match goes on, but nobody inside it", async () => {
+  const [a, b] = await match(["A8", "B8"], { mode: "survival" }), seen = () => a.state.players.get(b.room.sessionId);
+  b.room.send("woman", true); b.room.send("look", 7); await sleep(300); expect(seen()).toMatchObject({ woman: false }); expect(seen().look).not.toBe(7);
+  b.room.send("out"); await until(() => seen().out, 3000, "in the lobby");
+  b.room.send("woman", true); b.room.send("look", 7); await until(() => seen().woman && seen().look === 7, 2000, "changed"); expect(a.state.phase).toBe("playing");
+  b.room.send("in"); await until(() => !seen().out && seen().alive, 3000, "back in the match"); expect(seen()).toMatchObject({ woman: true, look: 7 });
+  await leave([a, b]);
+}, 40000);
