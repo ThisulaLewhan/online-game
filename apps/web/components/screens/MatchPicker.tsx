@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import {
-  LADDER, MAPS, MAP_SIZES, MODES, RESPAWN_S, SQUAD_NAMES, aboutMap, acrossOf, durationsOf, isWaves, mayHaunt, mayRecall, RECALL_TOWERS, mapsOf, mergeSettings, rulesOf, squadsOf, sizesOf, targetsOf,
+  LADDER, MAPS, MAP_SIZES, MODES, RESPAWN_S, SQUAD_NAMES, BOT_SKILLS, MAX_BOTS, aboutMap, acrossOf, mayBots, durationsOf, isWaves, mayHaunt, mayRecall, RECALL_TOWERS, mapsOf, mergeSettings, rulesOf, squadsOf, sizesOf, targetsOf,
   type GameModeId, type MatchSettings, type RoyaleSize,
 } from "@dropzone/shared";
 import { sfx } from "@/game/audio";
@@ -17,6 +17,7 @@ export function brief(s: MatchSettings) {
   const m = MODES[s.mode], out: string[] = isWaves(s) ? [s.target ? `${s.target} waves` : "Endless"] : [SQUAD_NAMES[s.squad]];
   if (s.duration) out.push(`${s.duration} min`);
   if (s.zombies) out.push("zombies");
+  if (s.bots) out.push(s.bots === 1 ? "1 bot" : `${s.bots} bots`);
   if (!m.royale && m.hasTarget && s.target && !isWaves(s)) out.push(s.mode === "hold" ? `first to ${s.target} points` : `first to ${s.target}`);
   return out.join(", ");
 }
@@ -133,6 +134,9 @@ export default function MatchPicker({ value, canEdit, onDone, onClose }: { value
               {mayRecall(s) && s.recall && <p className="py-2 leading-snug text-ash">{RECALL_TOWERS[s.size]} tall towers stand far apart on this map. Press the button on one to bring back a dead team mate by parachute, without guns or loot. The tower then blinks red for 30 seconds, where everybody can see it. Each tower works for one player only.</p>}
               {m.hasTarget && <Rule label={targetLabel(s)} value={s.target} options={num(targetsOf(s.mode), isWaves(s) ? "No end" : "None")} onChange={(target) => set({ target })} />}
               {isWaves(s) && <p className="py-2 leading-snug text-ash">Everybody plays in one team. Whoever is knocked out comes back when the wave is over. When nobody is left standing, the match ends.</p>}
+              {mayBots(s) && <Rule label="Bots" value={s.bots} options={num(Array.from({ length: MAX_BOTS + 1 }, (_, i) => i), "Off")} onChange={(bots) => set({ bots })} />}
+              {s.bots > 0 && <Rule<number> label="Bot difficulty" value={s.skill} options={BOT_SKILLS.map((name, id) => ({ id, name }))} onChange={(skill) => set({ skill })} />}
+              {s.bots > 0 && <p className="py-2 leading-snug text-ash">Bots are players the computer controls. In teams they fill up whichever side has fewer players. A friend who joins a full room takes the place of a bot.</p>}
               {m.respawns && <p className="py-2 text-ash">{s.mode === "gungame" ? `${LADDER.length} weapons to clear. ` : ""}Back in the fight {RESPAWN_S} seconds after every death.</p>}
             </section>
           </div>

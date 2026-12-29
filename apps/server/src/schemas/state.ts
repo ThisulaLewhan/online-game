@@ -5,6 +5,8 @@ import { schema, t, type SchemaType } from "@colyseus/schema";
 export const PlayerState = schema({
   id: t.string(),
   name: t.string(),
+  /** played by the computer */
+  bot: t.boolean().default(false),
   slot: t.uint8(),
   /** plays as the woman of their outfit instead of the man */
   woman: t.boolean().default(false),
@@ -178,6 +180,8 @@ export const RoomState = schema({
   squad: t.uint8().default(4),
   zombies: t.boolean().default(false),
   recall: t.boolean().default(true),
+  bots: t.uint8().default(0),
+  skill: t.uint8().default(1),
   hostId: t.string().default(""),
   /** ms since the room opened; clients timestamp snapshots with it */
   time: t.float64().default(0),

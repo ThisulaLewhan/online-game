@@ -35,6 +35,8 @@ The host picks the mode and its rules in the lobby. The server checks and applie
 
 Every kill is shown to everybody at the top right for six seconds: who did it, a picture of the weapon, a mark for a headshot, and who fell.
 
+**Bots** fill the empty places in the five arena modes. The host picks 0 to 9 of them and Easy, Normal or Hard in the lobby. They walk, reload, heal, throw grenades, revive team mates and hold the zone. Walls, smoke and tall grass hide a player from them. They know only what they see or hear, and have the same guns and health as a player. Their names start with Bot, and one of them leaves when a friend joins a full room. The code is in `apps/server/src/bots` and is only loaded by the server when a room asks for bots; the page has nothing extra to download.
+
 Any mode can be started alone. Everywhere except in Classic royale and Zombie waves a player comes back 4 seconds after a death, with a short protection that ends when they shoot, and health returns by itself 6 seconds after the last hit, except in Snipers only, where only med kits heal. There they lie inside houses, in other rooms each time, and new ones come every 30 seconds for those that were taken. A tie on kills goes to fewer deaths, then more damage. If those match too, it is a draw.
 
 In Snipers only everyone starts every life with a Kar98k, 30 bullets, a light vest and a light helmet, and never carries more than 30 bullets for it. Whoever falls leaves their bullets on the ground for a minute. One AWM lies in the middle of the map, once per match, with 20 bullets of its own that nothing refills. It drops where its owner falls and is gone when it is empty. A hit in the head ends it in spite of the helmet.

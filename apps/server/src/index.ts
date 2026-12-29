@@ -20,7 +20,7 @@ const server = new Server({
       const code = req.params.code.toUpperCase();
       const room = code.length === CODE_LENGTH ? (matchMaker.getLocalRoomById(code) as BattleRoom | undefined) : undefined;
       if (!room) { res.status(404).json({ error: "NOT_FOUND" }); return; }
-      const info: RoomInfo = { code, players: room.state.players.size, max: MAX_PLAYERS, started: room.state.phase !== "lobby", mode: room.state.mode as GameModeId, back: room.wayBack(req.get(SEAT_HEADER)) };
+      const info: RoomInfo = { code, players: room.people, max: MAX_PLAYERS, started: room.state.phase !== "lobby", mode: room.state.mode as GameModeId, back: room.wayBack(req.get(SEAT_HEADER)) };
       res.json(info);
     });
   },

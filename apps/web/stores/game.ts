@@ -5,7 +5,7 @@ import type { GameModeId, ThrowKind, UseKind, VehicleKind, InvMsg, KillMsg, MapI
 
 export type Screen = "menu" | "create" | "join" | "howto" | "settings" | "lobby" | "game";
 
-export interface LobbyPlayer { id: string; name: string; slot: number; woman: boolean; look: number; ready: boolean; connected: boolean; loaded: boolean; team: number; /** in the running match right now */ playing: boolean }
+export interface LobbyPlayer { id: string; name: string; /** played by the computer */ bot: boolean; slot: number; woman: boolean; look: number; ready: boolean; connected: boolean; loaded: boolean; team: number; /** in the running match right now */ playing: boolean }
 export interface LobbyInfo extends MatchSettings {
   code: string; /** what goes on for this player: "lobby" also while the others play */ phase: Phase; hostId: string; players: LobbyPlayer[];
   /** the room has a match on, and whether this player may go back into it */

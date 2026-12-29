@@ -13,6 +13,8 @@ import { Garage, nearVehicle, type Vehicle } from "../systems/vehicles";
 import { Waves } from "../systems/waves";
 import { Zombies, type Cloud, type Zombie } from "../systems/zombies";
 import { claimCode, releaseCode } from "../utils/codes";
+// Only the types: the file itself is loaded by the first room that asks for bots.
+import type { Crew } from "../bots/crew";
 
 /** Only for automated tests: compresses zone timing. */
 const TIME_SCALE = Number(process.env.DROPZONE_TIME_SCALE) || 1;
@@ -69,6 +71,8 @@ export class BattleRoom extends Room<{ state: RoomState }> {
   private gatherAt = 0;
   /** milliseconds the current holders have not been paid for yet */
   private holdFor = 0;
+  /** the bots of this room, or null as long as the host wants none */
+  private crewOfBots: Crew | null = null; private hiring = false; private gone = false; private botId = 0;
   private endedAt = 0;
   private sinceAck = 0;
   private opened = performance.now();
@@ -100,7 +104,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
   onAuth(_client?: Client, options?: { seat?: unknown }) {
     if (this.seatOf(options?.seat)) return true;
     // While a match runs, whoever comes in waits in the lobby for the next one.
-    if (this.state.players.size >= MAX_PLAYERS) throw new ServerError(SERVER_ERR.FULL, "FULL");
+    if (this.people >= MAX_PLAYERS) throw new ServerError(SERVER_ERR.FULL, "FULL");
     return true;
   }
 
@@ -112,6 +116,8 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     this.onAuth(client, options);
     const mine = this.seatOf(options?.seat);
     if (mine) { this.comeBack(mine, client); return; }
+    // Bots make room for people.
+    if (this.state.players.size >= MAX_PLAYERS) this.dismiss();
     const p = new PlayerState();
     p.id = client.sessionId;
     p.name = this.uniqueName(cleanNickname(options?.nickname) || "Recruit");
@@ -127,6 +133,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     c.kit = cleanLoadout(options?.kit) ?? c.kit;
     if (goodSeat(options?.seat)) c.seat = options.seat;
     if (!this.state.hostId) this.state.hostId = client.sessionId;
+    this.staff();
   }
 
   onDrop(client: Client) {
@@ -211,6 +218,9 @@ export class BattleRoom extends Room<{ state: RoomState }> {
   /** Whoever is in the running match right now, or about to be connected to it again. */
   private get inside() { return [...this.combatants.values()].filter((c) => c.state.inMatch && !c.away && c.state.connected); }
 
+  /** Whether anybody in there is a person. */
+  private get attended() { return this.inside.some((c) => !c.state.bot); }
+
   /** The same player over a new connection: everything they had goes on under their new id. */
   private comeBack(c: Combatant, client: Client) {
     const s = this.state, was = c.state, from = was.id, id = client.sessionId, old = c.client, p = new PlayerState(), out = c.away;
@@ -243,13 +253,62 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     this.state.players.delete(id);
     this.passHost(id);
     this.hasten();
+    if (!c.state.bot) this.staff();
   }
 
-  onDispose() { releaseCode(this.roomId); }
+  onDispose() { this.gone = true; this.crewOfBots?.close(); releaseCode(this.roomId); }
+
+  /** Everybody here who is not a bot. */
+  get people() { let n = 0; for (const p of this.state.players.values()) if (!p.bot) n++; return n; }
+  private get robots() { return [...this.combatants.values()].filter((c) => c.state.bot); }
+  /** Sends one bot away, the last that came. */
+  private dismiss() { const c = this.robots.at(-1); if (c) this.forget(c); }
+  /**
+   * Brings the bots in line with what the host wants, while the room is in the lobby. Without any, nothing of them is loaded, kept or run.
+   */
+  private staff() {
+    if (this.gone || this.phase !== "lobby") return;
+    const want = Math.min(this.state.bots, MAX_PLAYERS - this.people);
+    while (this.robots.length > Math.max(0, want)) this.dismiss();
+    if (want <= 0) { this.crewOfBots?.close(); this.crewOfBots = null; return; }
+    if (!this.crewOfBots) { void this.hire(); return; }
+    this.crewOfBots.prepare();
+    while (this.robots.length < want) this.addBot();
+    this.seatBots();
+  }
+  private async hire() {
+    if (this.hiring) return;
+    this.hiring = true;
+    try {
+      const { Crew } = await import("../bots/crew");
+      if (this.gone) return;
+      this.crewOfBots = new Crew({
+        state: this.state, now: () => this.now, world: () => this.world, mode: () => this.mode, foes: (c) => this.foesOf(c), mates: (c) => this.crew(c), clouds: () => this.clouds(),
+        fire: (c, m) => this.fire(c, m), toss: (c, m) => this.throwNade(c, m), use: (c, m) => this.use(c, m), swap: (c, slot) => this.swap(c, slot), heal: (c) => this.startHeal(c),
+      });
+    } catch (e) { console.error("bots could not be loaded", e); return; } finally { this.hiring = false; }
+    this.staff();
+  }
+  private addBot() {
+    const p = new PlayerState(), id = `bot${++this.botId}`, crew = this.crewOfBots!, used = new Set([...this.state.players.values()].map((q) => q.slot));
+    Object.assign(p, { id, bot: true, ready: true, loaded: true, name: this.uniqueName(crew.name(new Set([...this.state.players.values()].map((q) => q.name)))), ...crew.looks() });
+    p.slot = Array.from({ length: MAX_PLAYERS }, (_, i) => i).find((i) => !used.has(i)) ?? 0;
+    p.team = this.openTeam();
+    // Nobody is at the other end, so whatever is sent to a bot goes nowhere.
+    const c = new Combatant({ sessionId: id, send() {}, sendBytes() {}, leave() {} } as unknown as Client, p);
+    this.state.players.set(id, p); this.combatants.set(id, c); crew.arm(c);
+  }
+  /** People choose their teams, and bots fill up what that leaves uneven. */
+  private seatBots() {
+    const n = Array.from({ length: this.mode.sides }, () => 0), bots = this.robots;
+    if (!bots.length) return;
+    for (const p of this.state.players.values()) if (!p.bot) n[p.team]++;
+    for (const c of bots) { const t = seatTeam(this.mode, n); n[t]++; if (c.state.team !== t) c.state.team = t; }
+  }
 
   private passHost(from: string) {
     if (this.state.hostId !== from) return;
-    const next = [...this.state.players.values()].find((p) => p.id !== from && p.connected);
+    const next = [...this.state.players.values()].find((p) => p.id !== from && p.connected && !p.bot);
     if (next) this.state.hostId = next.id;
     else if (!this.state.players.has(from)) this.state.hostId = "";
   }
@@ -262,14 +321,15 @@ export class BattleRoom extends Room<{ state: RoomState }> {
   }
 
   private get settings(): MatchSettings {
-    const { map, size, mode, duration, target, squad, zombies, recall } = this.state;
-    return { map: map as MapId, size: size as MapSize, mode: mode as GameModeId, duration, target, squad, zombies, recall };
+    const { map, size, mode, duration, target, squad, zombies, recall, bots, skill } = this.state;
+    return { map: map as MapId, size: size as MapSize, mode: mode as GameModeId, duration, target, squad, zombies, recall, bots, skill };
   }
   private applySettings(raw: unknown) {
     const next = mergeSettings(this.settings, raw);
-    if (next.map !== this.state.map || next.size !== this.state.size) for (const c of this.combatants.values()) { c.state.loaded = false; c.loadSince = this.now; }
+    if (next.map !== this.state.map || next.size !== this.state.size) for (const c of this.combatants.values()) { c.state.loaded = c.state.bot; c.loadSince = this.now; }
     for (const k of Object.keys(next) as (keyof MatchSettings)[]) if (this.state[k] !== next[k]) (this.state as any)[k] = next[k];
     this.arrange();
+    this.staff();
   }
   private openTeam() {
     const n = Array.from({ length: this.mode.sides }, () => 0);
@@ -279,7 +339,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
   /** Moves whoever the current mode has no place for: into a team that exists, and out of one that is over full. */
   private arrange() {
     const { sides, crew } = this.mode, n = Array.from({ length: sides }, () => 0), out: PlayerState[] = [];
-    for (const p of this.state.players.values()) if (p.team < sides && (!crew || n[p.team] < crew)) n[p.team]++; else out.push(p);
+    for (const p of this.state.players.values()) if (p.bot) continue; else if (p.team < sides && (!crew || n[p.team] < crew)) n[p.team]++; else out.push(p);
     for (const p of out) { p.team = seatTeam(this.mode, n); n[p.team]++; }
   }
 
@@ -322,8 +382,9 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     this.onMessage("team", (client, t: number) => {
       const p = this.state.players.get(client.sessionId);
       if (!p || this.phase !== "lobby" || !Number.isInteger(t) || t < 0 || t >= this.mode.sides || t === p.team) return;
-      if (this.mode.crew && [...this.state.players.values()].filter((q) => q.team === t).length >= this.mode.crew) { client.send("notice", "That team is full"); return; }
+      if (this.mode.crew && [...this.state.players.values()].filter((q) => q.team === t && !q.bot).length >= this.mode.crew) { client.send("notice", "That team is full"); return; }
       p.team = t;
+      this.seatBots();
     });
     this.onMessage("settings", (client, m) => { if (this.isHost(client) && this.phase === "lobby" && m) this.applySettings(m); });
     this.onMessage("start", (client) => {
@@ -336,16 +397,18 @@ export class BattleRoom extends Room<{ state: RoomState }> {
       if (!this.isHost(client) || id === client.sessionId || this.phase !== "lobby") return;
       const c = this.combatants.get(id);
       if (!c) return;
+      if (c.state.bot) { this.forget(c); this.applySettings({ bots: this.robots.length }); return; }
       if (c.state.connected) c.client.leave(LEAVE_KICKED, "KICKED");
       // A dropped player holds a seat until the timeout; free it now.
       this.combatants.delete(id);
       this.state.players.delete(id);
+      this.staff();
     });
 
     this.onMessage("out", (client) => { const c = this.combatants.get(client.sessionId); if (c) this.goOut(c); });
     this.onMessage("in", (client) => { const c = this.combatants.get(client.sessionId); if (c) this.goIn(c); });
     // A match that everybody has left does not have to be waited for.
-    this.onMessage("endMatch", (client) => { if (this.isHost(client) && this.live && !this.inside.length) this.abandon(); });
+    this.onMessage("endMatch", (client) => { if (this.isHost(client) && this.live && !this.attended) this.abandon(); });
     // One of a team does the jumping for all of them. Each of the others can still decide to go alone.
     this.onMessage("lead", (client, on: unknown) => {
       const c = this.combatants.get(client.sessionId);
@@ -363,19 +426,8 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     this.onMessage("jump", playing((c) => { if (c.state.tow) this.untow(c); else { if (c.state.lead !== c.state.id) c.state.lead = ""; this.jump(c); } }));
     this.onMessage("fire", upright((c, m) => this.fire(c, m)));
     this.onMessage("reload", upright((c) => { if (!this.drives(c) && !c.move.swim) c.startReload(this.now); }));
-    this.onMessage("switch", upright((c, slot) => {
-      if ((slot !== 0 && slot !== 1) || slot === c.inv.active) return;
-      c.cancelActions();
-      c.inv.active = slot;
-      c.nextFire = Math.max(c.nextFire, this.now + 250);
-      c.invDirty = true;
-    }));
-    this.onMessage("heal", upright((c) => {
-      if (c.healUntil || !c.inv.medkits || c.state.hp >= MAX_HP || !c.move.grounded || this.drives(c)) return;
-      c.cancelActions();
-      c.healUntil = this.now + HEAL_MS;
-      c.invDirty = true;
-    }));
+    this.onMessage("switch", upright((c, slot) => this.swap(c, slot)));
+    this.onMessage("heal", upright((c) => this.startHeal(c)));
     this.onMessage("pickup", upright((c, id) => {
       const l = typeof id === "string" ? this.state.loot.get(id) : undefined;
       if (c.state.ride) return;
@@ -436,6 +488,19 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     }));
   }
 
+  private swap(c: Combatant, slot: unknown) {
+    if ((slot !== 0 && slot !== 1) || slot === c.inv.active) return;
+    c.cancelActions();
+    c.inv.active = slot;
+    c.nextFire = Math.max(c.nextFire, this.now + 250);
+    c.invDirty = true;
+  }
+  private startHeal(c: Combatant) {
+    if (c.healUntil || !c.inv.medkits || c.state.hp >= MAX_HP || !c.move.grounded || this.drives(c)) return;
+    c.cancelActions();
+    c.healUntil = this.now + HEAL_MS;
+    c.invDirty = true;
+  }
   private drives(c: Combatant) { return !!c.state.ride && c.state.seat === 0; }
 
   private use(c: Combatant, m: UseMsg) {
@@ -925,7 +990,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
       c.spawn(seat.x, seat.y, seat.z, seat.yaw, MODE.PLANE);
     });
     // From here on, being ready means having chosen weapons.
-    if (mode.loadout) for (const p of s.players.values()) p.ready = false;
+    if (mode.loadout) for (const p of s.players.values()) p.ready = p.bot;
     this.solo = list.length === 1 || isCoop(mode);
     s.alive = list.length;
     this.publishZone();
@@ -1067,6 +1132,8 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     this.ticked = now;
     if (s.phase === "countdown" && now >= s.startAt) { s.phase = "playing"; this.started = now; }
     if (s.phase === "playing") {
+      // Bots rest while nobody is there to play with.
+      if (this.crewOfBots && this.attended) this.crewOfBots.tick(this.robots, ms);
       for (const c of [...this.combatants.values()]) {
         if (!c.state.alive) continue;
         const v = this.garage.of(c), { impact, crash } = c.simulate(this.world, ms, v), fall = v ? 0 : fallDamage(impact);
@@ -1129,7 +1196,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
   private sendPrivate(now: number) {
     if (this.phase !== "playing" && this.phase !== "countdown") return;
     for (const c of this.combatants.values()) {
-      if (!c.state.alive || !c.state.connected || c.away) continue;
+      if (!c.state.alive || !c.state.connected || c.away || c.state.bot) continue;
       const m = c.move;
       if (this.phase === "playing") {
         const ack: AckMsg = { q: c.lastSeq, x: m.x, y: m.y, z: m.z, vx: m.vx, vy: m.vy, vz: m.vz, g: m.grounded, m: m.mode, c: m.stance, v: m.vault, k: m.cool, l: m.climb, d: m.down, w: m.swim, a: m.air, e: m.worn };
@@ -1279,6 +1346,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     for (const v of this.garage.all.values()) v.publish();
     const shot: ShotMsg = { id: c.state.id, w: w.id, o, e: ends, k: kinds };
     this.broadcast("shot", shot, { except: c.client });
+    if (w.ammo) this.crewOfBots?.heard(c);
     for (const [q, e] of sum) {
       if (!q.state.alive || this.phase !== "playing") continue;
       const was = q.move.down, dealt = this.hurt(q, e.body, c, w.id, c.move.x, c.move.z, e.head);
@@ -1309,7 +1377,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     const dealt = Math.min(s.hp, Math.max(1, Math.round(amount)));
     s.hp -= dealt; c.hurtAt = this.now;
     if (src === "zombie" && c.healUntil) { c.healUntil = 0; c.invDirty = true; }
-    if (by && by !== c) { by.damage += dealt; if (c.healUntil) { c.healUntil = 0; c.invDirty = true; } }
+    if (by && by !== c) { by.damage += dealt; if (s.bot) this.crewOfBots?.felt(c, by); if (c.healUntil) { c.healUntil = 0; c.invDirty = true; } }
     c.client.send("damage", { dmg: dealt, x: fx, z: fz, src: src === "zone" || src === "fall" || src === "bleed" || src === "water" || src === "zombie" ? src : src in BOOMS ? "boom" : src === "crash" ? "fall" : "gun" });
     if (s.hp <= 0) {
       if (this.canGoDown(c)) this.knock(c, by, src, head > 0);
@@ -1418,7 +1486,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
   private waitForPlayers(now: number) {
     if (this.mode.royale && this.shut) for (const c of [...this.combatants.values()]) if (c.away && this.live) { if (c.state.connected) this.drop(c); else this.forget(c); }
     if (!this.live) return;
-    if (this.inside.length) this.emptyAt = 0;
+    if (this.attended) this.emptyAt = 0;
     else if (!this.emptyAt) this.emptyAt = now;
     else if (now - this.emptyAt > ALONE_MS * WAIT_SCALE) { this.abandon(); return; }
     if (this.solo || !this.mode.respawns) return;
@@ -1493,6 +1561,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     s.loot.clear(); s.doors.clear(); s.broken.clear(); s.dark.clear(); s.bodies.clear(); s.vehicles.clear(); s.smokes.clear(); s.drops.clear(); s.flares.clear(); s.towers.clear();
     this.room = null; this.nades = []; this.due = []; this.dead = this.waves = null; this.lamps = [];
     Object.assign(s.wave, { n: 0, left: 0, at: 0, boss: 0, power: false, by: "", gun: "", out: 0, double: 0, onehit: 0 }); s.wave.boons.clear(); s.wave.boards.clear();
-    for (const p of s.players.values()) { p.inMatch = p.out = p.tow = false; p.lead = ""; p.alive = false; p.ready = false; p.hp = MAX_HP; p.armor = p.helmet = p.vest = p.lid = 0; p.suit = p.lamp = false; p.ride = ""; p.help = p.hunt = 0; p.weapon = "fists"; p.flags = 0; p.backAt = 0; p.safe = false; p.points = p.slain = p.perks = 0; }
+    for (const p of s.players.values()) { p.inMatch = p.out = p.tow = false; p.lead = ""; p.alive = false; p.ready = p.bot; p.hp = MAX_HP; p.armor = p.helmet = p.vest = p.lid = 0; p.suit = p.lamp = false; p.ride = ""; p.help = p.hunt = 0; p.weapon = "fists"; p.flags = 0; p.backAt = 0; p.safe = false; p.points = p.slain = p.perks = 0; }
+    this.staff();
   }
 }

@@ -34,7 +34,7 @@ export default function LobbyView({ lobby, me, status, start }: { lobby: LobbySt
   const [full, toggleFull] = useFullscreen(), canFull = useCanFullscreen(), touch = useTouch();
   const host = lobby.hostId === me, edit = host && !lobby.running, teams = rulesOf(lobby).teams, open = MAX_PLAYERS - lobby.players.length, many = lobby.players.length > 5, url = `${window.location.origin}/join/${lobby.code}`;
   const mine = lobby.players.find((p) => p.id === me);
-  const other = mine && teams && !lobby.running ? nextTeam(rulesOf(lobby), lobby.players.map((p) => p.team), mine.team) : null;
+  const other = mine && teams && !lobby.running ? nextTeam(rulesOf(lobby), lobby.players.filter((p) => !p.bot).map((p) => p.team), mine.team) : null;
   const copy = async (what: "code" | "link") => {
     const text = what === "code" ? lobby.code : url;
     try { await navigator.clipboard.writeText(text); } catch { window.prompt("Copy this:", text); }
@@ -79,7 +79,7 @@ export default function LobbyView({ lobby, me, status, start }: { lobby: LobbySt
           )}
         </ul>
       </div>
-      {picking && <MatchPicker value={lobby} canEdit={edit} onDone={(s) => net.send("settings", { mode: s.mode, map: s.map, size: s.size, duration: s.duration, target: s.target, squad: s.squad, zombies: s.zombies, recall: s.recall })} onClose={() => setPicking(false)} />}
+      {picking && <MatchPicker value={lobby} canEdit={edit} onDone={(s) => net.send("settings", { mode: s.mode, map: s.map, size: s.size, duration: s.duration, target: s.target, squad: s.squad, zombies: s.zombies, recall: s.recall, bots: s.bots, skill: s.skill })} onClose={() => setPicking(false)} />}
     </div>
   );
 }
@@ -106,7 +106,7 @@ function Looks({ p }: { p: Member }) {
 }
 
 function Slot({ p, me, isHost, color, canKick, running, asked, onAsk }: { p: Member; me: boolean; isHost: boolean; color: string; canKick: boolean; running: boolean; asked: boolean; onAsk: (on: boolean) => void }) {
-  const [text, tone] = !p.connected ? ["Reconnecting", "text-blood"] : running ? (p.playing ? ["In the match", "text-ember"] : ["In the lobby", "text-ash"]) : !p.loaded ? ["Loading", "text-ash"] : isHost ? ["Host", "text-ember"] : p.ready ? ["Ready", "text-olive"] : ["Not ready", "text-ash"];
+  const [text, tone] = p.bot ? ["Bot", "text-ash"] : !p.connected ? ["Reconnecting", "text-blood"] : running ? (p.playing ? ["In the match", "text-ember"] : ["In the lobby", "text-ash"]) : !p.loaded ? ["Loading", "text-ash"] : isHost ? ["Host", "text-ember"] : p.ready ? ["Ready", "text-olive"] : ["Not ready", "text-ash"];
   const face = (
     <>
       <span className="flex items-center gap-1"><b className="min-w-0 flex-1 truncate font-display text-lg font-bold leading-tight desk:text-xl desk:leading-tight">{p.name}</b>

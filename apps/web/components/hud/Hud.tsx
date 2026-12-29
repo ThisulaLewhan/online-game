@@ -494,7 +494,9 @@ function Hurt() {
 
 /** Who killed whom and with what, for everybody in the match. Each line comes in from the side and leaves after a few seconds. */
 function KillFeed() {
-  const feed = useGame((s) => s.feed);
+  const feed = useGame((s) => s.feed), touch = useTouch();
+  // On a phone the word Bot would leave no room for the name behind it. The list of players still says it.
+  const short = (name: string, id: string) => (touch && /^bot\d+$/.test(id) ? name.replace(/^Bot /, "") : name);
   const me = useGame((s) => s.me);
   const line = (f: Feed) => f.down ? (f.killer ? null : "was knocked down") : f.weapon === "zone" ? "died outside the zone" : f.weapon === "fall" ? "fell" : f.weapon === "left" ? "left the match" : f.weapon === "bleed" ? "bled out" : f.weapon === "water" ? "drowned" : f.weapon === "zombie" && !f.killer ? "was killed by zombies" : f.killer ? null : f.weapon === "crash" ? "crashed" : `was caught by ${causeName(f.weapon)}`;
   const cause = (f: Feed) => f.weapon === "crash" ? "ran over" : f.weapon in WEAPONS ? WEAPONS[f.weapon as "rifle"].name : f.weapon === "frag" ? "frag grenade" : f.weapon === "fuelcan" ? "fuel can" : "vehicle";
@@ -507,13 +509,13 @@ function KillFeed() {
           <li key={f.key} className={`feed-row flex h-9 items-center gap-2.5 border-r-4 px-3 text-xl font-medium leading-none touch:h-7 touch:gap-2 touch:border-r-[3px] touch:px-2 touch:text-base ${mine ? "border-ember bg-ink/90" : "border-transparent bg-ink/70"}`}>
             {f.killer && !text ? (
               <>
-                <b className={`max-w-40 truncate leading-tight touch:max-w-24 ${f.killerId === me ? "text-ember" : ""}`}>{f.killer}</b>
+                <b className={`max-w-40 truncate leading-tight touch:max-w-24 ${f.killerId === me ? "text-ember" : ""}`}>{short(f.killer, f.killerId)}</b>
                 {pictured(f) ? <><ItemImage kind={f.weapon} className={`brightness-[1.9] contrast-[.9] ${f.weapon in WEAPONS ? "h-9 w-16 !object-cover touch:h-7 touch:w-12" : "size-7 touch:size-6"}`} /><span className="sr-only">{f.down ? "knocked down" : "killed"}, {cause(f)}</span></> : <span className="text-ash">{cause(f)}</span>}
                 {f.head && !f.down && <svg viewBox="0 0 20 20" className="size-5 shrink-0 fill-none stroke-ember touch:size-4" strokeWidth="2" role="img" aria-label="headshot"><circle cx="10" cy="10" r="6" /><circle cx="10" cy="10" r="2" className="fill-ember" /><path d="M10 1v4M10 15v4M1 10h4M15 10h4" /></svg>}
                 {f.down && <span className="text-ash" aria-hidden>knocked</span>}
-                <b className={`max-w-40 truncate leading-tight touch:max-w-24 ${f.victimId === me ? "text-ember" : ""}`}>{f.victim}</b>
+                <b className={`max-w-40 truncate leading-tight touch:max-w-24 ${f.victimId === me ? "text-ember" : ""}`}>{short(f.victim, f.victimId)}</b>
               </>
-            ) : <><b className={`max-w-40 truncate leading-tight touch:max-w-24 ${f.victimId === me ? "text-ember" : ""}`}>{f.victim}</b><span>{text}</span></>}
+            ) : <><b className={`max-w-40 truncate leading-tight touch:max-w-24 ${f.victimId === me ? "text-ember" : ""}`}>{short(f.victim, f.victimId)}</b><span>{text}</span></>}
           </li>
         );
       })}

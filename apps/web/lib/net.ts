@@ -29,7 +29,7 @@ const TOKEN_KEY = "dropzone-session";
 
 /** The parts of the synced state the client reads. Mirrors apps/server/src/schemas/state.ts. */
 export interface NetPlayer {
-  id: string; name: string; slot: number; woman: boolean; look: number; ready: boolean; loaded: boolean; connected: boolean; inMatch: boolean; /** in the lobby while the match goes on */ out: boolean; alive: boolean;
+  id: string; name: string; /** played by the computer */ bot: boolean; slot: number; woman: boolean; look: number; ready: boolean; loaded: boolean; connected: boolean; inMatch: boolean; /** in the lobby while the match goes on */ out: boolean; alive: boolean;
   /** whom this player jumps from the plane with (their own id when they lead, "" alone), and whether that one flies for them now */
   lead: string; tow: boolean;
   x: number; y: number; z: number; yaw: number; pitch: number; hp: number; armor: number; helmet: number; weapon: string; flags: number; kills: number;
@@ -319,10 +319,10 @@ class Net {
   private syncLobby() {
     const s = this.state;
     if (!s?.players) return;
-    const players = [...s.players.values()].map(({ id, name, slot, woman, look, ready, connected, loaded, team, inMatch, out }) => ({ id, name, slot, woman, look, ready, connected, loaded, team, playing: s.phase !== "lobby" && inMatch && !out }));
+    const players = [...s.players.values()].map(({ id, name, bot, slot, woman, look, ready, connected, loaded, team, inMatch, out }) => ({ id, name, bot, slot, woman, look, ready, connected, loaded, team, playing: s.phase !== "lobby" && inMatch && !out }));
     const me = s.players.get(this.id), running = s.phase !== "lobby";
-    const { map, size, mode, duration, target, squad, zombies, recall } = s;
-    const lobby: LobbyInfo = { code: s.code, phase: this.phase, running, back: running && !!me?.inMatch && me.out && s.phase !== "ended", map, size, mode, duration, target, squad, zombies, recall, hostId: s.hostId, players };
+    const { map, size, mode, duration, target, squad, zombies, recall, bots, skill } = s;
+    const lobby: LobbyInfo = { code: s.code, phase: this.phase, running, back: running && !!me?.inMatch && me.out && s.phase !== "ended", map, size, mode, duration, target, squad, zombies, recall, bots, skill, hostId: s.hostId, players };
     const k = JSON.stringify(lobby);
     if (k === this.lobbyKey) return;
     this.lobbyKey = k;

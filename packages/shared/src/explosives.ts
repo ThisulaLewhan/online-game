@@ -8,7 +8,9 @@ export const THROWS: Record<ThrowKind, { name: string; fuse: number }> = { frag:
 /** Radius in metres and damage right next to it. */
 export const BOOMS = { frag: { r: 8.5, dmg: 175 * HARM }, fuelcan: { r: 7, dmg: 150 * HARM }, vehicle: { r: 9, dmg: 220 * HARM } } as const;
 export const SMOKE_R = 6.2, SMOKE_MS = 24000, SMOKE_GROW_MS = 1800;
-const SPEED: [number, number] = [6, 21], R = 0.07;
+/** Metres per second of a throw without any swing, and with a full one. */
+export const THROW_SPEED: [number, number] = [6, 21];
+const SPEED = THROW_SPEED, R = 0.07;
 
 export interface Nade { x: number; y: number; z: number; vx: number; vy: number; vz: number; bounced: number }
 

@@ -1,6 +1,6 @@
 import { ARENA_IDS, MAP_IDS, WAVE_MAP, hasLamps, sizesOf, type MapId, type MapSize } from "./maps";
 import { ZONE_SECONDS } from "./zone";
-import { SNIPER_ROUNDS } from "./constants";
+import { MAX_PLAYERS, SNIPER_ROUNDS } from "./constants";
 import { AMMO, GUNS, WEAPONS, type AmmoId, type GunId } from "./weapons";
 
 export type GameModeId = "classic" | "tdm" | "hold" | "gungame" | "sniper" | "survival" | "waves";
@@ -95,7 +95,17 @@ export interface MatchSettings {
   zombies: boolean;
   /** towers call dead team mates back; only counts where `mayRecall` */
   recall: boolean;
+  /** players the computer plays; only ever above 0 where `mayBots`. People come first: a bot leaves when there is no room for both */
+  bots: number;
+  /** how good they are, one of BOT_SKILLS */
+  skill: number;
 }
+
+/** Names of the levels, from 0 on. */
+export const BOT_SKILLS = ["Easy", "Normal", "Hard"] as const;
+export const MAX_BOTS = MAX_PLAYERS - 1;
+/** Where bots can play: in every arena mode. */
+export const mayBots = (s: Pick<MatchSettings, "mode">) => MODES[s.mode].respawns;
 
 /** Whether the host can switch zombies on: in a royale on Military Island, at any size. */
 export const mayHaunt = (s: Pick<MatchSettings, "mode" | "map">) => MODES[s.mode].royale && hasLamps(s.map);
@@ -103,7 +113,7 @@ export const mayHaunt = (s: Pick<MatchSettings, "mode" | "map">) => MODES[s.mode
 export const defaultSettings = (mode: GameModeId): MatchSettings => {
   const m = MODES[mode], map = mapsOf(mode)[0];
   const size = sizesOf(map).at(-1)!;
-  return { map, size, mode, duration: size === "XL" ? 30 : m.duration, target: m.target, squad: m.squad, zombies: false, recall: true };
+  return { map, size, mode, duration: size === "XL" ? 30 : m.duration, target: m.target, squad: m.squad, zombies: false, recall: true, bots: 0, skill: 1 };
 };
 
 /** Applies a request from the network to valid settings. Anything malformed or not allowed in the mode is ignored. */
@@ -125,6 +135,9 @@ export function mergeSettings(cur: MatchSettings, raw: unknown): MatchSettings {
   if (MODES[s.mode].royale && s.size !== was) { if (s.size === "XL") s.duration = 30; else if (!durationsOf(s.mode, s.size).includes(s.duration)) s.duration = MODES[s.mode].duration; }
   if (typeof o.recall === "boolean") s.recall = o.recall;
   if (typeof o.zombies === "boolean") s.zombies = o.zombies;
+  if (Number.isInteger(o.bots) && (o.bots as number) >= 0 && (o.bots as number) <= MAX_BOTS) s.bots = o.bots as number;
+  if (Number.isInteger(o.skill) && BOT_SKILLS[o.skill as number]) s.skill = o.skill as number;
+  if (!mayBots(s)) s.bots = 0;
   if (!mayHaunt(s)) s.zombies = false;
   const m = MODES[s.mode], one = (list: readonly number[], v: unknown): v is number => list.includes(v as number);
   if (one(squadsOf(s.mode), o.squad)) s.squad = o.squad;
