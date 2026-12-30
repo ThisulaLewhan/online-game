@@ -56,6 +56,8 @@ function cave(b: Builder, look: Look) {
   b.loot(-0.4, 0, 3.6); b.loot(1.4, 0, 6.4); b.loot(3.2, 0, 0); b.loot(-3, 0, 0.6); b.loot(4.2, 0, 3.6);
   // bulges along the inside, so no wall runs straight
   for (const [x, z, s] of [[-6.3, -3, 1.05], [-3.6, -3.05, 1.2], [-0.6, -3.1, 1.1], [1.9, -3.2, 0.9], [-4.6, 3.1, 1.1], [-3.7, 4.6, 1.1], [-3.5, 7.4, 1.3], [-0.4, 8.5, 1.2], [2.4, 8.6, 1.4], [5.7, 7.9, 1.4], [6.7, 4.4, 1.2], [6.8, 1.9, 1.1], [6.7, -1.6, 1.15], [6.8, -5, 1.1], [2, -5.2, 0.9]]) b.boulder(x, 0.5, z, s, 1.9 / s);
+  // Solid stone behind the walls, or somebody could fall between them and the hill and never get out.
+  for (const [x, z, w, d] of [[-2.4, -4.5, 7.6, 2.4], [-5.2, 5.6, 2.4, 5.4], [1.8, 9.7, 12, 2], [7.7, 1, 1.8, 15.6]]) b.box(x, -1, z, w, 3.7, d, "stone", st);
   // the hill over it
   for (const [x, z, s, t] of [
     [-6.9, -5, 2.5, 1.75], [-3.4, -5.6, 2.9, 1.6], [0, -5.9, 2.4, 1.9], [-0.8, -8.6, 2.4, 1.1], [-7, 5, 2.4, 1.8], [-6.6, 8.4, 2.9, 1.35], [-3.4, 11.2, 2.8, 1.5], [0.6, 11.3, 2.8, 1.6], [4.4, 11.2, 2.8, 1.5], [8.6, 10, 2.8, 1.3], [9.2, 6.6, 2.7, 1.7],
@@ -168,7 +170,7 @@ function wreck(b: Builder, k: Look) {
   // one wing still on, the other lies where it was torn off
   b.box(3.4, 0.9, 6.4, 3.2, 0.35, 9.4, "metal", skin); b.box(3.6, 0.2, 5.6, 3, 1.1, 1.1, "metal", 0x59605a); b.box(3.6, 0.2, 9, 2.6, 1.1, 1.1, "metal", 0x59605a); b.box(0.6, -0.15, -8.4, 9, 0.4, 3, "metal", skin, { yaw: 0.35 }); b.box(6.6, -0.2, -7, 2.4, 1.1, 1.1, "metal", 0x59605a, { yaw: 0.9 });
   for (const x of [1, 4.4, 6]) b.box(x, 0.35, r.pick([-1, 1]) * 1.1, 0.7, 0.5, 0.7, "planks", 0x8f7355);
-  b.loot(0.4, 0.35, 0.4); b.loot(3.2, 0.35, -0.6); b.loot(5.4, 0.35, 0.5); b.loot(7.2, 0.35, -0.5); tail.loot(-1, 0.35, 0.3); tail.loot(-3.6, 0.35, -0.4);
+  b.loot(0.4, 0.35, 0.4); b.loot(3.2, 0.35, -0.6); b.loot(5.4, 0.35, 0.5); b.loot(7.2, 0.35, -0.5); tail.loot(-0.6, 0.35, 0.3); tail.loot(-3.6, 0.35, -0.4);
   B.crates(b.at(-2.6, -5, 0.6)); B.barrel(b, 9.6, 5); b.box(-4, -0.1, -2.6, 1.6, 0.5, 1.1, "metal", skin, { yaw: 0.8 }); if (!k.dusty) b.tall(-11, -6, 3);
   b.park(9, -11, 0.4);
 }

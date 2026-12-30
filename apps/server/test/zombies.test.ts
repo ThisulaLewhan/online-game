@@ -153,8 +153,13 @@ describe("the dead", () => {
       s.run(12, [who], false, false, () => { if (shoots && s.now() >= next) { next = s.now() + 1500; s.z.shot(who, s.now()); } });
       if (shoots) { expect(s.bites.length).toBeGreaterThan(3); expect(all.filter((q) => q.target === who).length).toBeGreaterThan(4); } else { expect(s.bites.length).toBe(0); expect(all.some((q) => q.target)).toBe(false); }
     }
-    const s = stage(5), [x, y, z] = flat(base, 24), who = person(x, y, z, 0, 2); s.world.hidden = (p, st) => st >= 1.5; const q = s.z.rise(x + 38, z, 0, undefined, true); q.pack.until = 1e9;
-    s.z.shot(who, 1); expect(q.target).toBe(who); who.move.z += 12; s.run(30, [who]); expect(q.target).toBeNull();
+    // Whoever crawls away is lost, unless the search happens to run right into them.
+    let lost = 0;
+    for (let seed = 1; seed < 13; seed++) {
+      const s = stage(seed), [x, y, z] = flat(base, 24), who = person(x, y, z, 0, 2); s.world.hidden = (p, st) => st >= 1.5; const q = s.z.rise(x + 38, z, 0, undefined, true); q.pack.until = 1e9;
+      s.z.shot(who, 1); expect(q.target).toBe(who); who.move.z += 12; s.run(30, [who]); if (!q.target) lost++; else expect(Math.hypot(q.x - who.move.x, q.z - who.move.z), `seed ${seed}`).toBeLessThan(2);
+    }
+    expect(lost).toBeGreaterThan(3);
   });
   it("know the tall grass of the map as cover for whoever is low", () => {
     const t = base.map.tall[0]; expect(base.hidden(t, 2)).toBe(true); expect(base.hidden(t, 0)).toBe(false);

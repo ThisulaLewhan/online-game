@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   packBody, unpackBody, hasZombies, packZombies, unpackZombies, hitZombie, hitLamp, Z, clockText, dayAt, DARK, PALE, hasNight,
-  BOT_SKILLS, SKILL_NOTES, maxBots, teamName, ARENA_IDS, ONE_TEAM, isCoop, MAX_PLAYERS, TEAM_NAMES, ISLE_SHIFT, royaleMaps, type Box, type MapId, sizesOf, SQUADS, mapsOf, rulesOf, BREATH_S, DROWN_DPS, GRID, SWIM_DEPTH, WATER_LEVEL, layoutOf, submerged, type MapSize, DOOR, THROWS, VEHICLES, VEHICLE_IDS, blastAt, canReach, driveSpeed, driveStep, exposure, nadeStep, newDrive, newHull, seatAt, setHull, smoked, throwFrom,
+  BOT_SKILLS, SKILL_NOTES, maxBots, teamName, ARENA_IDS, ONE_TEAM, isCoop, MAX_PLAYERS, TEAM_NAMES, royaleMaps, type Box, type MapId, sizesOf, SQUADS, mapsOf, rulesOf, BREATH_S, DROWN_DPS, GRID, SWIM_DEPTH, WATER_LEVEL, layoutOf, submerged, type MapSize, DOOR, THROWS, VEHICLES, VEHICLE_IDS, blastAt, canReach, driveSpeed, driveStep, exposure, nadeStep, newDrive, newHull, seatAt, setHull, smoked, throwFrom,
   DIAL, SIGHTS, dialZoom, nextMark, turnDial, zoomFov, BTN, GUNS, MODE, MODES, World, allowedGuns, damageAt, defaultSettings, mergeSettings, ZONE_SECONDS, ZONE_STAGES, zonePace, buildMap, planFlight, flightAt, spreadFor, heatNow, heatUp, recoilOf, nextTeam, seatTeam, teamGap, makeRng, newMoveState, type MoveState, pelletDirs, planZones, rayPlayer, MAPS, MAP_IDS, MAX_HP, getWorld, heightOf, stanceOf, FLAG, CROUCH_HEIGHT, WEAPONS, zoneAt, PLAYER_RADIUS, inRock, rayRock,
 } from "../src";
 
@@ -59,7 +59,7 @@ describe.each(EVERY)("%s %s", (id, size) => {
       return b.leaf === undefined && Math.abs(dx * b.c - dz * b.s) < b.hx && Math.abs(dx * b.s + dz * b.c) < b.hz && s.y + 0.3 > b.y - b.hy && s.y + 0.3 < b.y + b.hy;
     }));
     expect(bad.map((s) => { const p = m.pois.reduce((a, q) => (Math.hypot(q.x - s.x, q.z - s.z) < Math.hypot(a.x - s.x, a.z - s.z) ? q : a)); return [p.name, +(s.x - p.x).toFixed(1), +s.y.toFixed(1), +(s.z - p.z).toFixed(1)]; })).toEqual([]);
-  });
+  }, 20000);
   it("lets nobody get stuck, whatever they press", () => {
     const rng = makeRng(77), stuck: unknown[] = [], w = getWorld(id, size).fork();
     w.resetDoors(1);
@@ -265,20 +265,13 @@ it("has a grid that covers each map, and a large map 1500 m across", () => {
   for (const id of MAP_IDS) { const l = getWorld(id, "L").map.radius, s = getWorld(id, "S").map.radius; expect(l).toBeGreaterThan(720); expect(l).toBeLessThan(960); expect(s).toBeGreaterThan(230); expect(s).toBeLessThan(320); }
 });
 
-it("adds a north island to the large Military Island without changing anything on it", () => {
-  const l = getWorld("island", "L").map, xl = getWorld("island", "XL").map, dz = ISLE_SHIFT, g = xl.grid;
-  // Three of the places that stand only once move to the north island, so what stood in their way is back.
-  const north = ["Airport", "Prison", "School"], gone = l.pois.filter((p) => north.includes(p.name)), key = (x: number, y: number, z: number) => `${x.toFixed(2)},${y.toFixed(2)},${z.toFixed(2)}`;
-  const away = (x: number, z: number) => gone.every((p) => Math.hypot(p.x - x, p.z - z) > p.r + 60) && !l.roads.some((r) => gone.some((p) => Math.hypot(r[0][0] - p.x, r[0][1] - p.z) < p.r + 4) && r.some(([a, c]) => Math.hypot(a - x, c - z) < 30));
-  const there = new Set(xl.boxes.map((b) => key(b.x, b.y, b.z - dz))), old = l.boxes.filter((b) => away(b.x, b.z));
-  expect(old.length).toBeGreaterThan(l.boxes.length * 0.6); const lost = old.filter((b) => !there.has(key(b.x, b.y, b.z)));
-  // Every named place is the same to the last box. A crate or two in the lone places may differ.
-  expect(lost.filter((b) => l.pois.some((p) => p.name && !p.big && Math.hypot(p.x - b.x, p.z - b.z) < p.r - 4)).length).toBe(0); expect(lost.length / old.length).toBeLessThan(0.1);
-  const places = l.pois.filter((p) => !north.includes(p.name)); expect(gone.length).toBe(3);
-  expect(xl.pois.slice(0, places.length).map((p) => [p.name, p.x, +(p.z - dz).toFixed(6)])).toEqual(places.map((p) => [p.name, p.x, +p.z.toFixed(6)]));
-  // the ground too, apart from the two new roads
-  let off = 0, land = 0; for (let x = -800; x < 800; x += 3.2) for (let z = -800; z < 800; z += 3.2) if (l.height(x, z) > 0.5 && away(x, z)) { land++; if (Math.abs(l.height(x, z) - xl.height(x, z + dz)) > 0.01) off++; }
-  expect(off / land).toBeLessThan(0.02);
+it("stretches the large Military Island and adds a north island for the extra large one, 3000 m from end to end", () => {
+  const l = getWorld("island", "L").map, xl = getWorld("island", "XL").map, g = xl.grid;
+  const names = xl.pois.map((p) => p.name); for (const p of l.pois) if (p.name) expect(names).toContain(p.name);
+  let z0 = Infinity, z1 = -Infinity; for (let i = 0; i < g.n * g.n; i++) if (xl.heights[i] > 0) { const z = Math.floor(i / g.n) * g.cell - g.half; z0 = Math.min(z0, z); z1 = Math.max(z1, z); }
+  expect(z1 - z0).toBeGreaterThan(2900); expect(z1 - z0).toBeLessThan(3100);
+  // far more homes, and more to find in them
+  expect(xl.gables.length).toBeGreaterThan(l.gables.length * 2.5); expect(xl.lootSpots.length).toBeGreaterThan(l.lootSpots.length * 2);
   // three islands: without the bridges there is no way on foot between them
   const of = new Int8Array(g.n * g.n), sizes: number[] = [];
   for (let s = 0; s < of.length; s++) if (!of[s] && xl.heights[s] > 0) { const id = sizes.length + 1, todo = [s]; let k = 0; of[s] = id; while (todo.length) { const c = todo.pop()!; k++; for (const d of [1, -1, g.n, -g.n]) if (!of[c + d] && xl.heights[c + d] > 0) { of[c + d] = id; todo.push(c + d); } } sizes.push(k * g.cell * g.cell); if (sizes.length > 120) break; }

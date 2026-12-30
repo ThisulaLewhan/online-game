@@ -44,7 +44,7 @@ export function strew(w: World, rng: Rng, s: Spot): Spot {
   return s;
 }
 /** Hidden finds in a full royale match, and how far apart they are at least. */
-const HIDDEN: Record<MapSize, number> = { S: 8, L: 16, XL: 24, A: 0 };
+const HIDDEN: Record<MapSize, number> = { S: 8, L: 16, XL: 40, A: 0 };
 /**
  * Places people walk past: patches of tall grass, the roofs that ladders lead to, and the tightest corners indoors. Worked out from
  * the map itself and different every match. Everybody can get to them, but nothing shows them from afar.
@@ -72,7 +72,7 @@ export function hideaways(w: World, rng: Rng, n: number): Spot[] {
 }
 
 /** Finds laid out in a full royale match; guns bring ammunition on top. */
-const ROLLS: Record<MapSize, number> = { S: 270, L: 520, XL: 760, A: 0 };
+const ROLLS: Record<MapSize, number> = { S: 270, L: 520, XL: 2300, A: 0 };
 export function scatterLoot(state: RoomState, world: World, rng: Rng, fill: number, guns: GunId[], horde = false, night = false) {
   // Those who have zombies to fight as well find twice the ammunition, and more of it.
   const much = horde ? 2 : 1;
@@ -114,7 +114,7 @@ export function scatterLoot(state: RoomState, world: World, rng: Rng, fill: numb
 }
 
 /** Stones to throw: one here and there in woods and fields, and a few together at the foot of larger rocks. Never in a house or on a road. */
-const STONES: Record<MapSize, [alone: number, piles: number]> = { S: [50, 14], L: [130, 40], XL: [200, 60], A: [0, 0] };
+const STONES: Record<MapSize, [alone: number, piles: number]> = { S: [50, 14], L: [130, 40], XL: [320, 100], A: [0, 0] };
 export function strewStones(state: RoomState, w: World, rng: Rng) {
   const m = w.map, [alone, piles] = STONES[m.size], got: { x: number; z: number }[] = [];
   const put = (x: number, z: number, n: number, gap: number) => {

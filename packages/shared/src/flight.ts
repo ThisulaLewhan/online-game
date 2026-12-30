@@ -11,7 +11,7 @@ export interface Flight {
 export function planFlight(rng: Rng, radius: number, from: number, scale = 1): Flight {
   const a = rng.next() * Math.PI * 2, off = (rng.next() * 2 - 1) * radius * 0.3, half = Math.sqrt(radius * radius - off * off);
   const dx = Math.cos(a), dz = Math.sin(a), at = (d: number) => [dx * d - dz * off, dz * d + dx * off];
-  const [ax, az] = at(-half * 0.97), [bx, bz] = at(half * 0.8), speed = radius > 900 ? 46 : radius > 600 ? 38 : 24;
+  const [ax, az] = at(-half * 0.97), [bx, bz] = at(half * 0.8), speed = radius > 1300 ? 62 : radius > 900 ? 46 : radius > 600 ? 38 : 24;
   return { ax, az, bx, bz, y: radius > 600 ? 345 : 230, from, ms: ((half * 1.77) / speed) * 1000 * scale };
 }
 

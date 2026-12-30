@@ -521,6 +521,19 @@ export function town(b: Builder, mats: [MatId, number][] = [["plaster", 0xe9ddc6
   b.lowWall(-4, -9, 6, 0.1); b.lowWall(10, 1, 5, 1.6); b.tree(-2, -4, 1, 1.05); b.tree(5, 14, 1, 0.95); b.bush(-12, -2); b.bush(13, 5); b.tall(-27, 0, 3.5); b.tall(27, 4, 3.5);
   b.park(-5, 7, 0.4); b.park(12, -20, 1.7); b.loot(3, 0, -4); b.loot(-10, 0, 8);
 }
+/** Half the width of a small village, fences and all. */
+export const CLUSTER = 31;
+/** A few homes close together: around a green with a well, or in two rows along a lane. The way in comes from local -z. */
+export function cluster(b: Builder, kind: number) {
+  const r = b.rng, at: [number, number, number][] = [];
+  if (kind % 2) { for (const s of [-1, 1]) for (const z of [-19, -4, 11]) at.push([s * (11.5 + r.range(0, 1.5)), z + r.range(-0.8, 0.8) + (s > 0 ? 3 : 0), (s * Math.PI) / 2 + r.range(-0.06, 0.06)]); }
+  else for (let i = 0; i < 6; i++) { const a = ((i + 0.5) / 7 + 1 / 14) * TAU, d = 19 + r.range(-0.6, 1); at.push([-Math.sin(a) * d, -Math.cos(a) * d, a + Math.PI + r.range(-0.1, 0.1)]); }
+  const shopAt = r.int(at.length), tallAt = (shopAt + 1 + r.int(at.length - 1)) % at.length;
+  at.forEach(([x, z, yaw], i) => { const q = b.at(x, z, yaw); if (i === shopAt && kind % 3 === 0) shop(q, r.pick([0xa8483a, 0x3f6478, 0x6b7f52])); else if (i === tallAt) block(q, "plaster", r.pick(PLASTERS)); else house(q, r.range(8.6, 9.5), r.range(6.6, 7.1)); });
+  if (kind % 2) { well(b, 0, 23); lamp(b, 4.6, -12); lamp(b, -4.6, 5); crates(b.at(-5, 20)); car(b, 4.4, -4.5, 0.1, r.pick([0x7d3b32, 0x3d5566, 0x8a8474])); b.tree(-11, 26, 1, 1); b.tree(9, 26, 1, 0.9); b.park(-3.6, -14, 0); }
+  else { well(b, 0, 3); lamp(b, 5, -6); lamp(b, -6, 6); car(b, 6.5, 2, r.range(0, 3), r.pick([0x7d3b32, 0x3d5566, 0x8a8474])); crates(b.at(-6.5, -2, 0.4)); b.tree(3, 9, 1, 1.05); b.lowWall(-4, 9, 4, 0.3, "brick"); b.park(3.6, -9, 0); }
+  barrel(b, kind % 2 ? 5 : -3, kind % 2 ? 17 : -6);
+}
 /** Tents, a hide and stores around a fire pit. */
 export function camp(b: Builder) {
   tent(b.at(-12, -9, 0.4)); tent(b.at(2, -15, -0.1)); tent(b.at(14, -5, -1.2)); hide(b.at(-16, 9, 2.4)); hide(b.at(15, 13, -2.4)); bunker(b.at(0, 16, Math.PI));

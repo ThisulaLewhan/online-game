@@ -51,7 +51,7 @@ export const PRONE_HEIGHT = 0.7;
 export const STEP_HEIGHT = 0.45;
 
 /** Ground of each map size: metres from edge to edge, and height samples along it. */
-export const GRID = { S: { span: 600, n: 241 }, L: { span: 1600, n: 501 }, XL: { span: 2240, n: 701 }, A: { span: 320, n: 161 } } as const;
+export const GRID = { S: { span: 600, n: 241 }, L: { span: 1600, n: 501 }, XL: { span: 3200, n: 1001 }, A: { span: 320, n: 161 } } as const;
 export const WATER_LEVEL = 0;
 /** A swimmer's feet hang this far below the surface. Shallower water is waded through. */
 export const SWIM_FLOAT = 1.45;

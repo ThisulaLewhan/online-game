@@ -55,7 +55,7 @@ export function joinIsle(south: GameMap, north: GameMap, atS: Pt, atN: Pt, lay: 
     return best;
   };
   const ways: Way[] = [], N0 = atN[1], S0 = atS[1] - 250;
-  for (let x = -700; x <= 700; x += 8) {
+  for (let x = -1000; x <= 1000; x += 8) {
     let z = N0, shoreN: number | null = null;
     // The last land of the north and the first of the south along this line.
     for (; z < S0; z += 2) { const wet = map.height(x, z) < 0; if (wet && shoreN === null) shoreN = z; if (!wet && shoreN !== null) { if (z - shoreN > 45) break; shoreN = null; } }
@@ -67,7 +67,7 @@ export function joinIsle(south: GameMap, north: GameMap, atS: Pt, atN: Pt, lay: 
   }
   ways.sort((p, q) => p.cost - q.cost);
   let pair: Way[] = ways.slice(0, 1), least = Infinity;
-  for (const p of ways) for (const q of ways) { const c = p.cost + q.cost; if (q.x - p.x > 380 && c < least) { least = c; pair = [p, q]; } }
+  for (const p of ways) for (const q of ways) { const c = p.cost + q.cost; if (q.x - p.x > 560 && c < least) { least = c; pair = [p, q]; } }
 
   const around = (x: number, z: number, R: number, f: (k: number, d: number, x: number, z: number) => void) => {
     for (let iz = Math.ceil((z - R + half) / cell); iz <= (z + R + half) / cell; iz++) for (let ix = Math.ceil((x - R + half) / cell); ix <= (x + R + half) / cell; ix++) { const px = ix * cell - half, pz = iz * cell - half, d = Math.hypot(px - x, pz - z); if (d <= R) f(iz * n + ix, d, px, pz); }

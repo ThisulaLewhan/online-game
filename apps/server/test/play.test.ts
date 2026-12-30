@@ -601,7 +601,7 @@ it.concurrent("counts the zombies everybody killed on the results", async () => 
 
 it.concurrent("vehicles wait somewhere else every match, always beside a road and well apart", async () => {
   for (const [id, size] of royaleMaps()) {
-    const w = getWorld(id, size), n = { S: 8, L: 18, XL: 28 }[size as "S" | "L" | "XL"], runs = [1, 2, 3].map((seed) => { const st = new RoomState(), g = new Garage(st, w.fork()); g.scatter(makeRng(seed), n); return [...g.all.values()].map((v) => [v.drive.x, v.drive.z]); });
+    const w = getWorld(id, size), n = { S: 8, L: 18, XL: 44 }[size as "S" | "L" | "XL"], runs = [1, 2, 3].map((seed) => { const st = new RoomState(), g = new Garage(st, w.fork()); g.scatter(makeRng(seed), n); return [...g.all.values()].map((v) => [v.drive.x, v.drive.z]); });
     const near = (x: number, z: number) => { for (let a = 0; a < 6.28; a += 0.4) for (const d of [0, 4, 8, 10]) if (sampleGrid(w.map.grid, w.map.road, x + Math.cos(a) * d, z + Math.sin(a) * d) > 0.03) return true; return false; };
     for (const r of runs) { expect(r.length, `${id} ${size}`).toBe(n); expect(r.every(([x, z]) => near(x, z)), `${id} ${size}`).toBe(true); }
     const same = runs[0].filter(([x, z]) => runs[1].some(([a, c]) => Math.hypot(a - x, c - z) < 5)).length; expect(same / n, `${id} ${size}`).toBeLessThan(size === "S" ? 0.8 : 0.5);

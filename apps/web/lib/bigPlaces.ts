@@ -5,7 +5,7 @@
 export const BIG_PLACES: Record<string, [string, number, number, number][]> = {
   "island-S": [["Prison", 3, 101, 57], ["School", 180, 70, 53]],
   "island-L": [["Military Base", 445, -470, 65], ["Nuclear Plant", 546, 375, 73], ["Shipyard", 319, -592, 62], ["Container Yard", -552, -298, 61], ["City", -144, 567, 66], ["Airport", 262, -50, 80], ["Prison", 398, -277, 57], ["School", 357, 375, 53]],
-  "island-XL": [["Military Base", 445, -159, 65], ["Nuclear Plant", 546, 686, 73], ["Shipyard", 319, -282, 62], ["Container Yard", -552, 13, 61], ["City", -144, 878, 66], ["Airport", 402, -798, 80], ["Prison", 569, -666, 57], ["School", -641, -536, 53]],
+  "island-XL": [["Military Base", 597, -132, 65], ["Nuclear Plant", 877, 1088, 73], ["Shipyard", -436, 1383, 62], ["Container Yard", 428, -304, 61], ["City", 556, 1050, 66], ["Airport", 962, -462, 80], ["Prison", 824, -909, 57], ["School", -714, -470, 53]],
   "valley-S": [["Prison", 91, -142, 57]],
   "valley-L": [["Military Base", -431, -443, 65], ["Nuclear Plant", 32, -419, 73], ["Shipyard", 122, -580, 62], ["Container Yard", -191, -626, 61], ["City", -54, 393, 66], ["Airport", 400, -490, 80], ["Prison", 584, 124, 57], ["School", -178, 507, 53]],
   "desert-S": [["Prison", 33, 141, 57], ["School", -90, -163, 53]],

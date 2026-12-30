@@ -4,7 +4,7 @@ import { GRID } from "./constants";
 import { Builder, sampleGrid, type GameMap, type Grid, type TreeKind } from "./map";
 import { joinIsle } from "./isle";
 import { LANDMARKS, type LandmarkId } from "./landmarks";
-import { ISLE_SHIFT, MAPS, isleLayout, layoutOf, mapKey, type Isle, type Layout, type ArenaId, type MapId, type MapSize, type RoyaleId } from "./maps";
+import { ISLE_SHIFT, MAPS, grandLayout, isleLayout, layoutOf, mapKey, type Isle, type Layout, type ArenaId, type MapId, type MapSize, type RoyaleId } from "./maps";
 import { World, rayBox } from "./physics";
 import { buildSite, siteAt, sitePit, siteRadius, type SiteKind } from "./sites";
 import { fbm, lerp, makeRng, noise2, smoothstep, type Rng } from "./rng";
@@ -342,7 +342,7 @@ const NORTH: Recipe = {
     h += bump(x, z, -470, 40, 15, 130) + bump(x, z, -130, -210, 12, 110) + bump(x, z, 330, -40, 11, 100) + bump(x, z, 500, 170, 14, 110) + bump(x, z, 60, 90, 6, 90) + bump(x, z, -400, 430, 9, 90);
     return Math.max(h, 2.2 + noise2(x * 0.011, z * 0.011, seed + 9) * 0.6);
   },
-  builds: [desert.builds[3], B.hamlet, (b) => B.town(b, [["plaster", 0xe9ddc6], ["brick", 0xe0cfc4]]), desert.builds[1], B.farm, B.village, B.garrison],
+  builds: [desert.builds[3], B.hamlet, (b) => B.town(b, [["plaster", 0xe9ddc6], ["brick", 0xe0cfc4]]), desert.builds[1], B.farm, B.village, B.garrison, B.village, (b) => B.town(b)],
 };
 export const RECIPES: Record<RoyaleId, Recipe> = { island, valley, desert, urban, mountain };
 
@@ -371,15 +371,15 @@ export function* buildSteps(id: MapId, size: MapSize = "L"): Generator<number, G
   for (const b of map.boxes) if (b.weak) { if (!ids.has(b.weak)) ids.set(b.weak, ids.size + 1); b.weak = ids.get(b.weak); }
   return map;
 }
-/** The large map and its new island, each built as if it were alone, then laid side by side and joined by two bridges. */
+/** The two halves of the large map, stretched, and its new island, each built as if it were alone, then laid side by side and joined by two bridges. */
 function* grandSteps(id: RoyaleId, isle: Isle): Generator<number, GameMap> {
   const slow = function* (steps: Generator<number, GameMap>, from: number, to: number): Generator<number, GameMap> { for (;;) { const s = steps.next(); if (s.done) return s.value; yield lerp(from, to, s.value); } };
-  const south = yield* slow(royaleSteps(id, "L", undefined, ["base", "nuclear", "shipyard", "containers", "city"]), 0, 0.62);
-  const north = yield* slow(royaleSteps(id, "L", { lands: ["airport", "prison", "school"], lay: isleLayout(id, isle), recipe: NORTH, seed: isle.seed, grid: { span: 1920, n: 601 }, more: 2.4, posts: 2, stops: 22, sites: 32, spots: 330 }), 0.62, 0.94);
+  const south = yield* slow(royaleSteps(id, "L", { lands: ["base", "nuclear", "shipyard", "containers", "city"], lay: grandLayout(id), recipe: RECIPES[id], seed: MAPS[id].seed, grid: { span: 2560, n: 801 }, more: 8, posts: 4, stops: 70, sites: 96, spots: 1400, villages: 24 }), 0, 0.56);
+  const north = yield* slow(royaleSteps(id, "L", { lands: ["airport", "prison", "school"], lay: isleLayout(id, isle), recipe: NORTH, seed: isle.seed, grid: { span: 2560, n: 801 }, more: 5.4, posts: 2, stops: 40, sites: 62, spots: 1000, villages: 19 }), 0.56, 0.94);
   return joinIsle(south, north, [0, ISLE_SHIFT], [isle.at[0], isle.at[1] + ISLE_SHIFT], layoutOf(id, "XL"));
 }
 /** A piece of land that is not one of the maps of the list: where and what it is, and how much stands on it. */
-interface Part { lands: LandmarkId[]; lay: Layout; recipe: Recipe; seed: number; grid: { span: number; n: number }; more: number; posts: number; stops: number; sites: number; spots: number }
+interface Part { lands: LandmarkId[]; lay: Layout; recipe: Recipe; seed: number; grid: { span: number; n: number }; more: number; posts: number; stops: number; sites: number; spots: number; /** small villages in the open country */ villages: number }
 function* royaleSteps(id: RoyaleId, size: "S" | "L", part?: Part, lands: LandmarkId[] = part?.lands ?? (size === "L" ? ["base", "nuclear", "shipyard", "containers", "city", "airport", "prison", "school"] : ["prison", "school", "containers", "base"])): Generator<number, GameMap> {
   const lay = part?.lay ?? layoutOf(id, size), base = part?.recipe ?? RECIPES[id], { radius, scale, lift } = lay, seed = part?.seed ?? MAPS[id].seed, big = size === "L", town = id === "urban";
   const { span, n: N } = part?.grid ?? GRID[size], grid: Grid = { span, half: span / 2, n: N, cell: span / (N - 1) }, { half, cell: CELL } = grid;
@@ -597,13 +597,31 @@ function* royaleSteps(id: RoyaleId, size: "S" | "L", part?: Part, lands: Landmar
       if (drop <= 7 && Math.min(...hs) >= rec.minY) sites.push({ kind: "cave", x, z, r, yaw: pick.range(0, Math.PI * 2), drop });
     }
   }
+  // Small villages, each at the end of a short lane from the nearest road. They go where nothing stands yet and have random numbers of
+  // their own, so everything else stays where it was.
+  const villages: { x: number; z: number; yaw: number; drop: number }[] = [], settle = makeRng(seed + 401), R = B.CLUSTER;
+  if (part?.villages) {
+    const lanes = ways.map((w) => w.pts);
+    for (let i = 0; i < 9000 && villages.length < part.villages; i++) {
+      const a = settle.next() * Math.PI * 2, d = Math.sqrt(settle.next()) * (radius - R - 16), x = Math.cos(a) * d, z = Math.sin(a) * d, y = wildAt(x, z);
+      if (shore(x, z) < R + 14 || y < rec.padMin || y > (rec.treeLine ?? 1e9) || claimed(x, z, R + 14)) continue;
+      if (stops.some((p) => Math.hypot(p.x - x, p.z - z) < R + 24) || sites.some((p) => Math.hypot(p.x - x, p.z - z) < R + p.r + 10) || bigs.some((q) => off(q, x, z) < R + 26) || villages.some((p) => Math.hypot(p.x - x, p.z - z) < (i < 5000 ? 170 : 110))) continue;
+      let near: [number, number] | null = null, least = Infinity; for (const l of lanes) for (const p of l) { const e = Math.hypot(p[0] - x, p[1] - z); if (e < least) { least = e; near = p; } }
+      if (!near || least < R + 10 || least > R + 110) continue;
+      const drop = Math.max(...Array.from({ length: 12 }, (_, k) => Math.abs(wildAt(x + Math.cos(k * 0.524) * R, z + Math.sin(k * 0.524) * R) - y))); if (drop > (i < 5000 ? 5 : 7)) continue;
+      const dx = (near[0] - x) / least, dz = (near[1] - z) / least, n = Math.ceil((least - 12) / 2), pts = Array.from({ length: n + 1 }, (_, k): [number, number] => { const l = lerp(12, least, k / n); return [x + dx * l, z + dz * l]; });
+      if (pts.some(([px, pz]) => shore(px, pz) < 10 || stops.some((p) => Math.hypot(p.x - px, p.z - pz) < 22) || sites.some((p) => Math.hypot(p.x - px, p.z - pz) < p.r + 9) || bigs.some((q) => off(q, px, pz) < 10)) || Math.abs(wildAt(near[0], near[1]) - y) / Math.max(1, least - R) > 0.2) continue;
+      villages.push({ x, z, yaw: Math.atan2(-dx, -dz), drop }); ways.push({ pair: [-1, -1], pts, over: [], spur: true });
+    }
+  }
   for (const s of stops) pois.push({ name: "", x: s.x, z: s.z, r: s.edge ? 15 : 11, blend: s.edge ? 14 : 9 });
   for (const s of sites) pois.push({ name: "", x: s.x, z: s.z, r: s.r, blend: Math.max(8, s.drop * 2.6) });
   for (const q of bigs) { const { name } = LANDMARKS[q.id]; pois.push({ name, x: q.x, z: q.z, r: q.r, blend: q.blend }); map.pois.push({ name, x: q.x, z: q.z, r: q.r, big: true }); }
+  for (const v of villages) pois.push({ name: "", x: v.x, z: v.z, r: R, blend: Math.max(12, v.drop * 2.6) });
 
   // 1. level the ground under each location
   const padY = pois.map((p) => Math.max(rec.padMin, wildAt(p.x, p.z)));
-  const first = pois.length - bigs.length;
+  const first = pois.length - bigs.length - villages.length;
   pois.forEach((p, k) => around(p.x, p.z, p.r + p.blend, (i, away, x, z) => {
     // The big ones are level right up to their fences, not in a circle.
     const w = dry(x, z), q = bigs[k - first], d = q ? p.r + off(q, x, z) - (off(q, x, z) ? 0 : p.r * 0.3) : away;
@@ -705,6 +723,7 @@ function* royaleSteps(id: RoyaleId, size: "S" | "L", part?: Part, lands: Landmar
     const from = map.lootSpots.length; LANDMARKS[q.id].build(new Builder(map, makeRng(seed + 300 + i), q.x, padY[named.length + stops.length + sites.length + i], q.z, q.yaw));
     for (let k = from; k < map.lootSpots.length; k++) map.lootSpots[k].rich = true;
   });
+  villages.forEach((v, i) => B.cluster(new Builder(map, makeRng(seed + 500 + i), v.x, padY[named.length + stops.length + sites.length + bigs.length + i], v.z, v.yaw), i));
   // What would stand where a big place is now goes to a map nobody sees, so the rest of the city stays as it was.
   const lost = new Builder({ ...map, boxes: [], cyls: [], gables: [], props: [], trees: [], rocks: [], bushes: [], tall: [], lootSpots: [], doors: [], ladders: [], parks: [], sites: [] } as GameMap, rng, 0, rec.padMin, 0, 0);
   rec.extra?.(new Builder(map, rng, 0, rec.padMin, 0, 0), rng, lay, (x, z) => (!big && bigs.some((q) => Math.max(Math.abs(q.x - x), Math.abs(q.z - z)) < 1.5 * BLOCK - 7) ? lost : null));

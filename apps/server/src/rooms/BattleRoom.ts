@@ -977,7 +977,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     this.litter = [];
     s.scores.clear(); for (let t = 0; t < mode.sides; t++) s.scores.push(0);
     s.endAt = s.duration && !mode.royale ? s.startAt + s.duration * 60000 * TIME_SCALE : 0;
-    if (mode.royale) { this.garage.scatter(rng, { S: 8, L: 18, XL: 28, A: 0 }[world.map.size]); scatterLoot(s, world, rng, mode.lootFill, this.guns, hasZombies(s as any), hasNight(s as any)); if (hasZombies(s as any)) strewStones(s, world, rng); }
+    if (mode.royale) { this.garage.scatter(rng, { S: 8, L: 18, XL: 44, A: 0 }[world.map.size]); scatterLoot(s, world, rng, mode.lootFill, this.guns, hasZombies(s as any), hasNight(s as any)); if (hasZombies(s as any)) strewStones(s, world, rng); }
     else {
       // The wall holds everybody in, so this only has to be larger than the map.
       this.arena = { x: 0, z: 0, r: world.map.radius + 20 }; s.loot.clear();
