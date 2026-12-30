@@ -102,6 +102,8 @@ export class World {
   private wishX = 0; private wishZ = 0;
   /** vehicles, as boxes that can move */
   movers: Box[] = [];
+  /** The movers that can be reached from where something is being moved right now. A large map has dozens, and looking at all of them for every question about the ground is slow. */
+  private close: Box[] | null = null; private readonly few: Box[] = [];
   /** a vehicle that rays and pushes ignore, for whoever sits in it */
   skip: Box | null = null;
   /** what the last ray ended on: an index into `boxes`, or one into `movers`. -1 for neither */
@@ -172,7 +174,7 @@ export class World {
   fork(): World {
     const w: World = Object.create(World.prototype);
     return Object.assign(w, this, {
-      stampB: new Int32Array(this.boxes.length), stampC: new Int32Array(this.cyls.length), stamp: 0, off: new Uint8Array(this.boxes.length).fill(1, this.leaf0), doors: new Uint8Array(this.map.doors.length), broken: new Set<number>(), news: [], movers: [], skip: null,
+      stampB: new Int32Array(this.boxes.length), stampC: new Int32Array(this.cyls.length), stamp: 0, off: new Uint8Array(this.boxes.length).fill(1, this.leaf0), doors: new Uint8Array(this.map.doors.length), broken: new Set<number>(), news: [], movers: [], close: null, few: [], skip: null,
     });
   }
   setDoor(i: number, state: number) { if (this.doors[i] === state || !(i in this.doors)) return; this.doors[i] = state; this.off[this.doorBox[i]] = state === DOOR.SHUT ? 0 : 1; this.off[this.leaf0 + i] = state !== DOOR.OPEN ? 1 : this.slack.has(i) ? 2 : 0; }
@@ -216,16 +218,26 @@ export class World {
   /** The j-th obstacle of a cell: what is built there, then every vehicle. */
   private item(list: Int32Array, j: number): Box | null {
     if (j < list.length) return this.off[list[j]] ? null : this.boxes[list[j]];
-    const m = this.movers[j - list.length];
+    const m = (this.close ?? this.movers)[j - list.length];
     return m === this.skip ? null : m;
   }
+
+  /** Until `wide` is called, only movers within `r` metres of here count for anything but rays. */
+  focus(x: number, z: number, r: number) {
+    const few = this.few; few.length = 0;
+    for (const b of this.movers) { const far = b.hx + b.hz + r; if (Math.abs(b.x - x) < far && Math.abs(b.z - z) < far) few.push(b); }
+    this.close = few;
+  }
+  wide() { this.close = null; }
+  /** Whether nothing is built or grows around here, so that the ground is all there is. */
+  bare(x: number, z: number) { const k = this.cell(x, z); return !this.boxCells[k].length && !this.cylCells[k].length && !(this.close ?? this.movers).length; }
 
   /** Highest surface at or below `maxY` under a small footprint. */
   groundAt(x: number, z: number, maxY: number, foot = 0.22) {
     let g = this.map.height(x, z);
     const k = this.cell(x, z);
     const list = this.boxCells[k];
-    for (let j = 0, n = list.length + this.movers.length; j < n; j++) {
+    for (let j = 0, n = list.length + (this.close ?? this.movers).length; j < n; j++) {
       const b = this.item(list, j); if (!b || b.leaf !== undefined) continue;
       const top = b.y + b.hy;
       if (top <= g || top > maxY) continue;
@@ -244,7 +256,7 @@ export class World {
   /** True when a box fills any part of a standing cylinder. */
   blocked(x: number, z: number, r: number, lo: number, hi: number) {
     const list = this.boxCells[this.cell(x, z)];
-    for (let j = 0, n = list.length + this.movers.length; j < n; j++) {
+    for (let j = 0, n = list.length + (this.close ?? this.movers).length; j < n; j++) {
       const b = this.item(list, j); if (!b) continue;
       if (b.y + b.hy <= lo || b.y - b.hy >= hi) continue;
       const dx = x - b.x, dz = z - b.z, ex = Math.max(0, Math.abs(dx * b.c - dz * b.s) - b.hx), ez = Math.max(0, Math.abs(dx * b.s + dz * b.c) - b.hz);
@@ -366,7 +378,7 @@ export class World {
       const k = this.cell(s.x, s.z);
       const lo = s.y + STEP_HEIGHT, hi = s.y + h;
       const list = this.boxCells[k];
-      for (let j = 0, n = list.length + this.movers.length; j < n; j++) {
+      for (let j = 0, n = list.length + (this.close ?? this.movers).length; j < n; j++) {
         const b = this.item(list, j); if (!b) continue;
         if (b.y + b.hy <= lo || b.y - b.hy >= hi) continue;
         const dx = s.x - b.x, dz = s.z - b.z;
@@ -438,7 +450,7 @@ export class World {
       }
     }
     for (const b of seen) if (!b.weak || !this.broken.has(b.weak)) box(b);
-    for (const b of this.movers) if (b !== this.skip) box(b);
+    for (const b of this.close ?? this.movers) if (b !== this.skip) box(b);
   }
   private slide(s: MoveState, nx: number, nz: number, push: number) {
     s.x += nx * push; s.z += nz * push;
@@ -448,7 +460,7 @@ export class World {
   private ceiling(x: number, z: number, from: number, to: number) {
     let c = Infinity;
     const list = this.boxCells[this.cell(x, z)];
-    for (let j = 0, n = list.length + this.movers.length; j < n; j++) {
+    for (let j = 0, n = list.length + (this.close ?? this.movers).length; j < n; j++) {
       const b = this.item(list, j); if (!b) continue;
       const bot = b.y - b.hy;
       if (bot < from - 0.05 || bot > to || bot >= c) continue;
@@ -460,6 +472,10 @@ export class World {
 
   /** Advances one fixed step. Must stay free of any client- or server-only state. */
   step(s: MoveState, buttons: number, yaw: number) {
+    this.focus(s.x, s.z, 8);
+    try { this.advance(s, buttons, yaw); } finally { this.wide(); }
+  }
+  private advance(s: MoveState, buttons: number, yaw: number) {
     const dt = STEP_DT;
     s.impact = 0;
     // Whoever sits in the plane goes where it goes.

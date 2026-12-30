@@ -7,6 +7,21 @@ import type { Combatant } from "./player";
 
 let nextId = 1;
 
+/** Metres along one side of a square of the lookup below. */
+const PATCH = 16;
+const patchOf = (x: number, z: number) => Math.floor(x / PATCH) * 4096 + Math.floor(z / PATCH);
+/** Which items lie in which square, for each room. A large map holds thousands of them, far too many to go through for everybody who looks for one. */
+const patches = new WeakMap<RoomState, Map<number, string[]>>();
+/** Calls `f` for the items in the squares that a circle touches. What has been taken since it was put down is forgotten on the way. */
+export function lootNear(state: RoomState, x: number, z: number, r: number, f: (l: LootState, id: string) => void) {
+  const all = patches.get(state); if (!all) return;
+  for (let px = Math.floor((x - r) / PATCH); px <= Math.floor((x + r) / PATCH); px++) for (let pz = Math.floor((z - r) / PATCH); pz <= Math.floor((z + r) / PATCH); pz++) {
+    const list = all.get(px * 4096 + pz); if (!list) continue;
+    // From the back, as `f` may take the item it is given.
+    for (let i = list.length - 1; i >= 0; i--) { const l = state.loot.get(list[i]); if (l) f(l, list[i]); else list.splice(i, 1); }
+  }
+}
+
 export function dropLoot(state: RoomState, world: World, kind: LootKind, n: number, x: number, y: number, z: number) {
   const l = new LootState();
   l.kind = kind; l.n = n; l.x = x; l.z = z;
@@ -14,6 +29,8 @@ export function dropLoot(state: RoomState, world: World, kind: LootKind, n: numb
   l.y = Math.max(world.groundAt(x, z, y + 0.7), WATER_LEVEL - 0.1);
   const id = String(nextId++);
   state.loot.set(id, l);
+  let all = patches.get(state); if (!all) patches.set(state, (all = new Map()));
+  const k = patchOf(x, z), list = all.get(k); if (list) list.push(id); else all.set(k, [id]);
   return id;
 }
 
@@ -78,7 +95,7 @@ export function scatterLoot(state: RoomState, world: World, rng: Rng, fill: numb
   const much = horde ? 2 : 1;
   const calibres = new Set(guns.map((g) => WEAPONS[g].ammo));
   const table = TABLE.filter(([k]) => !RARE.includes(k)).filter(([k]) => (isWeapon(k) ? guns.includes(k) : !isAmmo(k) || calibres.has(k)));
-  state.loot.clear();
+  state.loot.clear(); patches.delete(state);
   // Every item is in a building. Maps with fewer rooms put more in each, so all of them hold about the same.
   const spots = world.map.lootSpots, plain = spots.filter((s) => !s.rich).length, each = Math.min(2.2, Math.max(0.75, (ROLLS[world.map.size] * fill) / Math.max(1, plain)));
   // The places that stand only once hold more than any other.
@@ -220,7 +237,8 @@ export function wants(mode: string, p: Combatant, l: { kind: string; n: number }
 /** Picks up what lies at someone's feet and is worth having. Things they put down themselves and what an air drop brought (`crate`) stay there. */
 export function gather(state: RoomState, world: World, p: Combatant, crate?: Set<string>) {
   const m = p.move, out: PickedMsg[] = [];
-  for (const [id, l] of [...state.loot.entries()]) {
+  const by: [string, LootState][] = []; lootNear(state, m.x, m.z, AUTO_RANGE, (l, id) => by.push([id, l]));
+  for (const [id, l] of by.reverse()) {
     if (Math.abs(l.x - m.x) > AUTO_RANGE || Math.abs(l.z - m.z) > AUTO_RANGE || Math.hypot(l.x - m.x, l.z - m.z) > AUTO_RANGE || p.shun.has(id) || crate?.has(id) || !wants(state.mode, p, l, state.zombies) || !canReach(world, m, l)) continue;
     out.push(takeLoot(state, world, p, id));
   }

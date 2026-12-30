@@ -3,7 +3,7 @@ import {
   type FireMsg, type GameMode, type InputTuple, type Lamp, type MapId, type MapSize, type ThrowMsg, type UseMsg, type WeaponDef, type World,
 } from "@dropzone/shared";
 import type { RoomState } from "../schemas/state";
-import { wants as worth } from "../systems/loot";
+import { lootNear, wants as worth } from "../systems/loot";
 import type { Combatant } from "../systems/player";
 import type { Vehicle } from "../systems/vehicles";
 import type { Cloud, Zombie } from "../systems/zombies";
@@ -696,7 +696,7 @@ export class Crew {
     }
     // Where only med kits heal, a wounded bot looks for one nearby.
     if (c.state.hp < MAX_HP * 0.55 && !c.inv.medkits && s.mode === "sniper") {
-      let kit: Spot | null = null, near = 35; s.loot.forEach((l) => { if (l.kind === "medkit") { const d = this.far(c, l); if (d < near) { near = d; kit = l; } } });
+      let kit: Spot | null = null, near = 35; lootNear(s, c.move.x, c.move.z, near, (l) => { if (l.kind === "medkit") { const d = this.far(c, l); if (d < near) { near = d; kit = l; } } });
       if (kit) { this.goTo(m, kit, 0.5); return; }
     }
     if (this.pursue(c, m, now)) return;
@@ -837,7 +837,7 @@ export class Crew {
     const lead = people[0]?.move, strays = (q: Spot) => !!lead && Math.hypot(q.x - lead.x, q.z - lead.z) > (armed ? 20 : 38);
     if (now >= m.scan) {
       m.scan = now + 500; let id = "", near = NOTICE, at: Spot | null = null;
-      s.loot.forEach((l, key) => {
+      lootNear(s, c.move.x, c.move.z, NOTICE, (l, key) => {
         if (Math.abs(l.x - c.move.x) > NOTICE || Math.abs(l.z - c.move.z) > NOTICE || m.ban.has(key) || c.shun.has(key) || this.room.crated.has(key) || theirs.some((o) => o.loot === key) || strays(l)) return;
         const d = this.far(c, l) * (isWeapon(l.kind) ? (big ? 0.8 : armed && WEAPONS[l.kind].cls === "pistol" ? 1.2 : 0.3) : isAmmo(l.kind) ? 0.6 : l.kind === "medkit" || l.kind.startsWith("vest") || l.kind.startsWith("helmet") ? 0.7 : 1.3);
         // What lies beside a person of the team is theirs. A first real gun close by is worth a step out of the next circle.

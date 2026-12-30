@@ -111,6 +111,10 @@ export class Nav {
   }
 
   private look(i: number) {
+    this.w.focus(this.x[i], this.z[i], 6);
+    try { this.explore(i); } finally { this.w.wide(); }
+  }
+  private explore(i: number) {
     const { w, next } = this, x0 = this.x[i], y0 = this.y[i], z0 = this.z[i];
     for (let k = 0; k < 8; k++) {
       const x = x0 + DX[k] * CELL, z = z0 + DZ[k] * CELL; let to = -1;
@@ -252,7 +256,9 @@ export class Far {
     for (let i = 0; i < n; i++) {
       if (i % 16 === 0 && (await pause())) return;
       if (Number.isNaN(y[i])) continue;
+      w.focus(x[i], z[i], 9);
       for (const k of [0, 2, 4, 5]) { const j = i + DX[k] + DZ[k] * side; if (j < n && j >= 0 && !Number.isNaN(y[j]) && this.walks(i, j)) { open[i] |= 1 << k; open[j] |= 1 << [1, 0, 3, 2, 7, 6, 5, 4][k]; } }
+      w.wide();
     }
     let most = 0, id = 0;
     for (let i = 0; i < n; i++) {
@@ -271,8 +277,8 @@ export class Far {
     if (wet[i] || wet[j]) return Math.max(y[i], y[j]) < 1.6;
     const l = Math.hypot(x[j] - x[i], z[j] - z[i]), n = Math.ceil(l / 0.5); let h = y[i];
     for (let k = 1; k <= n; k++) {
-      const px = x[i] + ((x[j] - x[i]) * k) / n, pz = z[i] + ((z[j] - z[i]) * k) / n, g = w.groundAt(px, pz, h + STEP_HEIGHT, 0.12);
-      if (Math.abs(g - h) > 0.55 || g <= DEEP || !w.clear(px, pz, WIDE, g + STEP_HEIGHT + 0.01, g + TALL)) return false;
+      const px = x[i] + ((x[j] - x[i]) * k) / n, pz = z[i] + ((z[j] - z[i]) * k) / n, bare = w.bare(px, pz), g = bare ? w.map.height(px, pz) : w.groundAt(px, pz, h + STEP_HEIGHT, 0.12);
+      if (Math.abs(g - h) > 0.55 || g <= DEEP || (!bare && !w.clear(px, pz, WIDE, g + STEP_HEIGHT + 0.01, g + TALL))) return false;
       h = g;
     }
     return Math.abs(h - y[j]) < 0.3;
