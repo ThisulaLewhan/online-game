@@ -440,6 +440,8 @@ export class Engine {
     this.sun.position.copy(this.sun.target.position).addScaledVector(SUN_DIR, 130);
   }
 
+  /** frames a second before the picture was made less sharp, and what they stay at when that is no help */
+  private before = 0; private limit = 0;
   private perf(dt: number, setDpr: (v: number) => void) {
     this.frames++; this.fpsAt += dt;
     if (this.fpsAt < 1) return;
@@ -449,7 +451,7 @@ export class Engine {
     // Every map gets a fresh chance: what was too slow on the last one, or while this one was being prepared, does not count.
     const key = this.built?.key ?? "", moment = `${key} ${net.phase}`;
     if (moment !== this.moment) {
-      if (!this.moment.startsWith(`${key} `)) { this.steady = false; this.best = 1; this.raised = false; if (this.scale !== 1) { this.scale = 1; setDpr(Math.min(this.q.dpr, window.devicePixelRatio)); } }
+      if (!this.moment.startsWith(`${key} `)) { this.steady = false; this.best = 1; this.raised = false; this.limit = 0; if (this.scale !== 1) { this.scale = 1; setDpr(Math.min(this.q.dpr, window.devicePixelRatio)); } }
       this.moment = moment; this.settling = 6; this.slow = 0;
     }
     if (this.settling > 0) { this.settling--; return; }
@@ -458,14 +460,20 @@ export class Engine {
     if (!cfg.adaptive) { if (this.scale !== 1) { this.scale = 1; setDpr(max); } return; }
     // Steps that are hardly seen are taken as soon as frames go missing, the others only for a machine that is well behind.
     const mild = !!this.post && !this.post.eased;
+    if (this.limit && this.fps > goal * 0.94) this.limit = this.slow = 0;
+    const limited = this.limit > 0 && this.fps > this.limit * 0.85;
     this.slow = this.fps < goal * (mild ? 0.9 : 0.75) ? this.slow + 1 : this.fps > goal * 0.94 ? this.slow - 0.25 : this.slow * 0.5;
     if (this.slow >= 2 && mild) { this.post!.ease(); this.slow = 0; }
     // A blurry picture is only worth it for a machine that is far behind.
-    else if (this.slow >= 2 && this.scale > (this.fps < goal * 0.55 ? 0.56 : 0.71)) {
+    else if (this.slow >= 2 && !limited && this.scale > (this.fps < goal * 0.55 ? 0.56 : 0.71)) {
+      if (this.scale > 0.99) this.before = this.fps;
       // Too much again right after going up: this is as sharp as it gets here, and going back and forth would show.
       if (this.raised) this.best = this.scale - 0.15;
       this.scale -= 0.15; this.raised = false; this.slow = 0; setDpr(max * this.scale);
     }
+    // As low as it goes and no faster for it: something else sets the pace, such as a battery saver or a window in the background.
+    // The picture is sharp again then, and stays so.
+    else if (this.slow >= 2 && !limited && this.scale < 0.99 && this.fps < this.before * 1.1) { this.limit = this.fps; this.best = this.scale = 1; this.raised = false; this.slow = 0; setDpr(max); }
     // A phone that is still behind, or has heated up, does better at an even 30 than an uneven 40.
     else if (this.slow >= 3 && isTouch()) { this.steady = true; this.slow = 0; }
     else if (this.slow <= -4 && this.scale < this.best - 0.01) { this.scale = Math.min(1, this.scale + 0.15); this.raised = true; this.slow = 0; setDpr(max * this.scale); }
