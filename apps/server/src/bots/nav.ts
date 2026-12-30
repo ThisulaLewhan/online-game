@@ -333,33 +333,45 @@ export class Far {
 /** A way that was asked for. `way` is there once `done` is set, and null when there is none. */
 export interface Ticket { done: boolean; way: Stop[] | null; legs: Leg[] | null; there: boolean }
 
+/** Whoever goes along with a person is served first. A way that nobody waits for any more is not looked for. */
+export interface Asks { first?: boolean; live?: (t: Ticket) => boolean }
+interface Wait { t: Ticket; run: () => Generator<void, void>; live?: Asks["live"] }
+
 /** Both nets of one map, and everybody who waits for a way on them. */
 export class Paths {
   readonly nav: Nav; readonly far: Far | null; ready = false;
-  private queue: { t: Ticket; run: () => Generator<void, void> }[] = []; private now: Generator<void, void> | null = null;
+  private queue: Wait[] = []; private first: Wait[] = []; private turn = 0; private now: Generator<void, void> | null = null; private live: Asks["live"];
+  /** how many wait for a way */
+  get waiting() { return this.queue.length + this.first.length; }
   constructor(world: World) { const arena = world.map.size === "A"; this.nav = new Nav(world, arena ? 2.2 : 4.4); this.far = arena ? null : new Far(world); }
   async build(stop: () => boolean) { await (this.far ?? this.nav).build(stop); this.ready = !stop(); }
 
   /** A way on foot, step by step. Over long distances it ends early. */
-  walk(a: Spot, b: Spot) {
+  walk(a: Spot, b: Spot, by: Asks = {}) {
     const t: Ticket = { done: false, way: null, legs: null, there: false }, from = { x: a.x, y: a.y, z: a.z }, nav = this.nav, most = this.far ? 3500 : 60000;
-    this.queue.push({ t, run: function* () { const r = yield* nav.way(from, b, most); t.way = r?.way ?? null; t.there = !!r?.there; t.done = true; } }); return t;
+    this.add(by, { t, run: function* () { const r = yield* nav.way(from, b, most); t.way = r?.way ?? null; t.there = !!r?.there; t.done = true; } }); return t;
   }
   /** The rough course across an island. */
-  travel(a: Spot, b: Spot, swims: boolean) {
+  travel(a: Spot, b: Spot, swims: boolean, by: Asks = {}) {
     const t: Ticket = { done: false, way: null, legs: null, there: false }, from = { x: a.x, y: a.y, z: a.z }, far = this.far!;
-    this.queue.push({ t, run: function* () { t.legs = yield* far.way(from, b, swims); t.there = !!t.legs; t.done = true; } }); return t;
+    this.add(by, { t, run: function* () { t.legs = yield* far.way(from, b, swims); t.there = !!t.legs; t.done = true; } }); return t;
   }
   /** The same for a vehicle. */
   drive(a: Spot, b: Spot) {
     const t: Ticket = { done: false, way: null, legs: null, there: false }, from = { x: a.x, y: a.y, z: a.z }, far = this.far!;
     this.queue.push({ t, run: function* () { t.legs = yield* far.road(from, b); t.there = !!t.legs; t.done = true; } }); return t;
   }
+  private add(by: Asks, w: Wait) { w.live = by.live; (by.first ? this.first : this.queue).push(w); }
   /** Searches for at most so many milliseconds. What is not done by then goes on in the next tick. */
   work(ms: number) {
     const end = performance.now() + ms;
     while (performance.now() < end) {
-      this.now ??= this.queue.shift()?.run() ?? null; if (!this.now) return;
+      if (!this.now) {
+        // Every fifth turn belongs to the others, so that they get on as well.
+        const w = (this.first.length && (this.turn % 5 || !this.queue.length) ? this.first : this.queue).shift(); if (!w) return;
+        if (w.live && !w.live(w.t)) continue;
+        this.turn++; this.now = w.run();
+      }
       if (this.now.next().done) this.now = null;
     }
   }

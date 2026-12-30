@@ -99,11 +99,17 @@ export class Manner {
   low = 0; still = 0; hid = 0; aim = 0;
   /** where they stood when they came to rest */
   x = 0; z = 0;
+  /** the way they came on foot, a step or two apart. It starts anew where nobody could simply walk after them. */
+  readonly trail: Spot[] = [];
   read(c: Combatant, w: World, ms: number) {
     const m = c.move, k = Math.min(1, ms / 1800), v = Math.hypot(m.vx, m.vz), to = (a: number, b: number) => a + (b - a) * k;
     this.low = to(this.low, m.stance > 0.5 ? 1 : 0); this.still = to(this.still, v < 0.5 ? 1 : 0);
     this.hid = to(this.hid, m.stance > 0.5 && w.hidden(m, m.stance) ? 1 : 0); this.aim = to(this.aim, c.buttons & BTN.AIM ? 1 : 0);
     if (Math.hypot(m.x - this.x, m.z - this.z) > 3) { this.x = m.x; this.z = m.z; }
+    const t = this.trail, l = t[t.length - 1]; if (c.state.ride || m.swim || m.climb) { t.length = 0; return; }
+    if (!m.grounded || (l && Math.hypot(m.x - l.x, m.z - l.z) < 1.3)) return;
+    if (l && (Math.hypot(m.x - l.x, m.z - l.z) > 4 || m.y - l.y > 1 || l.y - m.y > 2.2)) t.length = 0;
+    t.push({ x: m.x, y: m.y, z: m.z }); if (t.length > 260) t.splice(0, 60);
   }
   /** How much it looks like somebody who does not want to be noticed. */
   sly(c: Combatant, now: number) {

@@ -206,10 +206,13 @@ it("whoever waits for a better shot takes it before the target is close, and wit
 }, 60000);
 
 it("only bots with a long rifle keep watch from a place, and no bot of a team without people is an exception", async () => {
-  const { r, crew, start, run } = await room({ squad: 1, skill: 2 }, 50); start(); onFoot(r); let posts = 0, wrong = 0;
+  // In some matches hardly anybody finds a long rifle or lives long enough to use it.
+  let posts = 0, wrong = 0; for (let match = 0; match < 3 && posts < 20; match++) {
+  const { r, crew, start, run } = await room({ squad: 1, skill: 2 }, 50); start(); onFoot(r);
   await run(60); for (let i = 0; i < 60; i++) { await run(3); for (const c of r.robots) { const m = crew.minds.get(c); if (!c.state.alive || c.move.mode !== MODE.GROUND || !m?.post || !crew.at(c, m.post, 1.1)) continue; posts++; if (crew.long(c) < 0) wrong++; } }
+  r.onDispose?.(); }
   expect(posts).toBeGreaterThan(5); expect(wrong / posts).toBeLessThan(0.05);
-}, 60000);
+}, 90000);
 
 it("team mates lie down in the grass beside a person who does, stay down when they shoot, and get up again with them", async () => {
   const { r, me, crew, start, run, at } = await room({ squad: 4, skill: 1 }, 7); start(); await run(8); onFoot(r);
@@ -287,4 +290,41 @@ it("bots take a vehicle for a long way, bring a team mate along, and get out whe
   for (let i = 0; i < 95 && trips.some((t) => !t.done); i++) { await run(1, still); for (const t of trips) { const c = t.l[0]; if (c.state.ride && c.state.seat === 0) t.wheel = true; if (t.l[1]?.state.ride && t.l[1].state.seat > 0) t.beside = true; if (t.wheel && !c.state.ride && !t.done) { t.done = at(); t.left = Math.hypot(c.move.x - t.to.x, c.move.z - t.to.z); expect(c.state.alive).toBe(true); } } }
   // Trees and hills differ from match to match, and now and then one is wrecked on the way.
   const good = trips.filter((t) => t.left < 60); expect(trips.filter((t) => t.wheel).length).toBeGreaterThanOrEqual(trips.length - 1); expect(good.length).toBeGreaterThanOrEqual(trips.length / 2); expect(trips.some((t) => t.beside)).toBe(true);
+}, 60000);
+
+it("bots stay with a person of the team who walks on, however many others wait for a way", async () => {
+  const { r, me, run, start, crew } = await room({ squad: 4, size: "L", skill: 1 }, 15); const hurt = r.hurt.bind(r); r.hurt = (c: any, ...a: any[]) => (c.state.team === me.state.team ? 0 : hurt(c, ...a));
+  start(); await run(6); onFoot(r); crew.foes = () => []; const w = r.world, far = crew.paths.far, mates = r.robots.filter((c: any) => c.state.team === me.state.team); expect(mates).toHaveLength(3);
+  let legs: any[] = []; for (let i = 0; i < 200 && !legs.length; i++) {
+    const a = far.spot(0, 0, 400), b = a && far.spot(a.x, a.z, 300); if (!b || Math.hypot(a.x - b.x, a.z - b.z) < 190) continue;
+    const g = far.way(a, b, false); let s = g.next(); while (!s.done) s = g.next(); if (s.value && !s.value.some((l: any) => l.wet)) legs = s.value;
+  }
+  expect(legs.length).toBeGreaterThan(5); const P = { x: legs[0].x, y: legs[0].y, z: legs[0].z }, put = (c: any, q: any) => { c.state.tow = false; c.state.lead = ""; Object.assign(c.move, { x: q.x, y: q.y, z: q.z, vx: 0, vy: 0, vz: 0, mode: MODE.GROUND, grounded: true, climb: false, swim: false, down: false, stance: 0 }); };
+  // Two have a rifle. The third still looks for a gun, and may go a little further for it.
+  mates.forEach((c: any, i: number) => { put(c, far.spot(P.x, P.z, 8)); crew.minds.delete(c); c.inv.slots = i < 2 ? [{ w: "rifle", mag: 30 }, null] : [null, null]; c.inv.active = 0; c.inv.ammo[WEAPONS.rifle.ammo!] = i < 2 ? 90 : 0; });
+  let k = 1, n = 0, stood = 0; const sum = [0, 0, 0]; const last = new Map<any, any>();
+  for (let s = 0; s < 26; s++) {
+    // As on a big map with fifty of them: always a line of others with long ways to work out.
+    while (crew.paths.waiting < 25) crew.paths.travel(far.spot(0, 0, 500) ?? P, far.spot(0, 0, 500) ?? P, true);
+    await run(1, () => { const q = legs[k]; if (q) { const dx = q.x - P.x, dz = q.z - P.z, l = Math.hypot(dx, dz), v = 5 / 30; if (l < 0.5) k++; else { P.x += (dx / l) * v; P.z += (dz / l) * v; P.y = w.groundAt(P.x, P.z, Math.max(P.y, q.y) + 1, 0.12); } } put(me, P); Object.assign(r.state.zone, { x: 0, z: 0, nx: 0, nz: 0, r: 5000, nr: 5000, shrinking: false }); });
+    for (const c of mates) { const d = Math.hypot(c.move.x - P.x, c.move.z - P.z), o = last.get(c); n++; sum[mates.indexOf(c)] += d; if (o && d > 20 && Math.hypot(o.x - c.move.x, o.z - c.move.z) < 0.5) stood++; last.set(c, { x: c.move.x, z: c.move.z }); }
+  }
+  expect(Math.max(sum[0], sum[1]) / 26).toBeLessThan(27); expect(sum[2] / 26).toBeLessThan(48); expect(stood / n).toBeLessThan(0.1);
+}, 60000);
+
+it("whoever goes with a person gets their way first, and one that nobody waits for is left out", async () => {
+  const { crew } = await room({ squad: 4, size: "S" }, 3), p = crew.paths, a = p.far.spot(0, 0, 150), b = p.far.spot(0, 0, 150);
+  const late = Array.from({ length: 20 }, () => p.travel(a, b, true)), gone = p.travel(a, b, true, { first: true, live: () => false }), mine = p.travel(a, b, true, { first: true });
+  let left = 0; for (let i = 0; i < 5000 && !mine.done; i++) p.work(0.2); left = late.filter((t) => !t.done).length; expect(mine.done).toBe(true); expect(left).toBeGreaterThan(15);
+  while (p.waiting) p.work(5); p.work(50); expect(gone.done).toBe(false); expect(late.every((t) => t.done)).toBe(true);
+}, 30000);
+
+it("on a roof with a low wall around it a bot knows that it has left the ladder", async () => {
+  const { r, run, start, crew } = await room({ squad: 1, map: "island", size: "L" }, 20), w = r.world; start(); onFoot(r); for (let i = 0; i < 60 && !r.robots.every((q: any) => crew.minds.has(q)); i++) await run(1);
+  // The roof lies a good deal lower there than the top of the ladder.
+  const roofs = (w.map.ladders as any[]).map((l) => { const x = l.x - l.nx * 1.6, z = l.z - l.nz * 1.6; return { l, x, z, y: w.groundAt(x, z, l.y1 + 0.5, 0.12) }; }).filter((q) => q.y < q.l.y1 - 0.4 && q.y > q.l.y1 - 1.4).slice(0, 10), bots = r.robots.filter((c: any) => c.state.alive).slice(0, roofs.length); expect(roofs.length).toBeGreaterThan(3);
+  crew.foes = () => []; crew.roam = () => {}; let lost = 0, up = 0;
+  bots.forEach((c: any, i: number) => { const q = roofs[i], { l } = q, m = crew.minds.get(c); c.state.tow = false; c.state.hp = 250; Object.assign(c.move, { x: l.x + l.nx * 0.6, y: w.groundAt(l.x + l.nx * 0.6, l.z + l.nz * 0.6, l.y0 + 1.5, 0.12), z: l.z + l.nz * 0.6, vx: 0, vy: 0, vz: 0, mode: MODE.GROUND, grounded: true, climb: false, swim: false }); crew.halt(m); m.rung = { x: l.x, z: l.z, nx: l.nx, nz: l.nz, y0: l.y0, y1: l.y1, up: true }; m.rungAt = r.now; });
+  await run(12, () => bots.forEach((c: any, i: number) => { const { l } = roofs[i], out = (c.move.x - l.x) * l.nx + (c.move.z - l.z) * l.nz; if (crew.minds.get(c)?.rung && out < -2.5) lost++; }));
+  bots.forEach((c: any, i: number) => { if (c.move.y > roofs[i].y - 0.6 && !crew.minds.get(c)?.rung) up++; }); expect(lost).toBe(0); expect(up).toBeGreaterThanOrEqual(bots.length - 2);
 }, 60000);

@@ -110,6 +110,8 @@ class Mind {
   lampAt = 0;
   /** the vehicle it is on the way to, by when it has to be there, the drive it is on, and vehicles that were no use */
   car = ""; carBy = 0; trip: Trip | null = null; course: Ticket | null = null; duds = new Set<string>(); nextRide = 0; waitCar = 0;
+  /** following in somebody's steps: when it looks for them again, where it was then, and until when it rather finds its own way */
+  steps = false; stepAt = 0; stepX = 0; stepZ = 0; stepNot = 0;
   /** when it may change guns again in a fight */
   changed = 0;
   /** what it is after, and since when */
@@ -279,7 +281,7 @@ export class Crew {
     if (boss && armed && sly > 0.4) { m.sly = sly; m.mute = !this.alarm(c, m, boss, now); }
     if (m.clear && m.foe && !m.foe.dead && this.wit > 0.3 && this.rouses(c, m, m.foe as Combatant, now)) m.mute = true;
     this.shine(c, m, boss, now);
-    const flees = this.among(c, m, boss, now), fights = m.clear && !!m.foe && armed && !m.mute;
+    const flees = this.among(c, m, boss, now), fights = m.clear && !!m.foe && armed && !m.mute && !this.parts(c, m, boss, now);
     const down = fights ? undefined : this.mates(c).filter((q) => q.move.down && !q.state.help && this.far(c, q.move) < (royale ? 60 : 30)).sort((a, b) => this.far(c, a.move) - this.far(c, b.move))[0];
     if (c.busy) { this.halt(m); return; }
     if (flees) { this.route(c, m, now); return; }
@@ -289,7 +291,7 @@ export class Crew {
     if (fights && !m.foe!.dead && slot?.mag && !c.reloadUntil && this.room.state.mode !== "gungame") { const o = c.inv.slots[1 - c.inv.active], d = this.far(c, m.foe!.move); if (o?.mag && suits(WEAPONS[o.w], d) > suits(w, d) + 0.2 && d > 5 && now >= m.changed) { room.swap(c, 1 - c.inv.active); m.changed = now + 2500; } }
     if (fights) m.hold = this.bides(c, m, skill, now); else m.aimed = 0;
     if (!m.nade && !m.mute && now >= m.nextSmoke && c.inv.smokes) this.fog(c, m, world, down, now);
-    if (!fights && !m.sly && armed && m.by?.state.alive && now >= m.duckAt && now < m.pinned && this.shelter(c, m, now)) { /* out of the line of fire first */ }
+    if (!fights && !m.sly && armed && m.by?.state.alive && now >= m.duckAt && now < m.pinned && !(royale && boss && now - Math.max(c.hurtAt, m.duckAt) > 2500 && this.far(c, boss.move) > 30) && this.shelter(c, m, now)) { /* out of the line of fire first */ }
     else if (down) {
       m.nest = m.post = null;
       if (this.far(c, down.move) < 1.5) { this.halt(m); room.use(c, { k: "revive", id: down.state.id }); if (c.busy) return; }
@@ -374,7 +376,7 @@ export class Crew {
           let best: Spot | null = null, top = -Infinity;
           for (let i = 0; i < 8; i++) {
             const q = this.paths?.far?.spot(p.x + ax * 34, p.z + az * 34, 22); if (!q) break; if (Math.hypot(q.x - zone.x, q.z - zone.z) > zone.r - 6) continue;
-            let v = ((q.x - p.x) * ax + (q.z - p.z) * az) / 40; for (const o of loose) if (Math.hypot(o.x - q.x, o.z - q.z) < 16) v -= 0.3; if (v > top) { top = v; best = q; }
+            let v = ((q.x - p.x) * ax + (q.z - p.z) * az) / 40; for (const o of loose) if (Math.hypot(o.x - q.x, o.z - q.z) < 16) v -= 0.3; if (boss) v -= this.far(boss, q) / 60; if (v > top) { top = v; best = q; }
           }
           if (best) this.goTo(m, best, 2);
         }
@@ -388,7 +390,7 @@ export class Crew {
     // Nobody hears it if it goes softly. Who has to leave the zone cannot take that long.
     const late = this.room.mode().royale && this.hurry(c, now), left = !!boss && !boss.state.bot && this.far(c, boss.move) > 22;
     m.tread = near < 14 && !late && !left ? 2 : near < 34 && !(late && near > 18) ? 1 : 0;
-    if (m.prey && (m.prey.target || m.prey.s === Z.DEAD || now - m.preyAt > 9000 || this.far(c, m.prey) > 13)) { m.spared.add(m.prey); m.prey = null; }
+    if (m.prey && (late || left || m.prey.target || m.prey.s === Z.DEAD || now - m.preyAt > 9000 || this.far(c, m.prey) > 13)) { m.spared.add(m.prey); m.prey = null; }
     if (!m.prey && !late && !left && m.guile > 0.25 && !m.post && !m.sly) {
       const q = loose.find((o) => o === m.shy && this.far(c, o) < 9 && (o.s === Z.WALK || o.s === Z.SLEEP) && o.k !== ZK.WARDEN && !m.spared.has(o) && !loose.some((k) => k !== o && Math.hypot(k.x - o.x, k.z - o.z) < 8) && this.open(p, o, this.room.world()));
       if (q) { m.prey = q; m.preyAt = now; }
@@ -425,6 +427,11 @@ export class Crew {
   private leader(c: Combatant) {
     if (!this.room.mode().teams || !this.manners.size) return undefined;
     return this.mates(c).filter((q) => this.manners.has(q) && !q.move.down && !q.state.ride).sort((a, b) => this.far(c, a.move) - this.far(c, b.move))[0];
+  }
+  /** Whether the person has gone on and left it behind. Then it goes after them, unless somebody is right there or has just hit it. */
+  private parts(c: Combatant, m: Mind, boss: Combatant | undefined, now: number) {
+    if (!boss || !this.room.mode().royale || now - c.hurtAt < 2500 || now - boss.shotAt < 3000) return false;
+    const d = this.far(c, boss.move), o = this.far(c, m.foe!.move); return d > 30 && o > (m.foe!.dead ? 7 : 22);
   }
   /** Whether keeping quiet has no point any more: somebody shoots, or the opponent has noticed one of them. */
   private alarm(c: Combatant, m: Mind, boss: Combatant, now: number) {
@@ -496,6 +503,19 @@ export class Crew {
     return true;
   }
 
+  /** Walks where a person of the team has walked. Where they went, it gets through as well, and there is nothing to work out while they keep moving. */
+  private trails(c: Combatant, m: Mind, boss: Combatant, now: number) {
+    const t = this.manners.get(boss)?.trail, p = c.move, nav = this.paths?.nav; if (!t || !nav || now < m.stepNot || p.swim || p.climb || m.rung) { m.steps = false; return false; }
+    if (m.steps && m.way && now < m.stepAt) return true;
+    // It got stuck on the way: it finds one of its own for a while.
+    if (m.steps && m.way && Math.hypot(p.x - m.stepX, p.z - m.stepZ) < 0.4) { m.steps = false; m.stepNot = now + 4000; this.halt(m); return false; }
+    // The last steps are left out, or everybody would stand in the same place.
+    const end = t.length - 3 - (c.state.slot % 3); let from = -1, looks = 5;
+    for (let i = end; i >= 0 && looks > 0; i--) { const q = t[i], d = Math.hypot(q.x - p.x, q.z - p.z); if (d > 11 || Math.abs(q.y - p.y) > 2) continue; if (d < 1.4) { from = i; break; } looks--; if (nav.straight(p, q)) { from = i; break; } i -= 2; }
+    if (from < 0 || from > end) { m.steps = false; return false; }
+    m.way = t.slice(from, end + 1); m.step = 0; m.legs = m.ticket = null; m.wants = false; m.goal = { ...t[end] }; m.steps = true; m.stepAt = now + 900; m.stepX = p.x; m.stepZ = p.z; return true;
+  }
+
   /** Goes along with a person who keeps low: stays near and quiet while they move, and finds a hiding place of its own when they wait. */
   private along(c: Combatant, m: Mind, boss: Combatant, now: number) {
     const b = boss.move, d = this.far(c, b), man = this.manners.get(boss)!, rifle = c.weapon.cls === "sniper" || c.weapon.cls === "dmr";
@@ -504,7 +524,7 @@ export class Crew {
     m.loot = ""; m.peer = null; m.run = m.tail = false;
     const foe = m.clear && m.foe ? m.foe.move : null, t = this.quarry(c, m, now), yaw = boss.state.yaw, watch = foe ?? t?.at ?? { x: b.x - Math.sin(yaw) * 45, y: b.y, z: b.z - Math.cos(yaw) * 45 };
     // Until it is with them it hurries, but not up to the last metre.
-    if (d > 28) { m.nest = null; this.goTo(m, b, 4); return true; }
+    if (d > 28) { m.nest = null; if (!this.trails(c, m, boss, now)) this.goTo(m, b, Math.max(4, d * 0.25)); return true; }
     const lies = b.stance > 1.5;
     m.quiet = lies && d < 10 ? 3 : man.low > 0.4 && (d < 7 || foe || (t && this.far(c, t) < 25)) ? 2 : 1;
     // One looks where they look. The others keep an eye on the sides and the back.
@@ -524,6 +544,7 @@ export class Crew {
     m.nest = null;
     // A few steps behind them and to one side, never in their line of fire.
     const v = Math.hypot(b.vx, b.vz), a = v > 0.5 ? Math.atan2(b.vz, b.vx) : Math.atan2(-Math.cos(yaw), -Math.sin(yaw)), k = a + Math.PI + (c.state.slot % 2 ? 0.7 : -0.7) * (1 + (c.state.slot >> 1) * 0.5);
+    if (d > 9 && this.trails(c, m, boss, now)) return true;
     if (d > 3.2) this.goTo(m, { x: b.x + Math.cos(k) * 3, y: b.y, z: b.z + Math.sin(k) * 3 }, 1.2); else this.halt(m);
     return true;
   }
@@ -690,8 +711,9 @@ export class Crew {
   /** Asks for the way to the goal and takes what a search has found. Over an island that is a rough course, with a way on foot at both ends. */
   private route(c: Combatant, m: Mind, now: number) {
     const paths = this.paths, t = m.ticket; if (!paths?.ready || m.rung || c.move.climb) return;
-    const ask = (what: "walk" | "hop" | "end", to: Spot) => { m.ticket = Object.assign(paths.walk(c.move, to), { for: what }); };
-    const course = () => { m.ticket = Object.assign(paths.travel(c.move, m.goal!, c.move.swim), { for: "far" as const }); };
+    const by = { first: this.mates(c).some((q) => !q.state.bot), live: (t: Ticket) => m.ticket === t };
+    const ask = (what: "walk" | "hop" | "end", to: Spot) => { m.ticket = Object.assign(paths.walk(c.move, to, by), { for: what }); };
+    const course = () => { m.ticket = Object.assign(paths.travel(c.move, m.goal!, c.move.swim, by), { for: "far" as const }); };
     if (t) {
       if (!t.done) return;
       m.ticket = null;
@@ -780,7 +802,7 @@ export class Crew {
     const people = mates.filter((q) => !q.state.bot && q.move.mode === MODE.GROUND).sort((a, b) => this.far(c, a.move) - this.far(c, b.move));
     const boss = people[0] ?? (first ? undefined : mates.filter((q) => q.state.bot && q.move.mode === MODE.GROUND).sort((a, b) => (a.state.id < b.state.id ? -1 : 1))[0]);
     if (boss) {
-      const d = this.far(c, boss.move), leash = (people.length && armed ? 15 : armed ? 28 : 95) + (c.state.slot % 6) * 1.5;
+      const d = this.far(c, boss.move), leash = (people.length ? (armed ? 15 : 36) : armed ? 28 : 95) + (c.state.slot % 6) * 1.5;
       // A bot of the team walks to a vehicle: along with it.
       const its = this.minds.get(boss); if (its?.car && !boss.state.ride && d < 70 && !this.hurry(c, now)) for (const v of this.room.vehicles()) if (v.id === its.car) { m.loot = ""; this.goTo(m, { x: v.drive.x + 2.2, y: v.drive.y, z: v.drive.z + 2.2 }, 3); return; }
       if (boss.state.ride) {
@@ -790,7 +812,7 @@ export class Crew {
           return;
         }
       }
-      if (d > (m.tail ? leash * 0.6 : leash)) { m.tail = true; m.loot = ""; m.nest = null; const a = c.state.slot * 2.4, k = boss.move.y - map.height(boss.move.x, boss.move.z) > 2.5 ? 1.2 : 3; this.goTo(m, { x: boss.move.x + Math.cos(a) * k, y: boss.move.y, z: boss.move.z + Math.sin(a) * k }, 6); return; }
+      if (d > (m.tail ? leash * 0.6 : leash)) { m.tail = true; m.loot = ""; m.nest = null; if (this.trails(c, m, boss, now)) return; const a = c.state.slot * 2.4, k = boss.move.y - map.height(boss.move.x, boss.move.z) > 2.5 ? 1.2 : 3; this.goTo(m, { x: boss.move.x + Math.cos(a) * k, y: boss.move.y, z: boss.move.z + Math.sin(a) * k }, Math.max(6, d * 0.25)); return; }
       if (m.tail) { m.tail = false; this.halt(m); }
     }
     // From a good place, somebody further off is awaited, not chased.
@@ -811,10 +833,12 @@ export class Crew {
     if (m.loot) { m.loot = ""; this.halt(m); }
     // What a team mate is on the way to is left to them.
     const theirs = mates.flatMap((q) => { const o = this.minds.get(q); return o?.goal ? [o] : []; });
+    // With a person nothing is worth it that would take it away from them.
+    const lead = people[0]?.move, strays = (q: Spot) => !!lead && Math.hypot(q.x - lead.x, q.z - lead.z) > (armed ? 20 : 38);
     if (now >= m.scan) {
       m.scan = now + 500; let id = "", near = NOTICE, at: Spot | null = null;
       s.loot.forEach((l, key) => {
-        if (Math.abs(l.x - c.move.x) > NOTICE || Math.abs(l.z - c.move.z) > NOTICE || m.ban.has(key) || c.shun.has(key) || this.room.crated.has(key) || theirs.some((o) => o.loot === key)) return;
+        if (Math.abs(l.x - c.move.x) > NOTICE || Math.abs(l.z - c.move.z) > NOTICE || m.ban.has(key) || c.shun.has(key) || this.room.crated.has(key) || theirs.some((o) => o.loot === key) || strays(l)) return;
         const d = this.far(c, l) * (isWeapon(l.kind) ? (big ? 0.8 : armed && WEAPONS[l.kind].cls === "pistol" ? 1.2 : 0.3) : isAmmo(l.kind) ? 0.6 : l.kind === "medkit" || l.kind.startsWith("vest") || l.kind.startsWith("helmet") ? 0.7 : 1.3);
         // What lies beside a person of the team is theirs. A first real gun close by is worth a step out of the next circle.
         if (d >= near || (!worth(s.mode, c, l, s.zombies) && this.swaps(c, l) < 0) || (!this.inNext(l) && (big || !isWeapon(l.kind) || this.far(c, l) > 20)) || people.some((q) => Math.hypot(q.move.x - l.x, q.move.z - l.z) < 7)) return;
@@ -825,7 +849,7 @@ export class Crew {
     const gun = big && inv.slots.some((g, i) => g && WEAPONS[g.w].cls !== "pistol" && spareOf(inv, i) + g.mag > 70), full = gun && inv.medkits > 1 && c.state.armor > 0 && c.state.helmet > 0;
     if (!full && s.zone.stage < (big ? 3 : 5)) {
       let best = -1, near = boss && armed ? (big ? 40 : 70) : boss ? 110 : 260;
-      map.lootSpots.forEach((q, i) => { const d = this.far(c, q); if (d < 6) m.been.add(i); if (d < near && !m.been.has(i) && this.inNext(q) && !theirs.some((o) => Math.hypot(o.goal!.x - q.x, o.goal!.z - q.z) < 7)) { near = d; best = i; } });
+      map.lootSpots.forEach((q, i) => { const d = this.far(c, q); if (d < 6) m.been.add(i); if (d < near && !m.been.has(i) && !strays(q) && this.inNext(q) && !theirs.some((o) => Math.hypot(o.goal!.x - q.x, o.goal!.z - q.z) < 7)) { near = d; best = i; } });
       if (best >= 0) { m.been.add(best); this.goTo(m, map.lootSpots[best], 0.2); return; }
     }
     // Nothing left to look for: a place to keep watch from, if it can think of one.
@@ -853,7 +877,7 @@ export class Crew {
       m.course ??= this.paths!.drive(v.drive, m.trip.to);
       if (m.course.done && !this.leads(m, v)) { m.car = ""; m.trip = m.course = null; m.nextRide = now + 25000; this.halt(m); return false; }
       m.loot = "";
-      if (d < 4.2) { this.room.use(c, { k: "ride", id: v.id }); if (c.state.ride) { m.car = ""; m.waitCar = now + 10000; this.halt(m); return true; } }
+      if (d < 4.2) { this.room.use(c, { k: "ride", id: v.id }); if (c.state.ride) { m.car = ""; m.waitCar = now + (this.mates(c).some((q) => !q.state.bot) ? 3000 : 10000); this.halt(m); return true; } }
       this.goTo(m, this.far(c, side) < this.far(c, other) ? side : other, 1); return true;
     }
     if (now < m.nextRide || !calm || !this.paths?.far) return false;
@@ -861,18 +885,18 @@ export class Crew {
     // The engine calls the dead from far away, so at night only whoever is late takes one.
     if (dead && wit > 0.3 && !this.hurry(c, now)) return false;
     // Whoever leads a team without people decides for it.
-    const boss = this.leader(c) ?? this.mates(c).filter((q) => q.state.bot && !q.move.down && q.state.id < c.state.id).sort((a, b) => (a.state.id < b.state.id ? -1 : 1))[0], near = 85; if (boss && this.far(c, boss.move) < 90) return false;
+    const boss = this.mates(c).filter((q) => !q.state.bot).sort((a, b) => this.far(c, a.move) - this.far(c, b.move))[0] ?? this.mates(c).filter((q) => q.state.bot && !q.move.down && q.state.id < c.state.id).sort((a, b) => (a.state.id < b.state.id ? -1 : 1))[0], near = 85, person = !!boss && !boss.state.bot; if (boss && this.far(c, boss.move) < (person ? 170 : 90)) return false;
     let goal: Spot | null = m.goal, away = goal ? Math.hypot(goal.x - p.x, goal.z - p.z) : 0;
     // With what it needs in the bag and a vehicle at hand it may as well move on to where the next circle will be.
     if (away < near && !boss && this.big(c) && z.stage < 4 && z.nr > 120 && !m.post && Math.random() < 0.3 && [...this.room.vehicles()].some((v) => Math.hypot(v.drive.x - p.x, v.drive.z - p.z) < 60 && !v.seats().some(Boolean) && !m.duds.has(v.id))) {
       const q = this.paths.far.spot(z.nx, z.nz, z.nr * 0.6), d = q ? Math.hypot(q.x - p.x, q.z - p.z) : 0; if (q && d > 170) { goal = q; away = d; }
     }
     if (!goal || away < near) return false;
-    let best: Vehicle | null = null, gain = 5 + 5 * (1 - wit);
+    let best: Vehicle | null = null, gain = person ? 14 : 5 + 5 * (1 - wit);
     for (const v of this.room.vehicles()) {
       const g = v.drive, d = Math.hypot(g.x - p.x, g.z - p.z);
       if (d > 110 || m.duds.has(v.id) || v.seats().some(Boolean) || v.hp < v.def.hp * 0.5 || v.fuel < 6 || Math.abs(g.y - p.y) > 25 || Math.hypot(g.x - z.x, g.z - z.z) > z.r || [...this.minds.values()].some((o) => o.car === v.id)) continue;
-      const saves = away / PACE - (d / PACE + 5 + Math.hypot(goal.x - g.x, goal.z - g.z) / 13); if (saves > gain) { gain = saves; best = v; }
+      const saves = away / PACE - (d / PACE + 5 + Math.hypot(goal.x - g.x, goal.z - g.z) / (person ? 8 : 13)); if (saves > gain) { gain = saves; best = v; }
     }
     if (!best) return false;
     m.car = best.id; m.carBy = now + 9000 + (Math.hypot(best.drive.x - p.x, best.drive.z - p.z) / PACE) * 1600; m.trip = newTrip(goal, now); m.course = null; this.halt(m); return this.hitch(c, m, now);
@@ -898,6 +922,9 @@ export class Crew {
     // Somebody of the team lies on the ground, or the person it was catching up with is close by.
     const mates = this.mates(c), here = mates.some((q) => (q.move.down && !q.state.help && this.far(c, q.move) < 90) || (!q.state.bot && q.move.mode === MODE.GROUND && !q.state.ride && this.far(c, q.move) < 30));
     if (!m.trip || bad || hit || here) { m.trip = null; if (speed < 7.5 || v.hp < v.def.hp * 0.12) out(); return; }
+    // The person it drives after has gone on. It finds a new way to where they are now.
+    const led = mates.filter((q) => !q.state.bot && q.move.mode === MODE.GROUND).sort((a, b) => this.far(c, a.move) - this.far(c, b.move))[0];
+    if (led && m.trip.legs && now - m.trip.since > 8000 && Math.hypot(led.move.x - m.trip.to.x, led.move.z - m.trip.to.z) > 70) { m.trip = newTrip({ x: led.move.x, y: led.move.y, z: led.move.z }, now); m.course = null; }
     if (!m.trip.legs) {
       m.course ??= this.paths!.drive(v.drive, m.trip.to); if (!m.course.done) return;
       if (!this.leads(m, v)) { m.duds.add(v.id); out(); return; }
@@ -1077,6 +1104,11 @@ export class Crew {
       while (m.leg < m.legs.length && Math.hypot(m.legs[m.leg].x - p.x, m.legs[m.leg].z - p.z) < (m.legs[m.leg].wet ? 2.5 : 1.1)) m.leg++;
       const t = m.legs[m.leg]; if (t) go = Math.atan2(-(t.x - p.x), -(t.z - p.z));
     }
+    // While it still works out the way, it sets off towards there as far as nothing stands in between.
+    if (!still && go === null && m.goal && !m.nest && !m.clear && m.ticket && !m.ticket.done) {
+      const t = m.ticket.for === "hop" && m.legs?.[m.leg] || m.goal, a = Math.atan2(-(t.x - p.x), -(t.z - p.z));
+      if (Math.hypot(t.x - p.x, t.z - p.z) > 2.5) for (const k of [0, 0.6, -0.6]) if (this.open(p, { x: p.x - Math.sin(a + k) * 1.5, y: p.y, z: p.z - Math.cos(a + k) * 1.5 }, world)) { go = a + k; break; }
+    }
     if (!still && now < m.pushUntil) go = m.push;
     // In its place it gets up to shoot and down again, or steps out from behind the corner and back.
     const nest = !still && m.nest && !m.way && !m.legs && this.at(c, m.nest, 2) ? m.nest : null, busy = c.reloadUntil > now || c.healUntil > now;
@@ -1201,7 +1233,7 @@ export class Crew {
   /** Up or down a ladder, with the same keys as a person: towards the rungs, or away from them. */
   private climb(c: Combatant, m: Mind, r: Rung, now: number, dt: number, turn: number, ms: number) {
     const p = c.move, s = c.state, out = (p.x - r.x) * r.nx + (p.z - r.z) * r.nz, side = Math.abs((p.x - r.x) * r.nz - (p.z - r.z) * r.nx);
-    if (!p.climb && !p.vault && p.grounded && (r.up ? p.y > r.y1 - 0.4 : p.y < r.y0 + 0.9 && now - m.rungAt > 400)) {
+    if (!p.climb && !p.vault && p.grounded && (r.up ? p.y > r.y1 - 0.4 || (out < -0.3 && p.y > r.y1 - 1.5) : p.y < r.y0 + 0.9 && now - m.rungAt > 400)) {
       m.rung = null; m.stuck = 0; m.mark = { x: p.x, z: p.z, t: now };
       if (m.way?.[m.step]?.rung !== r) { m.way = m.legs = m.ticket = null; m.wants = !!m.goal; } else if (m.step < m.way.length - 1) m.step++; else m.way = null;
       return;
@@ -1211,8 +1243,10 @@ export class Crew {
     if (!p.climb && !p.vault && side > 0.3) { const k = r.up ? 0.65 : Math.min(-0.7, out); go = Math.atan2(-(r.x + r.nx * k - p.x), -(r.z + r.nz * k - p.z)); }
     const yaw = wrap(s.yaw + within(wrap(go - s.yaw), Math.max(turn, 4) * dt)), pitch = s.pitch + within((p.climb && r.up ? 0.5 : 0) - s.pitch, turn * dt);
     if (Math.abs(wrap(go - yaw)) < 0.5) bt = BTN.FWD;
+    // Whoever still slides past it stops first, or the jump leads past it as well.
+    const slip = p.climb || p.vault ? 0 : Math.abs(p.vx * r.nz - p.vz * r.nx); if (r.up && slip > 1.2 && side < slip * 0.22) bt = 0;
     // On a slope the lowest rung can hang too high to step on.
-    if (r.up && p.grounded && !p.climb && p.y < r.y0 - 0.5 && out < 0.85 && side < 0.45) bt |= BTN.JUMP;
+    if (r.up && p.grounded && !p.climb && p.y < r.y0 - 0.5 && out < 0.85 && side < 0.45 && slip < 0.8) bt |= BTN.JUMP;
     // It missed it and walked on underneath.
     if (r.up && !p.climb && !p.vault && p.grounded && out < -1 && p.y < r.y1 - 1.5) { m.rung = null; this.paths!.nav.avoid({ x: r.x + r.nx * 0.6, y: r.y0, z: r.z + r.nz * 0.6 }); m.way = m.legs = m.ticket = null; m.wants = !!m.goal; return; }
     this.send(c, m, bt, yaw, pitch, ms);
