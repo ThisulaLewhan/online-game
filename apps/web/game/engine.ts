@@ -1078,8 +1078,10 @@ export class Engine {
     const inv = useGame.getState().inv, slot = inv?.active ?? 0;
     if (w.ammo) {
       if (session.reloadEnd > now) return;
+      // Shots that the server did not count are still in the gun. Its number is right once ours had time to arrive.
+      if (session.mags[slot] <= 0 && now - session.lastShot > 350) session.mags[slot] = inv?.slots[slot]?.mag ?? 0;
       if (session.mags[slot] <= 0) {
-        if (now > this.dryAt) { this.dryAt = now + 400; if (inv && spareOf(inv, inv.active) > 0) this.reload(now); else { sfx.dry(); useGame.getState().toast(`No ${w.name} ammunition`, "bad"); } }
+        if (now > this.dryAt) { this.dryAt = now + 400; if (inv && spareOf(inv, inv.active) > 0) this.reload(now, true); else { sfx.dry(); useGame.getState().toast(`No ${w.name} ammunition`, "bad"); } }
         return;
       }
       session.mags[slot]--;
@@ -1138,7 +1140,8 @@ export class Engine {
     this.wasPitch = input.pitch;
   }
 
-  private reload(now: number) { if (now < this.reloadAsked) return; this.reloadAsked = now + 300; net.send("reload"); }
+  /** `empty` when nobody asked for it: the server then only does it if the gun really is empty. */
+  private reload(now: number, empty = false) { if (now < this.reloadAsked) return; this.reloadAsked = now + 300; net.send("reload", empty ? { empty } : undefined); }
 
   private action(a: Action) {
     const s = net.state, me = s?.players?.get(net.id), g = useGame.getState();

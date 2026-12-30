@@ -428,7 +428,12 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     const upright = (fn: (c: Combatant, m: any) => void) => playing((c, m) => { if (!c.move.down) fn(c, m); });
     this.onMessage("jump", playing((c) => { if (c.state.tow) this.untow(c); else { if (c.state.lead !== c.state.id) c.state.lead = ""; this.jump(c); } }));
     this.onMessage("fire", upright((c, m) => this.fire(c, m)));
-    this.onMessage("reload", upright((c) => { if (!this.drives(c) && !c.move.swim) c.startReload(this.now); }));
+    this.onMessage("reload", upright((c, m) => {
+      if (this.drives(c) || c.move.swim) return;
+      // The page thinks the gun is empty, but some of its shots never counted here. It gets the right number instead.
+      if ((m as { empty?: unknown } | undefined)?.empty === true && (c.inv.slots[c.inv.active]?.mag ?? 0) > 0) { c.invDirty = true; return; }
+      c.startReload(this.now);
+    }));
     this.onMessage("switch", upright((c, slot) => this.swap(c, slot)));
     this.onMessage("heal", upright((c) => this.startHeal(c)));
     this.onMessage("pickup", upright((c, id) => {
@@ -1290,11 +1295,12 @@ export class BattleRoom extends Room<{ state: RoomState }> {
     const len = Math.hypot(d[0], d[1], d[2]);
     if (len < 0.5 || len > 1.5) return;
     if (c.move.mode !== 0 || c.move.climb || c.move.swim || this.drives(c)) return;
-    // 60 ms of slack absorbs packets that bunch up; the average rate still holds.
-    if (now < c.nextFire - 60) return;
+    // Some slack absorbs packets that bunch up on their way; the average rate still holds. The shots of bots do not travel.
+    const slack = c.state.bot ? 60 : 150;
+    if (now < c.nextFire - slack) { c.invDirty = true; return; }
     if (w.ammo && c.reloadUntil) return;
     if (w.ammo && (!slot || slot.mag <= 0)) { c.invDirty = true; c.startReload(now); return; }
-    c.nextFire = Math.max(c.nextFire, now - 60) + w.interval;
+    c.nextFire = Math.max(c.nextFire, now - slack) + w.interval;
     if (c.healUntil) { c.healUntil = 0; c.invDirty = true; }
     if (c.busy) this.stopBusy(c);
     // Shooting ends spawn protection.

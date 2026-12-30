@@ -1,6 +1,6 @@
 import type { ChildProcess } from "node:child_process";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { AMMO, CRATE, DARK, DROP_FALL_MS, DROP_LEAD_MS, crateBox, ARMOR_VALUE, BOOMS, BTN, DOWN_HP, FLAG, HOLD_RADIUS, MAX_HP, MAX_MEDKITS, REVIVE_HP, VEHICLES, GUNS, royaleMaps, RARE, getWorld, makeRng, planDrops, lampsOf, sampleGrid, sees, unpackZombies, Z, type ZombieSnap } from "@dropzone/shared";
+import { AMMO, WEAPONS, CRATE, DARK, DROP_FALL_MS, DROP_LEAD_MS, crateBox, ARMOR_VALUE, BOOMS, BTN, DOWN_HP, FLAG, HOLD_RADIUS, MAX_HP, MAX_MEDKITS, REVIVE_HP, VEHICLES, GUNS, royaleMaps, RARE, getWorld, makeRng, planDrops, lampsOf, sampleGrid, sees, unpackZombies, Z, type ZombieSnap } from "@dropzone/shared";
 import { Bot, sleep, startServer, until } from "./harness";
 import { RoomState } from "../src/schemas/state";
 import { Garage } from "../src/systems/vehicles";
@@ -616,5 +616,16 @@ it.concurrent("others see what somebody holds and that a throw is coming, and st
   a.room.send("hand", ["frag", true]); await until(() => !!seen().cook, 2000, "about to throw");
   a.room.send("throw", { k: "frag", yaw: 0, pitch: 0.4, p: 1 }); await until(() => !seen().cook && seen().held === "", 2000, "empty hand");
   a.room.send("hand", ["smoke", false]); await sleep(300); expect(seen().held).toBe("");
+  await leave(all);
+}, 30000);
+
+it.concurrent("does not reload a gun with bullets in it when a page has lost count, and counts shots that arrive together", async () => {
+  const all = await match(2, "solo"), [a] = all, [x, y, z] = yard(a);
+  await until(() => a.inv, 3000, "its things"); a.test({ at: [x, y, z], inv: { slots: [{ w: "pdw", mag: 20 }, null], active: 0, ammo: { ...a.inv!.ammo, [WEAPONS.pdw.ammo!]: 60 } } }); await until(() => a.inv?.slots[0]?.w === "pdw" && a.ack && Math.hypot(a.ack.x - x, a.ack.z - z) < 2, 3000, "the gun");
+  await sleep(400); const full = a.inv!.slots[0]!.mag;
+  // Three shots, 50 ms apart, that were held up on their way.
+  for (let i = 0; i < 3; i++) a.shootAt(x + 20, y + 1, z); await until(() => a.inv!.slots[0]!.mag === full - 3, 1500, () => `three shots, ${full - a.inv!.slots[0]!.mag} counted`);
+  a.room.send("reload", { empty: true }); await sleep(250); expect(a.inv!.reload).toBe(0); expect(a.inv!.slots[0]!.mag).toBe(full - 3);
+  a.room.send("reload"); await until(() => a.inv!.reload > 0, 1500, "a reload that was asked for");
   await leave(all);
 }, 30000);
