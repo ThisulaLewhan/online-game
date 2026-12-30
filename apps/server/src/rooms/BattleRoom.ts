@@ -287,7 +287,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
       this.crewOfBots = new Crew({
         state: this.state, now: () => this.now, world: () => this.world, mode: () => this.mode, all: () => this.combatants.values(), clouds: () => this.clouds(),
         fire: (c, m) => this.fire(c, m), toss: (c, m) => this.throwNade(c, m), use: (c, m) => this.use(c, m), swap: (c, slot) => this.swap(c, slot), trade: (c, id, slot) => this.trade(c, id, slot), heal: (c) => this.startHeal(c),
-        jump: (c) => this.jump(c), zombies: () => this.dead?.all ?? [], fallen: (c) => this.fallen(c), vehicles: () => this.garage.all.values(), crated: this.crated,
+        jump: (c) => this.jump(c), lamp: (c, on) => { c.state.lamp = on; }, zombies: () => this.dead?.all ?? [], lamps: () => this.lamps, fallen: (c) => this.fallen(c), vehicles: () => this.garage.all.values(), crated: this.crated,
       });
     } catch (e) { console.error("bots could not be loaded", e); return; } finally { this.hiring = false; }
     this.staff();

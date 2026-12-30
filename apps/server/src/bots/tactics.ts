@@ -40,6 +40,13 @@ export function suits(w: WeaponDef, d: number) {
   return w.cls === "pistol" ? (d < 14 ? 0.5 : 0.25) : d < 60 ? 0.95 : 0.7;
 }
 
+/** How well two guns together do near, further off and far away. `rounds` tells how many each has, since one that is soon empty is worth less. */
+export function kit(guns: { w: WeaponDef; rounds: number }[]) {
+  let sum = 0;
+  for (const [d, much] of [[8, 0.3], [30, 0.4], [70, 0.3]]) sum += much * guns.reduce((best, g) => Math.max(best, g.rounds > 0 ? suits(g.w, d) * Math.min(1, 0.35 + (0.65 * g.rounds) / (g.w.mag * 1.5)) : 0), 0);
+  return sum;
+}
+
 /** What somebody can tell about an opponent who has not noticed them. */
 export interface Chance {
   /** metres to them, how fast they go, and how much of them the leaves leave to see */

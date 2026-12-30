@@ -1,4 +1,4 @@
-import { CROUCH_HEIGHT, PLAYER_RADIUS, STEP_HEIGHT, WATER_LEVEL, recallTowers, towerBoxes, type World } from "@dropzone/shared";
+import { CROUCH_HEIGHT, PLAYER_RADIUS, STEP_HEIGHT, WATER_LEVEL, recallTowers, sampleGrid, towerBoxes, type World } from "@dropzone/shared";
 
 export interface Spot { x: number; y: number; z: number }
 /** A ladder on the way: its foot, the way it faces, how high it goes, and whether somebody climbs up it or down. */
@@ -215,7 +215,7 @@ export class Nav {
 const MESH = 4;
 /** How much worse a metre in the water is than one on land. */
 const SWIM_COST = 5;
-export interface Leg extends Spot { wet: boolean }
+export interface Leg extends Spot { wet: boolean; /** something stands close to the course of a vehicle */ tight?: boolean }
 /** An island seen from far away: which open ground is connected, over bridges and, if nothing else helps, through the water. */
 export class Far {
   private half: number; private side: number;
@@ -296,6 +296,28 @@ export class Far {
     }
     return null;
   }
+  /** whether a vehicle fits through a place: 0 not looked at yet, 1 yes, 2 no, 3 only just. Only what somebody drives past is ever looked at. */
+  private broad: Uint8Array | null = null;
+  private drives(i: number) {
+    const b = (this.broad ??= new Uint8Array(this.x.length)); if (b[i]) return b[i] !== 2;
+    const x = this.x[i], y = this.y[i], z = this.z[i], map = this.w.map, deck = y - map.height(x, z) > 0.5, r = deck ? 1.1 : 1.9; let ok = !this.wet[i] && y > WATER_LEVEL + 0.4 && this.w.clear(x, z, r, y + 0.6, y + 1.9);
+    if (ok && !deck) for (const [dx, dz] of [[2, 0], [-2, 0], [0, 2], [0, -2]]) if (Math.abs(map.height(x + dx, z + dz) - y) > 1.1) ok = false;
+    b[i] = !ok ? 2 : deck || this.w.clear(x, z, 3.4, y + 0.9, y + 1.9) ? 1 : 3; return ok;
+  }
+  /** The course for a vehicle: over ground wide enough for it, on roads where that is not much longer. */
+  *road(a: Spot, b: Spot): Generator<void, Leg[] | null> {
+    const { x, y, z, open, side, blame } = this, map = this.w.map, pick = (p: Spot) => {
+      let best = -1, gap = Infinity;
+      for (let j = -6; j <= 6; j++) for (let k = -6; k <= 6; k++) { const i = this.cell(p.x + j * MESH, p.z + k * MESH); if (i < 0 || this.part[i] !== this.main) continue; const d = Math.hypot(x[i] - p.x, z[i] - p.z) + Math.abs(y[i] - p.y) * 2; if (d < gap && this.drives(i)) { gap = d; best = i; } }
+      return best;
+    }, start = pick(a), goal = pick(b); if (start < 0 || goal < 0) return null;
+    const r = yield* this.finder.find(start, (i) => Math.hypot(x[i] - x[goal], z[i] - z[goal]), (i) => i === goal, (i, visit) => {
+      for (let k = 0; k < 8; k++) if (open[i] & (1 << k)) { const j = i + DX[k] + DZ[k] * side; if (!this.drives(j)) continue; const tight = this.broad![i] === 3 || this.broad![j] === 3;
+        if (tight && !this.w.clear((x[i] + x[j]) / 2, (z[i] + z[j]) / 2, 1.7, (y[i] + y[j]) / 2 + 0.7, (y[i] + y[j]) / 2 + 1.9)) continue;
+        visit(j, (k < 4 ? MESH : MESH * 1.414) * (sampleGrid(map.grid, map.road, x[j], z[j]) > 0.3 ? 1 : 1.5) * (tight ? 2.2 : 1) + (blame.get(j) ?? 0)); }
+    }, 40000);
+    return r.there ? r.way.map((i) => ({ x: x[i], y: y[i], z: z[i], wet: false, tight: this.broad![i] === 3 })) : null;
+  }
   /** A bot could not get past here, so the next ones rather go around. */
   avoid(p: Spot) { const i = this.cell(p.x, p.z); this.blame.set(i, Math.min(60, (this.blame.get(i) ?? 0) + 12)); }
 
@@ -327,6 +349,11 @@ export class Paths {
   travel(a: Spot, b: Spot, swims: boolean) {
     const t: Ticket = { done: false, way: null, legs: null, there: false }, from = { x: a.x, y: a.y, z: a.z }, far = this.far!;
     this.queue.push({ t, run: function* () { t.legs = yield* far.way(from, b, swims); t.there = !!t.legs; t.done = true; } }); return t;
+  }
+  /** The same for a vehicle. */
+  drive(a: Spot, b: Spot) {
+    const t: Ticket = { done: false, way: null, legs: null, there: false }, from = { x: a.x, y: a.y, z: a.z }, far = this.far!;
+    this.queue.push({ t, run: function* () { t.legs = yield* far.road(from, b); t.there = !!t.legs; t.done = true; } }); return t;
   }
   /** Searches for at most so many milliseconds. What is not done by then goes on in the next tick. */
   work(ms: number) {

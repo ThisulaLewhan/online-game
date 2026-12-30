@@ -4,6 +4,7 @@ import { leavesOf, veiled, view } from "../src/bots/leaves";
 import { Aim } from "../src/bots/aim";
 import { SKILL } from "../src/bots/crew";
 import { suits, watch, worthIt } from "../src/bots/tactics";
+import { dropLoot } from "../src/systems/loot";
 import { BattleRoom } from "../src/rooms/BattleRoom";
 
 /** A room without a network, whose clock is turned by hand. */
@@ -16,6 +17,8 @@ async function room(o: object, bots: number) {
   const me = r.combatants.get("me"); me.state.loaded = true;
   return { r, me, kills, crew: r.crewOfBots, start: () => r.startMatch(), run: async (s: number, each?: () => void) => { for (let i = 0; i < s * 30; i++) { now += 1000 / 30; r.tick(); each?.(); if (i % 60 === 0) await new Promise((k) => setImmediate(k)); } }, at: () => now };
 }
+/** For tests that put bots somewhere: all of them on foot, and no vehicle to take. */
+const onFoot = (r: any) => { r.crewOfBots.hitch = () => false; for (const c of r.robots) { if (c.state.ride) r.garage.leave(c); const m = r.crewOfBots.minds.get(c); if (m) { m.car = ""; m.trip = m.course = null; } } };
 
 it("leaves hide people from bots, and open ground does not", () => {
   const w = getWorld("island", "S"), l = leavesOf(w.map); let pines = 0, shut = 0;
@@ -44,12 +47,13 @@ it("a shot is worth more at somebody near, still and busy than at a runner far a
 
 it("a place to keep watch from has a view to one side and something at its back", () => {
   const w = getWorld("island", "S"), found = w.map.lootSpots.slice(0, 150).map((p) => watch(w, p, null)).filter((p) => p); expect(found.length).toBeGreaterThan(20);
-  const best = found.sort((a, b) => b!.score - a!.score)[0]!, x = best.x - Math.sin(best.yaw) * 28, z = best.z - Math.cos(best.yaw) * 28;
-  expect(best.score).toBeGreaterThan(1.5); expect(view(w, best.x, best.y + 1.15, best.z, x, w.map.height(x, z) + 1.2, z, 1)).toBeGreaterThan(0);
+  // The way it faces is one of ten, turned by chance, so one of the good places may look at a single trunk.
+  const best = found.sort((a, b) => b!.score - a!.score).slice(0, 5); expect(best[0]!.score).toBeGreaterThan(1.5);
+  expect(best.filter((q) => { const x = q!.x - Math.sin(q!.yaw) * 28, z = q!.z - Math.cos(q!.yaw) * 28; return view(w, q!.x, q!.y + 1.15, q!.z, x, w.map.height(x, z) + 1.2, z, 1) > 0; }).length).toBeGreaterThan(2);
 });
 
 it("a wounded bot with an almost empty gun finishes its med kit, then loads", async () => {
-  const { r, run, start } = await room({ squad: 1 }, 1); start(); const b = r.robots[0];
+  const { r, run, start } = await room({ squad: 1 }, 1); start(); onFoot(r); const b = r.robots[0];
   await run(6); Object.assign(b.move, { x: r.world.map.lootSpots[0].x, y: r.world.map.lootSpots[0].y, z: r.world.map.lootSpots[0].z, mode: MODE.GROUND, grounded: true }); b.state.tow = false; b.state.lead = "";
   await run(1); b.inv.slots[0] = { w: "rifle", mag: 3 }; b.inv.active = 0; b.inv.ammo[WEAPONS.rifle.ammo!] = 90; b.inv.medkits = 2; b.state.hp = 60;
   let began = 0, was = 0; await run(14, () => { if (b.healUntil && !was) began++; was = b.healUntil; });
@@ -62,13 +66,13 @@ it("fifty bots fill up teams around the people, and the server keeps up easily",
   expect(new Set([...r.state.players.values()].map((p: any) => p.name)).size).toBe(51); expect(new Set([...r.state.players.values()].map((p: any) => p.slot)).size).toBe(51);
   // A friend still has a place, and nobody has to go for them.
   r.onJoin({ sessionId: "friend", send() {}, sendBytes() {}, leave() {} }, { nickname: "Friend" }); expect(r.robots).toHaveLength(50); r.combatants.get("friend").state.loaded = true;
-  start(); await run(60); const t0 = performance.now(); await run(30); const each = (performance.now() - t0) / 900;
+  start(); await run(60); onFoot(r); const t0 = performance.now(); await run(30); const each = (performance.now() - t0) / 900;
   expect(crew.minds.size).toBeGreaterThan(20); expect(each).toBeLessThan(12);
   r.state.phase = "lobby"; r.applySettings({ mode: "tdm" }); expect(r.state.bots).toBe(9); expect(r.robots).toHaveLength(8);
 }, 60000);
 
 it("a bot that is sniped from far away gets out of the line of fire and knows where it came from", async () => {
-  const { r, me, run, start, crew, at } = await room({ squad: 1, skill: 2 }, 1); start(); const b = r.robots[0], w = r.world; await run(6);
+  const { r, me, run, start, crew, at } = await room({ squad: 1, skill: 2 }, 1); start(); onFoot(r); const b = r.robots[0], w = r.world; await run(6);
   let safe = 0, near = 0, n = 0;
   for (let k = 0; k < 3000 && n < 14; k++) {
     const p = w.map.lootSpots[(k * 37 + 5) % w.map.lootSpots.length], a = k * 2.4, x = p.x + Math.cos(a) * 14, z = p.z + Math.sin(a) * 14, qx = x + Math.cos(a) * 125, qz = z + Math.sin(a) * 125, y = w.groundAt(x, z, w.map.height(x, z) + 1), qy = w.groundAt(qx, qz, w.map.height(qx, qz) + 1);
@@ -89,7 +93,7 @@ it("a bot that is sniped from far away gets out of the line of fire and knows wh
 
 it("nobody is knocked down outside a royale", async () => {
   for (const [mode, squad, down] of [["tdm", 0, false], ["survival", 2, false], ["classic", 2, true]] as const) {
-    const { r, me, run, start, kills } = await room({ mode, squad, ...(mode === "classic" ? {} : { map: "depot" }) }, 3); start(); await run(mode === "classic" ? 1 : 12);
+    const { r, me, run, start, kills } = await room({ mode, squad, ...(mode === "classic" ? {} : { map: "depot" }) }, 3); start(); await run(mode === "classic" ? 1 : 12); onFoot(r);
     // Somebody whose team mate is still on their feet, so that only the mode decides.
     const all = [me, ...r.robots], c = all.find((q: any) => all.some((o: any) => o !== q && o.state.team === q.state.team)); expect(c).toBeTruthy();
     c.move.mode = MODE.GROUND; c.state.alive = true; c.move.down = false; c.state.safe = false; c.safeUntil = 0; c.state.hp = 1; r.hurt(c, 50, null, "fall", 0, 0); expect(c.move.down, mode).toBe(down); expect(kills.at(-1).down, mode).toBe(down); expect(c.state.alive, mode).toBe(down);
@@ -98,7 +102,7 @@ it("nobody is knocked down outside a royale", async () => {
 
 it.each([[{ map: "island", size: "L" }, 50], [{ map: "desert", size: "L" }, 50], [{ mode: "survival", map: "depot" }, 9], [{ mode: "survival", map: "town" }, 9], [{ mode: "survival", map: "range" }, 9]] as const)("bots climb the ladders of %o and come down again", async (o, n) => {
   {
-    const { r, run, start, crew } = await room({ squad: 1, ...o }, n), list = r.world.map.ladders as any[]; start(); for (let i = 0; i < 60 && !(r.state.phase === "playing" && r.robots.every((q: any) => crew.minds.has(q) || q.move.mode !== MODE.GROUND)); i++) await run(1); await run(3);
+    const { r, run, start, crew } = await room({ squad: 1, ...o }, n), list = r.world.map.ladders as any[]; start(); onFoot(r); for (let i = 0; i < 60 && !(r.state.phase === "playing" && r.robots.every((q: any) => crew.minds.has(q) || q.move.mode !== MODE.GROUND)); i++) await run(1); await run(3);
     // Nobody sees or wants anything: only the way counts.
     crew.look = crew.roam = crew.travel = crew.engage = crew.heard = crew.struck = () => {}; r.state.zone.r = r.state.zone.nr = 5000; r.hurt = () => 0;
     const w = r.world, all = list.slice(0, r.robots.length).map((l, i) => { const c = r.robots[i], x = l.x - l.nx * 1.2, z = l.z - l.nz * 1.2; return { c, l, foot: { x: l.x + l.nx * 2.5, y: 0, z: l.z + l.nz * 2.5 }, top: { x, y: w.groundAt(x, z, l.y1 + 0.5, 0.12), z }, up: false, down: false }; });
@@ -113,7 +117,7 @@ it.each([[{ map: "island", size: "L" }, 50], [{ map: "desert", size: "L" }, 50],
 }, 60000);
 
 it("a ladder beside the way does not hold a bot", async () => {
-  const { r, run, start, crew } = await room({ squad: 1, map: "island", size: "S" }, 50), list = r.world.map.ladders as any[]; start(); for (let i = 0; i < 60 && !(r.state.phase === "playing" && r.robots.every((q: any) => crew.minds.has(q))); i++) await run(1); await run(3);
+  const { r, run, start, crew } = await room({ squad: 1, map: "island", size: "S" }, 50), list = r.world.map.ladders as any[]; start(); onFoot(r); for (let i = 0; i < 60 && !(r.state.phase === "playing" && r.robots.every((q: any) => crew.minds.has(q))); i++) await run(1); await run(3);
   crew.look = crew.roam = crew.travel = crew.engage = crew.heard = crew.struck = () => {}; r.state.zone.r = r.state.zone.nr = 5000; r.hurt = () => 0; let bad: string[] = [];
   for (const side of [-1, 1]) {
     // From the foot of every ladder to the far side of what it leans on.
@@ -153,9 +157,10 @@ it("bots give a pistol away for a bigger gun, and hardly any is left with one on
   const { r, run, start, crew } = await room({ squad: 1 }, 50); start(); let small = 0, n = 0;
   await run(75); for (let i = 0; i < 8; i++) { await run(10); for (const c of r.robots) if (c.state.alive && c.move.mode === MODE.GROUND) { n++; if (!crew.big(c)) small++; } }
   expect(n).toBeGreaterThan(40); expect(small / n).toBeLessThan(0.2);
+  onFoot(r);
   // Two pistols in the hands and a rifle on the ground a few steps away.
   const c = r.robots.find((q: any) => q.state.alive && q.move.mode === MODE.GROUND), m = crew.minds.get(c), guns: [string, any][] = []; r.state.loot.forEach((q: any, k: string) => { if (["rifle", "scar", "ak", "smg", "pdw"].includes(q.kind) && q.n > 0 && !r.crated.has(k)) guns.push([k, q]); });
-  crew.look = () => {}; r.hurt = () => 0; r.state.zone.r = r.state.zone.nr = 5000; let got = 0;
+  crew.look = () => {}; r.hurt = () => 0; r.state.zone.r = r.state.zone.nr = 5000; for (const q of r.robots) if (q !== c) q.move.x += 3000; let got = 0;
   for (const [, l] of guns.slice(0, 10)) {
     crew.halt(m); m.clear = false; m.foe = m.by = m.track = m.nest = m.post = m.rung = null; m.loot = ""; m.scan = 0; m.fails = 0; m.ban.clear(); c.shun.clear(); c.healUntil = c.reloadUntil = 0;
     c.inv.slots = [{ w: "pistol", mag: 15 }, { w: "magnum", mag: 7 }]; Object.assign(c.move, { x: l.x, y: l.y, z: l.z, vx: 0, vy: 0, vz: 0, climb: false, grounded: true });
@@ -165,14 +170,14 @@ it("bots give a pistol away for a bigger gun, and hardly any is left with one on
 }, 60000);
 
 it.each([["island", "S"], ["city", "S"]])("bots climb and jump through windows and over walls on %s %s", async (map, size) => {
-  const { r, run, start, crew } = await room({ map, size, squad: 1 }, 30), nav = crew.paths.nav; let begun = 0, natural = 0, failed = 0, hurt = 0; const old = crew.leap;
+  const { r, run, start, crew } = await room({ map, size, squad: 1 }, 30), nav = crew.paths.nav; let begun = 0, natural = 0, failed = 0; const hurt: string[] = [], old = crew.leap;
   crew.leap = function (c: any, m: any, ...a: any[]) { const first = !m.leapAt, step = m.step, way = m.way, on = old.call(this, c, m, ...a); if (first && m.leapAt) begun++; if (!on && way && (m.step > step || (m.way === null && !m.wants))) natural++; else if (!on) failed++; return on; };
-  start(); await run(100); crew.leap = old;
+  start(); await run(100); onFoot(r); crew.leap = old;
   // Every kind of them, one after the other: sills of windows first, and from upper floors too.
   const all: { a: any; b: any; high: number }[] = []; const at = (i: number) => ({ x: nav.x[i], y: nav.y[i], z: nav.z[i] });
   for (const [i, to] of nav.leaps) for (const j of to) { const a = at(i), b = at(j), roof = (p: any) => r.world.raycast(p.x, p.y + 1.5, p.z, 0, 1, 0, 12, false) < 12; if (roof(a) || roof(b)) all.push({ a, b, high: a.y - b.y }); }
   const pick = [...all.filter((q) => q.high > 2).filter((_, i, l) => i % Math.ceil(l.length / 8) === 0), ...all.filter((q) => q.high <= 2).filter((_, i, l) => i % Math.ceil(l.length / 16) === 0)];
-  expect(pick.length).toBeGreaterThan(10); crew.look = () => {}; crew.think = () => {}; r.state.zone.r = r.state.zone.nr = 5000; r.hurt = (q: any) => { if (q === c) hurt++; return 0; };
+  expect(pick.length).toBeGreaterThan(10); crew.look = () => {}; crew.think = () => {}; r.state.zone.r = r.state.zone.nr = 5000; r.hurt = (q: any, a: number, by: any, src: string) => { if (q === c) hurt.push(`${a.toFixed(1)} ${src} ${by ? "by somebody" : ""} at ${c.move.y.toFixed(1)}`); return 0; };
   const c = r.robots.find((q: any) => q.state.alive && !q.state.ride), m = crew.minds.get(c); for (const q of r.robots) if (q !== c) q.move.x += 3000; let good = 0;
   for (const { a, b } of pick) {
     crew.halt(m); m.clear = m.run = m.dash = false; m.foe = m.by = m.track = m.nest = m.post = m.rung = m.nade = null; m.leapAt = 0; c.healUntil = c.reloadUntil = 0;
@@ -180,5 +185,106 @@ it.each([["island", "S"], ["city", "S"]])("bots climb and jump through windows a
     m.goal = { ...b }; m.way = [{ ...a }, { ...b, leap: true }]; m.step = 1; let ok = false;
     await run(4, () => { const l = Math.hypot(b.x - a.x, b.z - a.z), along = ((c.move.x - a.x) * (b.x - a.x) + (c.move.z - a.z) * (b.z - a.z)) / l; if (c.move.grounded && along > 0.95 && along < l + 1.6 && (a.y - b.y < 2 ? Math.abs(c.move.y - b.y) < 0.8 : a.y - c.move.y > 1)) ok = true; }); if (ok) good++;
   }
-  expect(good / pick.length).toBeGreaterThan(0.85); expect(hurt).toBe(0); expect(natural).toBeGreaterThan(3); expect(failed / begun).toBeLessThan(0.2);
+  expect(good / pick.length).toBeGreaterThan(0.85); expect(hurt).toEqual([]); expect(natural).toBeGreaterThan(3); expect(failed / begun).toBeLessThan(0.2);
+}, 60000);
+
+it("whoever waits for a better shot takes it before the target is close, and without a long rifle nobody waits", async () => {
+  const { r, me, start, crew, run, at } = await room({ map: "desert", squad: 1, skill: 2 }, 1); start(); await run(8); onFoot(r);
+  const b = r.robots[0], w = r.world, places = w.map.parks.flatMap((p: any) => Array.from({ length: 12 }, (_, i) => ({ x: p.x, y: w.map.height(p.x, p.z), z: p.z, dx: Math.cos(i * 0.524), dz: Math.sin(i * 0.524) })));
+  // Open ground, on which somebody can be seen at every distance.
+  const open = places.find((p: any) => p.y > 1 && [15, 25, 35, 45, 55, 60, 65, 70].every((d) => { const x = p.x + p.dx * d, z = p.z + p.dz * d, y = w.map.height(x, z); return y > 0.5 && view(w, p.x, p.y + 1.5, p.z, x, y + 1.1, z) > 0.95; })); expect(open).toBeTruthy(); const { dx, dz } = open;
+  r.state.zone.r = r.state.zone.nr = 5000; r.hurt = () => 0; crew.roam = () => {}; let shot = 0, dist = 0; const fire = r.fire.bind(r); r.fire = (c: any, m: any) => { if (c === b && !shot) { shot = at(); dist = Math.hypot(me.move.x - b.move.x, me.move.z - b.move.z); } fire(c, m); };
+  const go = async (gun: string, from: number, speed: number, s: number) => {
+    shot = 0; crew.minds.delete(b); crew.sides.clear(); b.shotAt = b.hurtAt = me.shotAt = me.hurtAt = -99999; b.inv.slots = [{ w: gun, mag: 5 }, null]; b.inv.active = 0; b.reloadUntil = b.healUntil = 0; const t0 = at(); let d = from;
+    Object.assign(b.move, { x: open.x, y: open.y, z: open.z, vx: 0, vy: 0, vz: 0, mode: MODE.GROUND, grounded: true, stance: 0 }); b.state.yaw = Math.atan2(-dx, -dz); b.state.pitch = 0;
+    // They look away, so that nobody could know that they noticed anything.
+    await run(s, () => { if (shot) return; if (crew.minds.get(b)) crew.minds.get(b).guile = 1; d = Math.max(3, d - speed / 30); const x = b.move.x + dx * d, z = b.move.z + dz * d; Object.assign(me.move, { x, y: w.map.height(x, z), z, vx: -dx * speed, vy: 0, vz: -dz * speed, mode: MODE.GROUND, grounded: true, stance: 0, down: false }); me.state.yaw = b.state.yaw; me.state.hp = 250; });
+    return { shot: shot > 0, s: (shot - t0) / 1000, dist };
+  };
+  const rifle = await go("rifle", 60, 0, 12), comes = await go("sniper", 70, 5, 16), waits = await go("sniper", 65, 0, 16);
+  expect(rifle.shot).toBe(true); expect(rifle.s).toBeLessThan(3); expect(comes.shot).toBe(true); expect(comes.dist).toBeGreaterThan(25); expect(waits.shot).toBe(true); expect(waits.s).toBeLessThan(9);
+}, 60000);
+
+it("only bots with a long rifle keep watch from a place, and no bot of a team without people is an exception", async () => {
+  const { r, crew, start, run } = await room({ squad: 1, skill: 2 }, 50); start(); onFoot(r); let posts = 0, wrong = 0;
+  await run(60); for (let i = 0; i < 60; i++) { await run(3); for (const c of r.robots) { const m = crew.minds.get(c); if (!c.state.alive || c.move.mode !== MODE.GROUND || !m?.post || !crew.at(c, m.post, 1.1)) continue; posts++; if (crew.long(c) < 0) wrong++; } }
+  expect(posts).toBeGreaterThan(5); expect(wrong / posts).toBeLessThan(0.05);
+}, 60000);
+
+it("team mates lie down in the grass beside a person who does, stay down when they shoot, and get up again with them", async () => {
+  const { r, me, crew, start, run, at } = await room({ squad: 4, skill: 1 }, 7); start(); await run(8); onFoot(r);
+  const w = r.world, pals = r.robots.filter((c: any) => c.state.team === me.state.team); expect(pals.length).toBeGreaterThan(1); r.state.zone.r = r.state.zone.nr = 5000;
+  const spots = w.map.lootSpots.flatMap((p: any) => w.hides(p.x, p.z, 45)).map(([x, z]: number[]) => ({ x, y: w.map.height(x, z), z })), g = spots.find((p: any) => w.hidden(p, 2) && p.y > 1 && w.hides(p.x, p.z, 10).length > 4); expect(g).toBeTruthy();
+  let low = 2; const hold = () => { Object.assign(me.move, { ...g, vx: 0, vy: 0, vz: 0, mode: MODE.GROUND, grounded: true, stance: low, down: false }); };
+  pals.forEach((c: any, i: number) => { const x = g.x + 5 + i, z = g.z + 4; Object.assign(c.move, { x, y: w.map.height(x, z), z, vx: 0, vy: 0, vz: 0, mode: MODE.GROUND, grounded: true, stance: 0 }); c.state.ride = ""; c.inv.slots = [{ w: "sniper", mag: 5 }, { w: "rifle", mag: 30 }]; });
+  const down = () => pals.filter((c: any) => c.move.stance > 1.5 && Math.hypot(c.move.x - g.x, c.move.z - g.z) < 24).length;
+  for (const c of r.robots) if (!pals.includes(c)) c.move.x += 3000;
+  await run(18, hold); expect(down()).toBe(pals.length); expect(pals.filter((c: any) => w.hidden(c.move, c.move.stance)).length).toBeGreaterThan(0); expect(pals.every((c: any) => WEAPONS[c.inv.slots[c.inv.active].w as "sniper"].cls === "sniper")).toBe(true);
+  // A shot at something far away does not make them jump up.
+  me.shotAt = at(); await run(4, hold); expect(down()).toBe(pals.length);
+  low = 0; await run(8, () => { hold(); }); expect(down()).toBe(0);
+}, 60000);
+
+it("bots trade the gun they need least for a better one, never for a worse one, and take the right one of two in a fight", async () => {
+  const { r, me, crew, start, run } = await room({ squad: 1, skill: 1 }, 6); start(); await run(8); onFoot(r);
+  const c = r.robots[0], far: any = r.crewOfBots.paths.far, w = r.world, flat = () => { for (;;) { const q = far.spot(0, 0, 200); if (Math.abs(w.map.height(q.x + 4, q.z + 1) - q.y) < 0.3 && w.clear(q.x + 4, q.z + 1, 0.8, q.y + 0.5, q.y + 1.8) && view(w, q.x, q.y + 0.7, q.z, q.x + 4, q.y + 0.7, q.z + 1) === 1) return q; } }, at = flat(); r.state.zone.r = r.state.zone.nr = 5000; r.hurt = () => 0; for (const q of [me, ...r.robots.slice(1)]) q.move.x += 3000;
+  const lay = async (has: [string, number][], kind: string, n: number) => {
+    const m = crew.minds.get(c), look = crew.look; crew.look = () => {}; r.state.loot.clear(); crew.halt(m); m.clear = false; m.foe = m.by = m.track = m.nest = m.post = m.rung = null; m.loot = ""; m.scan = m.fails = 0; m.ban.clear(); c.shun.clear(); c.healUntil = c.reloadUntil = 0; crew.sides.clear();
+    c.inv.slots = has.map(([w, mag]) => ({ w, mag })); c.inv.active = 0; for (const k of Object.keys(c.inv.ammo)) c.inv.ammo[k] = 60; Object.assign(c.move, { ...at, vx: 0, vy: 0, vz: 0, mode: MODE.GROUND, grounded: true, climb: false, stance: 0 });
+    const l = [...r.state.loot.values()]; expect(l.length).toBe(0); dropLoot(r.state, r.world, kind as any, n, at.x + 4, at.y, at.z + 1); await run(12); crew.look = look; return c.inv.slots.map((g: any) => g?.w).sort().join();
+  };
+  expect(await lay([["shotgun", 5], ["smg", 30]], "rifle", 30)).toContain("rifle"); expect(await lay([["smg", 30], ["pdw", 25]], "ak", 30)).toContain("ak"); expect(await lay([["scar", 30], ["rifle", 30]], "scout", 5)).toContain("scout");
+  expect(await lay([["rifle", 30], ["sniper", 5]], "smg", 30)).toBe("rifle,sniper"); expect(await lay([["rifle", 30], ["shotgun", 5]], "pistol", 15)).toBe("rifle,shotgun");
+  // The hand holds what fits the distance.
+  const m = crew.minds.get(c), fight = (d: number) => { crew.look = () => { m.clear = true; m.foe = me; m.seen = 0; }; Object.assign(me.move, { x: c.move.x + d, y: c.move.y, z: c.move.z, mode: MODE.GROUND }); me.state.alive = true; };
+  c.inv.slots = [{ w: "shotgun", mag: 5 }, { w: "rifle", mag: 30 }]; c.inv.active = 0; await run(3, () => fight(45)); expect(c.weapon.id).toBe("rifle"); await run(4, () => fight(7)); expect(c.weapon.id).toBe("shotgun");
+}, 60000);
+
+it("at night bots carry a light until it gives them away, slip past the dead, and use the knife before the gun", async () => {
+  const { r, me, start, crew, run, at } = await room({ squad: 1, skill: 1, zombies: true }, 1); start(); await run(8); onFoot(r);
+  const b = r.robots[0], w = r.world, z = r.dead; r.state.zone.r = r.state.zone.nr = 5000; r.hurt = () => 0; const roam = crew.roam.bind(crew), stay = (c: any, m: any) => crew.halt(m); crew.roam = stay;
+  const open = w.map.parks.find((p: any) => p.y > 1 && [5, 12, 25, 40].every((d) => Math.abs(w.map.height(p.x + d, p.z) - p.y) < 2.5 && view(w, p.x, p.y + 1.5, p.z, p.x + d, w.map.height(p.x + d, p.z) + 1.1, p.z) > 0.95) && [110, 105, 100, 95, 90, 85, 80, 75, 70, 65].some((d) => { const y = w.map.height(p.x + d, p.z); if (y < 1 || Math.abs(y - p.y) > 20 || view(w, p.x, p.y + 1.5, p.z, p.x + d, y + 1.5, p.z) < 0.95) return false; p.far = d; return true; })); expect(open).toBeTruthy();
+  let shots = 0, cuts = 0; const fire = r.fire.bind(r); r.fire = (c: any, m: any) => { if (c === b) shots++; fire(c, m); }; r.broadcast = (t: string, m: any) => { if (t === "knife" && m[1] === "slash") cuts++; };
+  const spot = (d: number) => ({ x: open.x + d, y: w.map.height(open.x + d, open.z), z: open.z });
+  // Only those a test asks for rise.
+  const rise = z.rise.bind(z); z.rise = () => ({ pack: {} }); const clean = (d: number) => {
+    z.all.length = 0; z.given.clear(); crew.minds.delete(b); crew.sides.clear(); shots = cuts = 0; b.shotAt = b.hurtAt = me.shotAt = me.hurtAt = -99999; b.inv.slots = [{ w: "rifle", mag: 30 }, null]; b.inv.active = 0; b.reloadUntil = b.healUntil = 0;
+    Object.assign(b.move, { ...spot(0), vx: 0, vy: 0, vz: 0, mode: MODE.GROUND, grounded: true, stance: 0 }); b.state.yaw = -Math.PI / 2; stand(d);
+  }, stand = (d: number) => { Object.assign(me.move, { ...spot(d), vx: 0, vy: 0, vz: 0, mode: MODE.GROUND, grounded: true, stance: 0, down: false }); me.state.yaw = -Math.PI / 2; me.state.hp = 250; };
+  clean(400); await run(4); expect(b.state.lamp).toBe(false);
+  r.state.startAt -= r.state.duration * 60000 * 0.45; expect(crew.dark < 1).toBe(true); await run(4); expect(crew.dark).toBe(1); expect(b.state.lamp).toBe(true);
+  // Somebody with a light is about: out with it. Somebody without one it only sees by its own.
+  clean(25); me.state.lamp = true; await run(5, () => stand(25)); expect(b.state.lamp).toBe(false); expect(shots).toBeGreaterThan(0); me.state.lamp = false;
+  clean(25); b.state.lamp = true; crew.roam = roam; await run(12, () => stand(25)); crew.roam = stay; expect(shots).toBeGreaterThan(0);
+  // In the dark somebody without a light is not made out from far away. One with a lamp on, or who fires, is.
+  crew.shine = () => { b.state.lamp = false; }; const seen = async (d: number, on: boolean, fires = false) => { clean(d); me.state.lamp = on; let n = 0; await run(4, () => { stand(d); if (fires) me.shotAt = at(); if (crew.minds.get(b)?.clear) n++; }); me.state.lamp = false; return n > 0; };
+  expect(await seen(38, false)).toBe(false); expect(await seen(38, true)).toBe(true); expect(await seen(38, false, true)).toBe(true); expect(await seen(9, false)).toBe(true);
+  // From further off a light is no target, but the bot knows where somebody is. That holds for every level.
+  for (const level of [0, 2]) { r.state.skill = level; const know = async (on: boolean) => { clean(open.far); me.state.lamp = on; let yes = false; await run(12, () => { stand(open.far); const t = [...crew.side(b).values()][0] as any; yes ||= !!t && Math.hypot(t.x - me.move.x, t.z - me.move.z) < 25; }); me.state.lamp = false; return yes; }; expect(await know(false)).toBe(false); expect(await know(true)).toBe(true); }
+  r.state.skill = 1;
+  // A lamp shows whoever it falls on, also when somebody else carries it.
+  expect(crew.range({ move: me.move, state: me.state, shotAt: -99999 }, 25, 70, at())).toBeLessThan(25); clean(25); await run(1, () => { stand(25); b.state.lamp = true; b.state.yaw = -Math.PI / 2; }); b.state.lamp = true; b.state.yaw = -Math.PI / 2; me.shotAt = -99999; expect(crew.range(me, 25, 70, at())).toBeGreaterThanOrEqual(25); b.state.yaw = Math.PI / 2; expect(crew.range(me, 25, 70, at())).toBeLessThan(25);
+  delete crew.shine;
+  // One that wanders by and knows of nothing is left in peace, and is not told by loud steps either.
+  clean(400); const calm = rise(open.x + 12, open.z, at()); await run(5, () => { calm.target = null; Object.assign(calm, { x: open.x + 12, z: open.z, y: spot(12).y, s: 1, yaw: -Math.PI / 2, hp: 100 }); }); expect(shots).toBe(0); expect(b.move.stance).toBeGreaterThan(0.8);
+  // One that comes for it gets the knife. A whole crowd is something else.
+  clean(400); const one = rise(open.x + 8, open.z, at() - 9000); await run(10, () => { if (one.s !== 5) { one.target ??= b; one.seen = at(); } }); expect(cuts).toBeGreaterThan(1); expect(shots).toBe(0); expect(one.s).toBe(5);
+  // With the dead around nobody shoots at a stranger far away, but does at one who is close.
+  const crowd = () => { r.state.alive = 20; for (let i = 0; i < 5; i++) { const q = z.all[i] ?? rise(open.x - 45, open.z + i * 3, at()); Object.assign(q, { target: null, x: open.x - 45, z: open.z + i * 3, s: 1, yaw: 0, hp: 100 }); } };
+  clean(40); crowd(); await run(5, () => { stand(40); crowd(); }); const far = shots; clean(13); crowd(); await run(5, () => { stand(13); crowd(); }); expect(far).toBe(0); expect(shots).toBeGreaterThan(0);
+}, 60000);
+
+it("bots take a vehicle for a long way, bring a team mate along, and get out where they wanted to be", async () => {
+  const { r, start, crew, run, at } = await room({ squad: 2, skill: 1, size: "L" }, 7); start(); await run(5); r.state.zone.r = r.state.zone.nr = 5000; r.hurt = () => 0; crew.foes = () => []; crew.heard = () => {}; crew.hurry = () => false;
+  const far = crew.paths.far, team = new Map<number, any[]>(); for (const c of r.robots) team.set(c.state.team, [...(team.get(c.state.team) ?? []), c]);
+  const cars = [...r.garage.all.values()], groups = [...team.values()].filter((l) => l.every((c) => c.state.bot)).map((l) => l.sort((a: any, b: any) => (a.state.id < b.state.id ? -1 : 1))), trips = groups.slice(0, 4).map((l, i) => {
+    const v: any = cars[i]; v.fuel = 80; let to: any; for (let k = 0; k < 500; k++) { to = far.spot(v.drive.x, v.drive.z, 380); if (Math.hypot(to.x - v.drive.x, to.z - v.drive.z) > 220 && Math.hypot(to.x - v.drive.x, to.z - v.drive.z) < 360) break; }
+    l.forEach((c: any) => { const p = far.spot(v.drive.x, v.drive.z, 14); Object.assign(c.move, { x: p.x, y: p.y, z: p.z, vx: 0, vy: 0, vz: 0, mode: MODE.GROUND, grounded: true }); c.inv.slots = [{ w: "rifle", mag: 30 }, null]; }); return { l, v, to, from: at(), wheel: false, beside: false, done: 0, left: Infinity };
+  });
+  // Nobody sets out for a place of their own.
+  const still = () => { Object.assign(r.state.zone, { stage: 4, r: 5000, nr: 5000, shrinking: false }); }; still(); expect(trips.length).toBeGreaterThan(2); const roam = crew.roam.bind(crew);
+  crew.roam = (c: any, m: any, ...a: any[]) => { const t = trips.find((q) => q.l.includes(c)); if (!t) return; if (t.l[0] === c) { if (!t.wheel) crew.goTo(m, t.to, 0.5); } else if (!t.done) roam(c, m, ...a); };
+  for (let i = 0; i < 95 && trips.some((t) => !t.done); i++) { await run(1, still); for (const t of trips) { const c = t.l[0]; if (c.state.ride && c.state.seat === 0) t.wheel = true; if (t.l[1]?.state.ride && t.l[1].state.seat > 0) t.beside = true; if (t.wheel && !c.state.ride && !t.done) { t.done = at(); t.left = Math.hypot(c.move.x - t.to.x, c.move.z - t.to.z); expect(c.state.alive).toBe(true); } } }
+  // Trees and hills differ from match to match, and now and then one is wrecked on the way.
+  const good = trips.filter((t) => t.left < 60); expect(trips.filter((t) => t.wheel).length).toBeGreaterThanOrEqual(trips.length - 1); expect(good.length).toBeGreaterThanOrEqual(trips.length / 2); expect(trips.some((t) => t.beside)).toBe(true);
 }, 60000);

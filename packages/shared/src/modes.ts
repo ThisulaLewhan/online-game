@@ -111,9 +111,9 @@ export const BOT_SKILLS = ["Easy", "Normal", "Hard"] as const;
 export const maxBots = (s: Pick<MatchSettings, "mode" | "squad">) => (s.mode === "waves" ? 0 : MODES[s.mode].royale && s.squad !== ONE_TEAM ? ROYALE_BOTS : MAX_PLAYERS - 1);
 /** What each level is like, in the words of the lobby. The numbers behind it are in the bots' own code. */
 export const SKILL_NOTES = [
-  "Easy: slow to notice you, and only up to 45 m away. They aim slowly, and lose you as soon as you change direction. Easy bots rarely throw grenades or smoke, seldom wait in ambush and shoot as soon as they see somebody.",
-  "Normal: they see up to 70 m, react in about half a second and aim fairly well, but fall behind when you keep moving from side to side. Normal bots take cover, look for you after you hide, flank, use some smoke, and sometimes keep watch from a house or a hill.",
-  "Hard: they see up to 110 m, react in about a quarter of a second, and follow you quickly. They still overshoot when you turn, and have to fight the recoil. Hard bots wait for the better shot, camp in good places, join the fights of others, use smoke, change places after shooting and leave early for the next circle.",
+  "Easy: slow to notice you, and only up to 45 m away. They aim slowly, and often miss when you change direction. Easy bots rarely throw grenades or smoke, seldom wait in ambush and shoot as soon as they see somebody. At night their light is always on, and they fire at every zombie.",
+  "Normal: they see up to 70 m, react in about half a second and aim fairly well, but fall behind when you keep moving from side to side. Normal bots take cover, look for you after you hide, flank, use some smoke, and sometimes keep watch from a house or a hill. At night they put the light out when somebody is near, and sneak past zombies or use the knife.",
+  "Hard: they see up to 110 m, react in about a quarter of a second, and follow you quickly. They still overshoot when you turn, and have to fight the recoil. Hard bots with a sniper rifle camp in good places and wait a few seconds for a better shot. Others come for you, join the fights of others, use smoke, change places after shooting and leave early for the next circle. At night they mostly go without light and let nobody hear them among zombies.",
 ] as const;
 /** Where bots can play: everywhere except in zombie waves. */
 export const mayBots = (s: Pick<MatchSettings, "mode">) => s.mode !== "waves";

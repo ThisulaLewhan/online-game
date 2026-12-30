@@ -1,6 +1,6 @@
 import {
-  BTN, FIRST_LOADOUT, FLAG, LOOKS, MAIN_GUNS, MAX_HP, MODE, SIDEARMS, SLASH_MS, STAB_REACH, STEP_HEIGHT, THROW_SPEED, WEAPONS, Z, buttonOf, dayOf, getWorld, hasNight, heightOf, isAmmo, isWeapon, recoilOf, sees, shotOrigin, spareOf,
-  type FireMsg, type GameMode, type InputTuple, type MapId, type MapSize, type ThrowMsg, type UseMsg, type WeaponDef, type World,
+  BTN, FIRST_LOADOUT, FLAG, LOOKS, MAIN_GUNS, MAX_HP, MODE, SIDEARMS, SLASH_MS, STAB_REACH, STEP_HEIGHT, THROW_SPEED, WATER_LEVEL, WEAPONS, Z, ZK, behind, buttonOf, dayOf, getWorld, hasNight, heightOf, isAmmo, isWeapon, recoilOf, sees, shotOrigin, spareOf,
+  type FireMsg, type GameMode, type InputTuple, type Lamp, type MapId, type MapSize, type ThrowMsg, type UseMsg, type WeaponDef, type World,
 } from "@dropzone/shared";
 import type { RoomState } from "../schemas/state";
 import { wants as worth } from "../systems/loot";
@@ -12,7 +12,8 @@ import { drop, take, type Leg, type Paths, type Rung, type Spot, type Stop, type
 import { Manner, Track, type Guess } from "./sense";
 import { choose, type Place, type Threat } from "./spots";
 import { view } from "./leaves";
-import { suits, watch, worthIt, type Post } from "./tactics";
+import { kit, suits, watch, worthIt, type Post } from "./tactics";
+import { newTrip, steer, type Trip } from "./wheel";
 
 /** What a bot can do in a room. It is the same a player can ask for, and the room checks it the same way. */
 export interface Room {
@@ -30,6 +31,10 @@ export interface Room {
   heal(c: Combatant): void;
   jump(c: Combatant): void;
   zombies(): readonly Zombie[];
+  /** the lamps of the streets and houses. The state of the match says which are broken. */
+  lamps(): readonly Lamp[];
+  /** the lamp on its head */
+  lamp(c: Combatant, on: boolean): void;
   /** dead team mates that a tower could bring back */
   fallen(c: Combatant): Combatant[];
   vehicles(): Iterable<Vehicle>;
@@ -55,9 +60,9 @@ const deg = Math.PI / 180;
  * throw smoke, use the fights of others, and leave for the next circle in time.
  */
 export const SKILL = [
-  { react: 850, calm: 1.7 * deg, turn: 3, far: 45, lag: 290, lead: 0.6, miss: 0.2, slow: 1.5, hold: 0.35, rest: 650, nade: 0.1, head: 0, blur: 0.9, wit: 0.15 },
-  { react: 480, calm: 1 * deg, turn: 5, far: 70, lag: 225, lead: 0.78, miss: 0.14, slow: 1.2, hold: 0.55, rest: 380, nade: 0.35, head: 0.05, blur: 0.4, wit: 0.6 },
-  { react: 260, calm: 0.6 * deg, turn: 8, far: 110, lag: 175, lead: 0.9, miss: 0.1, slow: 1, hold: 0.75, rest: 200, nade: 0.6, head: 0.14, blur: 0.15, wit: 1 },
+  { react: 850, calm: 1.7 * deg, turn: 3, far: 45, lag: 200, lead: 0.6, miss: 0.2, slow: 1.25, hold: 0.5, eager: 0.75, rest: 650, nade: 0.1, head: 0, blur: 0.9, wit: 0.15 },
+  { react: 480, calm: 1 * deg, turn: 5, far: 70, lag: 170, lead: 0.78, miss: 0.14, slow: 1, hold: 0.7, eager: 0.7, rest: 380, nade: 0.35, head: 0.05, blur: 0.4, wit: 0.6 },
+  { react: 260, calm: 0.6 * deg, turn: 8, far: 110, lag: 130, lead: 0.9, miss: 0.1, slow: 0.72, hold: 0.9, eager: 0.6, rest: 200, nade: 0.6, head: 0.14, blur: 0.15, wit: 1 },
 ];
 /** Half of what a bot can see to the sides, and the distances at which it hears shots, running and walking. Nobody hears a crouched step. */
 const VIEW = 62 * deg, HEAR_SHOT = 45, HEAR_FAR = 90, HEAR_RUN = 18, HEAR_WALK = 7;
@@ -65,6 +70,10 @@ const VIEW = 62 * deg, HEAR_SHOT = 45, HEAR_FAR = 90, HEAR_RUN = 18, HEAR_WALK =
 const NOTICE = 45, STROLL = 28, PACE = 3.6;
 /** Decisions per bot: one every so many milliseconds. Moving and aiming happen on every tick. */
 const THINK_MS = 110;
+/** How far the lamp on a head shows somebody. */
+const BEAM = 32;
+/** From how far a light somebody carries shows where they are, as it does for a person. */
+const GLOW = 220;
 const NAMES = ["Ash", "Birch", "Cobalt", "Dune", "Ember", "Flint", "Gale", "Hazel", "Iron", "Jade", "Kestrel", "Lark", "Moss", "Onyx", "Pike", "Quartz", "Rook", "Slate", "Tarn", "Wren",
   "Alder", "Basalt", "Cedar", "Delta", "Echo", "Falcon", "Granite", "Heron", "Indigo", "Juniper", "Krill", "Lynx", "Marlin", "Nettle", "Ochre", "Pine", "Quill", "Raven", "Sable", "Thorn",
   "Umber", "Viper", "Willow", "Yarrow", "Zephyr", "Badger", "Copper", "Drift", "Elm", "Finch", "Gravel", "Hawk", "Ivy", "Kite", "Lichen", "Maple", "Nova", "Otter", "Puma", "Reed"];
@@ -76,6 +85,7 @@ const pick = <T>(l: readonly T[]) => l[Math.floor(Math.random() * l.length)];
 const reach = (w: WeaponDef): [number, number] => (w.cls === "shotgun" ? [7, 2] : w.cls === "smg" ? [16, 5] : w.cls === "pistol" ? [16, 6] : w.cls === "sniper" || w.cls === "dmr" ? [70, 14] : w.cls === "melee" ? [1.4, 0] : [28, 7]);
 
 /** Which gun of two is the better one to walk around with. */
+const isLong = (w: WeaponDef) => w.cls === "sniper" || w.cls === "dmr";
 const RANK: Record<string, number> = { smg: 4, shotgun: 3, dmr: 3, sniper: 2, pistol: 1 };
 
 class Mind {
@@ -94,6 +104,14 @@ class Mind {
   rung: Rung | null = null; rungAt = 0;
   /** since when it climbs through a window or over a wall */
   leapAt = 0;
+  /** among the dead: it uses the knife; how careful it treads (1 walks, 2 crouches); the nearest that has not noticed it; whom it creeps up on, since when, and whom it leaves alone */
+  blade = false; tread = 0; shy: Zombie | null = null; prey: Zombie | null = null; preyAt = 0; spared = new WeakSet<Zombie>(); scareUntil = 0;
+  /** when it thinks about its lamp again */
+  lampAt = 0;
+  /** the vehicle it is on the way to, by when it has to be there, the drive it is on, and vehicles that were no use */
+  car = ""; carBy = 0; trip: Trip | null = null; course: Ticket | null = null; duds = new Set<string>(); nextRide = 0; waitCar = 0;
+  /** when it may change guns again in a fight */
+  changed = 0;
   /** what it is after, and since when */
   after = ""; afterAt = 0;
   /** until when it takes care of somebody who shoots at it from out of sight, who that is, and when it has understood that */
@@ -138,8 +156,8 @@ export class Crew {
   private walkers = new WeakMap<Zombie, Walker>();
   /** where each team jumps to, for the flight that began at `flown` */
   private drops = new Map<string, Spot>(); private flown = 0;
-  /** share of its sight that is left in the dark */
-  private sight = 1;
+  /** how dark it is, and who stands in the light of a lamp */
+  private dark = 0; private lit = new Map<Foe, { t: number; on: boolean }>();
   /** what each side knows about its opponents, and how the people with bots in their team are moving */
   private sides = new Map<string, Map<Combatant, Track>>(); private manners = new Map<Combatant, Manner>(); private nextDrift = 0;
   /** one bot weighs places per tick at most */
@@ -211,7 +229,7 @@ export class Crew {
   /** Before the players of this tick are moved. */
   tick(bots: Combatant[], ms: number) {
     const now = this.room.now(), world = this.room.world(), skill = SKILL[this.room.state.skill] ?? SKILL[1];
-    const s = this.room.state; this.sight = hasNight(s as any) ? 1 - 0.5 * dayOf(s, now).night : 1;
+    const s = this.room.state; this.dark = hasNight(s as any) ? dayOf(s, now).night : 0;
     this.paths?.work(2.5); this.weighed = false; this.count();
     this.remember(bots, now, ms);
     if (this.minds.size > bots.length) for (const c of this.minds.keys()) if (!bots.includes(c)) this.minds.delete(c);
@@ -246,6 +264,7 @@ export class Crew {
     // The other gun is out faster than a new magazine is in.
     if (healing) { /* it finishes that first */ }
     else if (w.ammo && !slot?.mag && (m.clear || !spare)) { const o = c.inv.slots[1 - c.inv.active]; if (o?.mag) room.swap(c, 1 - c.inv.active); }
+    else if (royale && (m.post || m.sly) && this.long(c) >= 0) { if (!m.clear && !c.reloadUntil && this.long(c) !== c.inv.active) room.swap(c, this.long(c)); }
     else if (royale) { if (!m.clear && !c.reloadUntil && this.rank(c, 1 - c.inv.active) > this.rank(c, c.inv.active)) room.swap(c, 1 - c.inv.active); }
     else if (!m.clear && c.inv.active === 1 && !c.reloadUntil && c.inv.slots[0] && (c.inv.slots[0].mag || c.inv.ammo[WEAPONS[c.inv.slots[0].w].ammo!])) room.swap(c, 0);
     if (!healing && w.ammo && slot && spare && (slot.mag === 0 || (!m.clear && now - m.seen > 1200 && slot.mag < w.mag * 0.6))) c.startReload(now);
@@ -256,27 +275,34 @@ export class Crew {
     m.need = this.needs(c, m, now); m.dash = false; m.hold = false; m.quiet = 0; m.face = null; m.sly = 0; m.mute = false;
 
     // A team mate on the ground comes first, as long as nobody is shooting.
-    const armed = !royale || this.rank(c, 0) > 0 || this.rank(c, 1) > 0, boss = this.leader(c), sly = boss ? this.manners.get(boss)!.sly(boss, now) : 0;
+    const armed = !royale || this.rank(c, 0) > 0 || this.rank(c, 1) > 0, boss = this.leader(c), lies = !!boss && boss.move.stance > 1.5 && now - boss.hurtAt > 4000, sly = boss ? Math.max(lies ? 0.5 : 0, this.manners.get(boss)!.sly(boss, now)) : 0;
     if (boss && armed && sly > 0.4) { m.sly = sly; m.mute = !this.alarm(c, m, boss, now); }
-    const fights = m.clear && !!m.foe && armed && !m.mute;
+    if (m.clear && m.foe && !m.foe.dead && this.wit > 0.3 && this.rouses(c, m, m.foe as Combatant, now)) m.mute = true;
+    this.shine(c, m, boss, now);
+    const flees = this.among(c, m, boss, now), fights = m.clear && !!m.foe && armed && !m.mute;
     const down = fights ? undefined : this.mates(c).filter((q) => q.move.down && !q.state.help && this.far(c, q.move) < (royale ? 60 : 30)).sort((a, b) => this.far(c, a.move) - this.far(c, b.move))[0];
     if (c.busy) { this.halt(m); return; }
+    if (flees) { this.route(c, m, now); return; }
+    if (m.prey) { this.creep(c, m, now); this.route(c, m, now); return; }
     if (!fights && !m.sly && now - m.seen > 12000 && !m.track) m.nest = null;
     // The better gun for the distance, as long as nobody is that close already.
-    if (fights && !m.foe!.dead && slot?.mag && !c.reloadUntil && this.room.state.mode !== "gungame") { const o = c.inv.slots[1 - c.inv.active], d = this.far(c, m.foe!.move); if (o?.mag && suits(WEAPONS[o.w], d) > suits(w, d) + 0.35 && d > 6) room.swap(c, 1 - c.inv.active); }
+    if (fights && !m.foe!.dead && slot?.mag && !c.reloadUntil && this.room.state.mode !== "gungame") { const o = c.inv.slots[1 - c.inv.active], d = this.far(c, m.foe!.move); if (o?.mag && suits(WEAPONS[o.w], d) > suits(w, d) + 0.2 && d > 5 && now >= m.changed) { room.swap(c, 1 - c.inv.active); m.changed = now + 2500; } }
     if (fights) m.hold = this.bides(c, m, skill, now); else m.aimed = 0;
     if (!m.nade && !m.mute && now >= m.nextSmoke && c.inv.smokes) this.fog(c, m, world, down, now);
     if (!fights && !m.sly && armed && m.by?.state.alive && now >= m.duckAt && now < m.pinned && this.shelter(c, m, now)) { /* out of the line of fire first */ }
     else if (down) {
       m.nest = m.post = null;
       if (this.far(c, down.move) < 1.5) { this.halt(m); room.use(c, { k: "revive", id: down.state.id }); if (c.busy) return; }
+      // On top of something beside them it tries that from there, and steps down to them if it is too far.
+      const x = down.move.x - p.x, z = down.move.z - p.z;
+      if (Math.hypot(x, z) < 2.6 && Math.abs(down.move.y - p.y) < 2) { room.use(c, { k: "revive", id: down.state.id }); if (c.busy) { this.halt(m); return; } if (Math.hypot(x, z) > 0.4) { m.push = Math.atan2(-x, -z); m.pushUntil = now + 250; } }
       this.goTo(m, down.move, 1.5);
     } else if (fights) this.fight(c, m, now);
     else if (m.sly && !(royale && this.hurry(c, now)) && this.along(c, m, boss!, now)) { /* does as they do */ }
-    else if (royale) this.roam(c, m, now, armed);
+    else if (royale) { if (!this.hitch(c, m, now)) this.roam(c, m, now, armed); }
     else this.travel(c, m, now);
     this.route(c, m, now);
-    if (!m.clear && !m.nade && !m.mute && now >= m.nextNade && c.inv.frags) this.wind(c, m, world, skill, now);
+    if (!m.clear && !m.nade && !m.mute && now >= m.nextNade && c.inv.frags && !(this.wit > 0.3 && this.room.zombies().length)) this.wind(c, m, world, skill, now);
   }
 
   /**
@@ -295,6 +321,87 @@ export class Crew {
     // Nothing to hide behind yet: anywhere is better than where it stands.
     if (!m.nest && !m.goal && !m.way) { const a = Math.atan2(p.z - at.z, p.x - at.x) + (Math.random() < 0.5 ? 1 : -1) * (0.6 + Math.random() * 0.8), to = { x: p.x + Math.cos(a) * 12, y: 0, z: p.z + Math.sin(a) * 12 }; to.y = this.room.world().groundAt(to.x, to.z, p.y + 3, 0.12); this.goTo(m, to, 1); }
     return true;
+  }
+
+  /** Whether a shot at somebody far away, who knows of nothing, would only call the dead. Whoever comes nearer is shot at all the same. */
+  private rouses(c: Combatant, m: Mind, o: Combatant, now: number) {
+    const all = this.room.zombies(); if (!all.length || (this.room.mode().royale && this.room.state.alive <= 4)) return false;
+    const v = o.move, x = c.move.x - v.x, z = c.move.z - v.z, d = Math.hypot(x, z) || 1;
+    if (d < (isLong(c.weapon) ? 60 : 32) || (v.vx * x + v.vz * z) / d > 1.5 || now - Math.max(c.hurtAt, c.shotAt, o.shotAt) < 6000 || this.noticed(o, c)) return false;
+    let n = 0; for (const q of all) if (q.s !== Z.DEAD && !q.target && Math.hypot(q.x - c.move.x, q.z - c.move.z) < 70 && ++n >= 3) return true;
+    return false;
+  }
+  /** The lamp on its head: on to find the way and to see the dead, off as soon as it could give it away. With a person it does as they do. */
+  private shine(c: Combatant, m: Mind, boss: Combatant | undefined, now: number) {
+    if (now < m.lampAt) return;
+    m.lampAt = now + 700 + Math.random() * 1600; const s = c.state, wit = this.wit; let on = this.dark > 0.55;
+    if (on && boss && this.far(c, boss.move) < 45) on = boss.state.lamp;
+    else if (on && wit > 0.3) {
+      // Whoever it is shooting at stays in its light, unless they can be seen without it.
+      const o = m.clear && m.foe && !m.foe.dead ? m.foe : null, d = o ? Math.hypot(o.move.x - c.move.x, o.move.z - c.move.z) : 0, held = !!o && s.lamp && d < BEAM && !this.shines(o) && !this.under(o, now) && d > this.gloom(SKILL[this.room.state.skill].far);
+      const near = !held && [...this.side(c).values()].some((t) => now - t.t < 20000 && this.far(c, t) < 110);
+      // Somebody without a light was right here: it takes a look, or neither would ever see the other.
+      const dim = this.gloom(SKILL[this.room.state.skill].far), peek = !o && !m.sly && now >= m.pinned && [...this.side(c).values()].some((t) => now - t.t < 8000 && this.far(c, t) > dim * 0.8 && this.far(c, t) < BEAM && !this.shines(t.who)) && Math.random() < 0.6;
+      on = held || peek || (!near && now >= m.pinned && !m.post && !m.nest && !m.sly && !o);
+      // The best ones only need it among the dead and inside of houses.
+      if (on && !held && !peek && wit > 0.9) on = !!(m.clear && m.foe?.dead) || this.room.zombies().some((q) => q.s !== Z.DEAD && Math.hypot(q.x - c.move.x, q.z - c.move.z) < 26) || this.room.world().raycast(c.move.x, c.move.y + 1.6, c.move.z, 0, 1, 0, 6) < 6;
+    }
+    if (on !== s.lamp) this.room.lamp(c, on);
+  }
+
+  /**
+   * Among the dead. They hear a shot from a hundred metres and somebody who runs from forty, but nobody who crouches. So it goes around those
+   * that have not noticed it, kills a single one from behind, takes the knife to one or two that come, and shoots when that is not enough.
+   * True while it runs from more than it can deal with.
+   */
+  private among(c: Combatant, m: Mind, boss: Combatant | undefined, now: number) {
+    m.blade = false; m.tread = 0; m.shy = null; const all = this.room.zombies(), wit = this.wit, p = c.move; if (!all.length || wit < 0.3) { m.prey = null; return false; }
+    let on = 0, close = 0, first = Infinity, near = Infinity, x = 0, z = 0, bad = false; const loose: Zombie[] = [];
+    for (const q of all) {
+      if (q.s === Z.DEAD || q.s === Z.RISE || Math.abs(q.y - p.y) > 7) continue; const dx = q.x - p.x, dz = q.z - p.z, d = Math.hypot(dx, dz); if (d > 42) continue;
+      if (q.target === c) { on++; x += q.x; z += q.z; if (d < 12) close++; if (d < first) first = d; if (q.k === ZK.SPITTER || q.k === ZK.WARDEN) bad = true; }
+      // The others it has to see, or to hear shuffle about close by.
+      else if (!q.target && (d < 9 || (d < this.gloom(42) || (c.state.lamp && Math.abs(wrap(Math.atan2(-dx, -dz) - c.state.yaw)) < 0.45)))) { loose.push(q); if (d < near) { near = d; m.shy = q; } }
+    }
+    const rounds = c.inv.slots.reduce((n, g, i) => n + (g ? g.mag + spareOf(c.inv, i) : 0), 0), weak = c.state.hp < MAX_HP * 0.4, loud = now - c.shotAt < 6000, people = m.clear && !!m.foe && !m.foe.dead;
+    if (on) {
+      m.prey = null;
+      // Away from too many of them, as long as they are not upon it. Somebody who runs is faster than they are.
+      if (now >= m.scareUntil && first > 3 && (on >= (rounds > 60 ? 6 : 4) || (weak && on > 1) || (rounds < 5 && on > 2))) { m.scareUntil = now + 6000; this.halt(m); }
+      if (now < m.scareUntil && first > 2.2 && !people) {
+        const l = Math.hypot(p.x - x / on, p.z - z / on) || 1, ax = (p.x - x / on) / l, az = (p.z - z / on) / l, zone = this.room.state.zone; m.dash = true; m.nest = m.post = null; m.loot = "";
+        if (!m.goal || this.far(c, m.goal) < 4) {
+          let best: Spot | null = null, top = -Infinity;
+          for (let i = 0; i < 8; i++) {
+            const q = this.paths?.far?.spot(p.x + ax * 34, p.z + az * 34, 22); if (!q) break; if (Math.hypot(q.x - zone.x, q.z - zone.z) > zone.r - 6) continue;
+            let v = ((q.x - p.x) * ax + (q.z - p.z) * az) / 40; for (const o of loose) if (Math.hypot(o.x - q.x, o.z - q.z) < 16) v -= 0.3; if (v > top) { top = v; best = q; }
+          }
+          if (best) this.goTo(m, best, 2);
+        }
+        if (m.goal) return true;
+      }
+      m.blade = !people && !bad && !loud && !weak && close <= 2 && on <= 3 && !(m.foe?.dead && m.foe.dead.k === ZK.SCREAMER && first > 4);
+      return false;
+    }
+    m.scareUntil = 0;
+    if (people || loud || now - c.hurtAt < 5000) { m.prey = null; return false; }
+    // Nobody hears it if it goes softly. Who has to leave the zone cannot take that long.
+    const late = this.room.mode().royale && this.hurry(c, now), left = !!boss && !boss.state.bot && this.far(c, boss.move) > 22;
+    m.tread = near < 14 && !late && !left ? 2 : near < 34 && !(late && near > 18) ? 1 : 0;
+    if (m.prey && (m.prey.target || m.prey.s === Z.DEAD || now - m.preyAt > 9000 || this.far(c, m.prey) > 13)) { m.spared.add(m.prey); m.prey = null; }
+    if (!m.prey && !late && !left && m.guile > 0.25 && !m.post && !m.sly) {
+      const q = loose.find((o) => o === m.shy && this.far(c, o) < 9 && (o.s === Z.WALK || o.s === Z.SLEEP) && o.k !== ZK.WARDEN && !m.spared.has(o) && !loose.some((k) => k !== o && Math.hypot(k.x - o.x, k.z - o.z) < 8) && this.open(p, o, this.room.world()));
+      if (q) { m.prey = q; m.preyAt = now; }
+    }
+    return false;
+  }
+  /** Up to one of them from behind, crouched, and then the knife. */
+  private creep(c: Combatant, m: Mind, now: number) {
+    const q = m.prey!, bx = Math.sin(q.yaw), bz = Math.cos(q.yaw), at = { x: q.x + bx * 1.1, y: q.y, z: q.z + bz * 1.1 }; m.quiet = 2; m.tread = 2; m.nest = null; m.loot = "";
+    if (behind(q, c.move) && now >= m.nextCut) { m.nextCut = now + 500; this.halt(m); this.room.use(c, { k: "stab", id: String(q.id) }); return; }
+    // From in front it first goes around it.
+    const ahead = (c.move.x - q.x) * -bx + (c.move.z - q.z) * -bz, side = (c.move.x - q.x) * bz - (c.move.z - q.z) * bx > 0 ? 1 : -1;
+    this.goTo(m, q.s !== Z.SLEEP && ahead > -0.4 ? { x: q.x + bz * side * 6 + bx * 2, y: q.y, z: q.z - bx * side * 6 + bz * 2 } : at, 0.6);
   }
 
   /** How badly somebody needs a moment for themselves, from 0 to 1. */
@@ -323,6 +430,8 @@ export class Crew {
   private alarm(c: Combatant, m: Mind, boss: Combatant, now: number) {
     if (now - boss.shotAt < 5000 || now - boss.hurtAt < 4000 || now - c.hurtAt < 5000) return true;
     const f = m.clear ? m.foe : null; if (!f) return false;
+    // Whoever walks right up to them would find them anyway.
+    if (!f.dead) { const v = f.move, x = c.move.x - v.x, z = c.move.z - v.z, l = Math.hypot(x, z) || 1; if (l < 9 || (l < 25 && (v.vx * x + v.vz * z) / l > 1.5)) return true; }
     if (f.dead) return (f.dead.target === c || f.dead.target === boss) && this.far(c, f.move) < 14;
     const o = f as Combatant, looks = (q: Combatant) => { const dx = q.move.x - o.move.x, dz = q.move.z - o.move.z, d = Math.hypot(dx, dz); return d < 6 || (Math.abs(wrap(Math.atan2(-dx, -dz) - o.state.yaw)) < 0.16 && (!!(o.buttons & BTN.AIM) || d < 22) && !this.room.world().hidden(q.move, q.move.stance)); };
     return looks(c) || looks(boss);
@@ -367,7 +476,7 @@ export class Crew {
     if (now - t.seen < 25000 || d < 40) {
       if (m.need > 0.3 && d < 70) { m.dash = m.need > 0.5 && now - c.hurtAt < 2500; m.peer = null; this.settle(c, m, now, [{ x: at.x, y: at.y, z: at.z }], press); return true; }
       // From a good place it waits for them to show up again. How long depends on how the chances look.
-      if (m.nest && (m.nest.cover || m.nest.hid) && now - m.seen < 900 + (1 - press) * 6500) { if (!this.at(c, m.nest)) { this.goTo(m, m.nest, 0.5); return true; } return true; }
+      if (m.nest && (m.nest.cover || m.nest.hid) && now - m.seen < 900 + (1 - press) * (m.nest.cover || this.long(c) >= 0 ? 6500 : 1500)) { if (!this.at(c, m.nest)) { this.goTo(m, m.nest, 0.5); return true; } return true; }
     }
     // On an island there is only one life. Shots in the distance are left to others until it has what it needs for a fight.
     const royale = this.room.mode().royale, poor = royale && now - t.seen > 15000 ? ((c.state.armor > 0 ? 0 : 0.5) + (c.inv.medkits ? 0 : 0.3) + (this.big(c) ? 0.35 : 0.8)) * Math.min(1, d / 45) * (0.5 + 0.5 * this.wit) : 0;
@@ -396,9 +505,16 @@ export class Crew {
     const foe = m.clear && m.foe ? m.foe.move : null, t = this.quarry(c, m, now), yaw = boss.state.yaw, watch = foe ?? t?.at ?? { x: b.x - Math.sin(yaw) * 45, y: b.y, z: b.z - Math.cos(yaw) * 45 };
     // Until it is with them it hurries, but not up to the last metre.
     if (d > 28) { m.nest = null; this.goTo(m, b, 4); return true; }
-    m.quiet = man.low > 0.4 && (d < 7 || foe || (t && this.far(c, t) < 25)) ? 2 : 1;
+    const lies = b.stance > 1.5;
+    m.quiet = lies && d < 10 ? 3 : man.low > 0.4 && (d < 7 || foe || (t && this.far(c, t) < 25)) ? 2 : 1;
     // One looks where they look. The others keep an eye on the sides and the back.
     const turn = [0, 1.3, -1.3, Math.PI][c.state.slot % 4]; m.face = foe || t ? null : yaw + turn;
+    // Where they lie down, it lies down too: in grass of its own close by, or beside them.
+    if (lies && man.still > 0.4) {
+      if (!m.nest || m.nest.low < 2 || !m.nest.hid || Math.hypot(m.nest.x - b.x, m.nest.z - b.z) > 24) m.nest = this.bed(c, b, rifle ? 20 : 13);
+      if (!this.at(c, m.nest, 0.8)) { this.goTo(m, m.nest, 0.4); if (this.far(c, m.nest) > 3) m.quiet = 2; } else this.halt(m);
+      m.track = t; return true;
+    }
     if (man.still > 0.55) {
       const to = rifle ? 20 : 12, stays = m.nest && Math.hypot(m.nest.x - b.x, m.nest.z - b.z) < to + 4;
       if (!stays || (!m.nest!.cover && !m.nest!.hid)) { if (!stays) m.nest = null; this.settle(c, m, now, [{ x: watch.x, y: watch.y, z: watch.z }], 0.5, { x: b.x, z: b.z, from: 2.5, to }); }
@@ -410,6 +526,22 @@ export class Crew {
     const v = Math.hypot(b.vx, b.vz), a = v > 0.5 ? Math.atan2(b.vz, b.vx) : Math.atan2(-Math.cos(yaw), -Math.sin(yaw)), k = a + Math.PI + (c.state.slot % 2 ? 0.7 : -0.7) * (1 + (c.state.slot >> 1) * 0.5);
     if (d > 3.2) this.goTo(m, { x: b.x + Math.cos(k) * 3, y: b.y, z: b.z + Math.sin(k) * 3 }, 1.2); else this.halt(m);
     return true;
+  }
+
+  /** A place to lie in near somebody who lies: tall grass that nobody else has, or else the ground a few steps beside them. */
+  private bed(c: Combatant, b: Spot, r: number): Place {
+    const w = this.room.world(), taken = this.mates(c).map((q) => this.minds.get(q)?.nest ?? q.move), free = (x: number, z: number) => !taken.some((q) => Math.hypot(q.x - x, q.z - z) < 1.9);
+    let at: Spot | null = null, near = Infinity;
+    for (const [x, z] of w.hides(b.x, b.z, r)) {
+      const y = w.groundAt(x, z, b.y + 1.5, 0.12), d = Math.hypot(x - b.x, z - b.z) + this.far(c, { x, y, z }) * 0.5; if (d >= near || y < WATER_LEVEL + 0.1 || Math.abs(y - b.y) > 2.5 || !free(x, z) || !w.hidden({ x, z }, 2) || w.blocked(x, z, 0.4, y + 0.4, y + 1.2)) continue;
+      near = d; at = { x, y, z };
+    }
+    for (let i = 0; i < 12 && !at; i++) {
+      const a = c.state.slot * 2.4 + i * 1.1, l = 2.6 + (i >> 2) * 0.8, x = b.x + Math.cos(a) * l, z = b.z + Math.sin(a) * l, y = w.groundAt(x, z, b.y + 0.8, 0.12);
+      if (Math.abs(y - b.y) < 1 && y > WATER_LEVEL + 0.1 && free(x, z) && !w.blocked(x, z, 0.4, y + 0.4, y + 1.2)) at = { x, y, z };
+    }
+    at ??= { x: c.move.x, y: c.move.y, z: c.move.z };
+    return { ...at, low: 2, cover: false, hid: true, peek: null, score: 0 };
   }
 
   /** Strikes out every guess of where somebody could be that turns out to be empty. */
@@ -431,13 +563,14 @@ export class Crew {
     const p = c.move, ey = p.y + heightOf(p.stance) - 0.2, clouds = this.room.clouds();
     let best: Foe | null = null, top = Infinity, over = false, clean = 1;
     const theirs = this.mates(c).map((q) => this.minds.get(q)).filter((o) => o?.clear).map((o) => o!.foe);
-    const far = skill.far * this.sight, all: Foe[] = this.foes(c).filter((q) => q.move.mode === MODE.GROUND);
-    for (const z of this.room.zombies()) if (z.s !== Z.DEAD && Math.hypot(z.x - p.x, z.z - p.z) < (z.target === c ? 40 : 16)) { let w = this.walkers.get(z); if (!w) this.walkers.set(z, (w = new Walker(z))); all.push(w); }
+    // Its own lamp gives back some of what the dark takes.
+    const pals = this.mates(c), far = skill.far, wit = this.wit, all: Foe[] = this.foes(c).filter((q) => q.move.mode === MODE.GROUND);
+    for (const z of this.room.zombies()) if (z.s !== Z.DEAD && Math.hypot(z.x - p.x, z.z - p.z) < (z.target === c ? 40 : wit < 0.3 ? 16 : z.target && pals.includes(z.target) ? 22 : 0)) { let w = this.walkers.get(z); if (!w) this.walkers.set(z, (w = new Walker(z))); all.push(w); }
     for (const q of all) {
       const o = q.move, dx = o.x - p.x, dz = o.z - p.z, d = Math.hypot(dx, dz);
       const known = q === m.foe && now - m.seen < 1500;
       // Whoever has just fired shows by the flash, further than a person can be made out by itself.
-      if (q.state.safe || d > far * (q.shotAt && now - q.shotAt < 900 ? 2.2 : known && d > far ? 1.6 : 1)) continue;
+      if (q.state.safe || d > this.range(q, d, far, now) * (q.shotAt && now - q.shotAt < 900 ? 2.2 : known && d > far ? 1.6 : 1)) continue;
       if (d > 3 && Math.abs(wrap(Math.atan2(-dx, -dz) - c.state.yaw)) > (known ? 2 : VIEW)) {
         this.hears(c, q, d, now); continue;
       }
@@ -446,12 +579,14 @@ export class Crew {
       const score = d * (known ? 0.6 : 1) * (theirs.includes(q) ? 0.8 : 1) + (o.down ? 60 : 0); if (score >= top) continue;
       const ty = o.y + heightOf(o.stance) * 0.62;
       if (clouds.some((k) => offLine(p.x, ey, p.z, o.x, ty, o.z, k) < k.r * 0.85)) continue;
+      // A light far off is nobody to shoot at yet, but it says where somebody is.
+      if (d > far * 1.3 && !known && this.shines(q) && now - q.shotAt > 900) { if (Math.random() < 0.25 && view(world, p.x, ey, p.z, o.x, o.y + heightOf(o.stance) - 0.1, o.z) > 0) this.knows(c, q as Combatant).sign(o, 1 + d * 0.03, now); continue; }
       const body = view(world, p.x, ey, p.z, o.x, ty, o.z), head = body ? 0 : view(world, p.x, ey, p.z, o.x, o.y + heightOf(o.stance) - 0.15, o.z);
       if (!body && !head) { this.hears(c, q, d, now); continue; }
       top = score; best = q; over = !body; clean = body || head;
     }
     m.clear = !!best; m.over = over; m.clean = clean;
-    if (this.sides.size) this.check(c, world, ey, far, clouds);
+    if (this.sides.size) this.check(c, world, ey, this.dark > 0.3 ? Math.min(far, c.state.lamp ? BEAM : this.gloom(far)) : far, clouds);
     if (!best) { if (m.foe && now - m.seen > 6000) m.foe = null; return; }
     // Somebody new, or somebody lost for a while, has to be noticed first.
     if (best !== m.foe || now - m.seen > 1500) {
@@ -461,6 +596,31 @@ export class Crew {
     m.foe = best; m.seen = now;
     if (!best.dead) this.knows(c, best as Combatant).sight(now);
   }
+  /** How far somebody is seen by nothing but the sky at this hour. */
+  private gloom(far: number) { return far + (Math.min(far, 13 + 8 * this.wit) - far) * this.dark; }
+  /**
+   * From how far a bot sees somebody. In the dark that is what a person sees as well: hardly anything, except whoever carries a light, stands
+   * under a lamp, fires, or is caught by the head lamp of whoever it may be.
+   */
+  private range(q: Foe, d: number, far: number, now: number) {
+    const near = this.gloom(far); if (d <= near || this.dark < 0.05) return near;
+    if (this.shines(q)) return GLOW;
+    if (d <= far && (now - q.shotAt < 900 || this.under(q, now))) return far;
+    for (const o of this.living) {
+      if (!o.state.lamp || (o as Foe) === q || o.state.ride) continue; const dx = q.move.x - o.move.x, dz = q.move.z - o.move.z, l = Math.hypot(dx, dz);
+      if (l < BEAM && Math.abs(wrap(Math.atan2(-dx, -dz) - o.state.yaw)) < 0.45) return Math.max(near, Math.min(far, d + 1));
+    }
+    return near;
+  }
+  /** Whether a lamp that still burns shines on somebody. */
+  private under(q: Foe, now: number) {
+    let l = this.lit.get(q); if (l && now - l.t < 400) return l.on;
+    const m = q.move, gone = this.room.state.dark, w = this.room.world(); let on = false;
+    if (this.dark > 0.5) this.room.lamps().forEach((o, i) => { const r = o.street ? 13 : 8; if (!on && Math.abs(o.x - m.x) < r && Math.abs(o.z - m.z) < r && Math.hypot(o.x - m.x, o.y - m.y - 1, o.z - m.z) < r && !gone.has(String(i)) && sees(w, o.x, o.y - 0.3, o.z, m.x, m.y + 1.2, m.z)) on = true; });
+    if (this.lit.size > 300) this.lit.clear(); this.lit.set(q, { t: now, on }); return on;
+  }
+  /** Whether somebody carries a light in the dark, which can be seen from far away. */
+  private shines(q: Foe) { return !q.dead && this.dark > 0.4 && (q as Combatant).state.lamp; }
   /** Steps that are not quiet give somebody away through a wall and from behind. */
   private hears(c: Combatant, q: Foe, d: number, now: number) {
     if (q.dead || d > HEAR_RUN || q.move.stance > 0.5) return;
@@ -481,6 +641,10 @@ export class Crew {
     m.run = false; m.track = null; m.peer = null; m.range = d;
     // Nobody who has not been noticed gives that away by running about.
     if (m.hold) { this.halt(m); return; }
+    // With the knife it stands and lets them come.
+    if (m.foe!.dead && m.blade) { this.halt(m); return; }
+    // Beside somebody who lies there and shoots, it stays down and shoots too, until it is hit itself.
+    if (m.sly && m.nest && m.nest.low === 2 && this.at(c, m.nest) && now - c.hurtAt > 2500 && (this.leader(c)?.move.stance ?? 0) > 1.5) { this.halt(m); return; }
     if (!m.foe!.dead) {
       const press = this.press(c, m, now), others = [...this.side(c).values()].filter((t) => t.who !== m.foe && now - t.t < 6000 && this.far(c, t) < 60).slice(0, 1), o = m.foe!.move;
       // A gun that does not reach them is no answer: out of sight, and then nearer or away.
@@ -560,13 +724,19 @@ export class Crew {
   private rank(c: Combatant, i: number) { const s = c.inv.slots[i]; return s && s.mag + spareOf(c.inv, i) > 0 ? RANK[WEAPONS[s.w].cls] ?? 5 : 0; }
   /** Whether it has more than a pistol, with rounds for it. */
   private big(c: Combatant) { return this.rank(c, 0) > RANK.pistol || this.rank(c, 1) > RANK.pistol; }
-  /** The slot to give away for a gun on the ground, or -1. A pistol is only for the first minutes, and a gun without rounds is no better. */
+  /** The slot with a rifle for long distances and rounds for it, or -1. Without one nobody lies in wait. */
+  private long(c: Combatant) { return [0, 1].find((i) => { const g = c.inv.slots[i]; return g && isLong(WEAPONS[g.w]) && this.rank(c, i) > 0; }) ?? -1; }
+  /**
+   * The slot to give away for a gun on the ground, or -1. A pistol is only for the first minutes. Of
+   * two others the one goes that is missed the least, if the new one makes the pair better. */
   private swaps(c: Combatant, l: { kind: string; n: number }) {
     if (!isWeapon(l.kind) || !c.inv.slots.every(Boolean) || c.inv.slots.some((s) => s!.w === l.kind)) return -1;
     const w = WEAPONS[l.kind]; if (w.cls === "pistol" || !w.ammo || l.n + c.inv.ammo[w.ammo] < 1) return -1;
-    const [a, b] = [this.rank(c, 0), this.rank(c, 1)], small = [0, 1].map((i) => WEAPONS[c.inv.slots[i]!.w].cls === "pistol");
-    if (small[0] || small[1]) return small[0] && (!small[1] || a <= b) ? 0 : 1;
-    return a === 0 && b === 0 && l.n > 0 ? c.inv.active : -1;
+    const small = [0, 1].map((i) => WEAPONS[c.inv.slots[i]!.w].cls === "pistol"), has = c.inv.slots.map((g, i) => ({ w: WEAPONS[g!.w], rounds: g!.mag + spareOf(c.inv, i) })), it = { w, rounds: l.n + c.inv.ammo[w.ammo] }, now = kit(has);
+    const [a, b] = [kit([it, has[1]]) - now, kit([has[0], it]) - now], best = a >= b ? 0 : 1;
+    if (small[0] || small[1]) return small[0] && (!small[1] || best === 0) ? 0 : 1;
+    // It has to be clearly better, or it would carry guns to and fro.
+    return Math.max(a, b) > 0.08 ? best : -1;
   }
   /** Whether a place is inside the next circle. */
   private inNext(p: { x: number; z: number }) { const z = this.room.state.zone; return Math.hypot(p.x - z.nx, p.z - z.nz) <= z.nr; }
@@ -611,7 +781,9 @@ export class Crew {
     const boss = people[0] ?? (first ? undefined : mates.filter((q) => q.state.bot && q.move.mode === MODE.GROUND).sort((a, b) => (a.state.id < b.state.id ? -1 : 1))[0]);
     if (boss) {
       const d = this.far(c, boss.move), leash = (people.length && armed ? 15 : armed ? 28 : 95) + (c.state.slot % 6) * 1.5;
-      if (boss.state.ride && people.length) {
+      // A bot of the team walks to a vehicle: along with it.
+      const its = this.minds.get(boss); if (its?.car && !boss.state.ride && d < 70 && !this.hurry(c, now)) for (const v of this.room.vehicles()) if (v.id === its.car) { m.loot = ""; this.goTo(m, { x: v.drive.x + 2.2, y: v.drive.y, z: v.drive.z + 2.2 }, 3); return; }
+      if (boss.state.ride) {
         for (const v of this.room.vehicles()) if (v.id === boss.state.ride && v.seats().includes("") && Math.hypot(v.drive.vx, v.drive.vz) < 4 && d < 60) {
           if (d < 5.5) this.room.use(c, { k: "ride", id: v.id });
           if (c.state.ride) this.halt(m); else { m.loot = ""; this.goTo(m, boss.move, 1.5); }
@@ -644,8 +816,8 @@ export class Crew {
       s.loot.forEach((l, key) => {
         if (Math.abs(l.x - c.move.x) > NOTICE || Math.abs(l.z - c.move.z) > NOTICE || m.ban.has(key) || c.shun.has(key) || this.room.crated.has(key) || theirs.some((o) => o.loot === key)) return;
         const d = this.far(c, l) * (isWeapon(l.kind) ? (big ? 0.8 : armed && WEAPONS[l.kind].cls === "pistol" ? 1.2 : 0.3) : isAmmo(l.kind) ? 0.6 : l.kind === "medkit" || l.kind.startsWith("vest") || l.kind.startsWith("helmet") ? 0.7 : 1.3);
-        // What lies beside a person of the team is theirs.
-        if (d >= near || (!worth(s.mode, c, l, s.zombies) && this.swaps(c, l) < 0) || !this.inNext(l) || people.some((q) => Math.hypot(q.move.x - l.x, q.move.z - l.z) < 7)) return;
+        // What lies beside a person of the team is theirs. A first real gun close by is worth a step out of the next circle.
+        if (d >= near || (!worth(s.mode, c, l, s.zombies) && this.swaps(c, l) < 0) || (!this.inNext(l) && (big || !isWeapon(l.kind) || this.far(c, l) > 20)) || people.some((q) => Math.hypot(q.move.x - l.x, q.move.z - l.z) < 7)) return;
         near = d; id = key; at = { x: l.x, y: l.y, z: l.z };
       });
       if (at) { m.loot = id; this.goTo(m, at, 0.2); return; }
@@ -657,7 +829,7 @@ export class Crew {
       if (best >= 0) { m.been.add(best); this.goTo(m, map.lootSpots[best], 0.2); return; }
     }
     // Nothing left to look for: a place to keep watch from, if it can think of one.
-    if (armed && !m.scouts && now >= m.nextPost) { this.lookOut(c, m, now); return; }
+    if (armed && !m.scouts && now >= m.nextPost && (people.length || this.long(c) >= 0)) { this.lookOut(c, m, now); return; }
     // Otherwise it waits a little, listens, and moves on.
     if (now < m.wait) return;
     m.wait = now + 5000 + Math.random() * 9000;
@@ -665,11 +837,87 @@ export class Crew {
     if (to && this.inNext(to)) this.goTo(m, to, 0.5);
   }
 
-  /** In a vehicle. A bot only rides along, and gets out when nobody it knows is at the wheel. */
+  /**
+   * Whether it is on the way to a vehicle. One is worth it for a long way, when it stands closer than the time it saves, nobody is
+   * about, and it has something in the tank. A person of the team is only followed that way, never left behind.
+   */
+  private hitch(c: Combatant, m: Mind, now: number): boolean {
+    const p = c.move, z = this.room.state.zone, wit = this.wit, dead = this.room.zombies().length > 0;
+    const calm = now - c.hurtAt > 6000 && now >= m.pinned && !m.sly && !(m.track && now - m.track.t < 15000 && this.far(c, m.track) < 80);
+    if (m.car) {
+      let v: Vehicle | undefined; for (const q of this.room.vehicles()) if (q.id === m.car) v = q;
+      const d = v ? Math.hypot(v.drive.x - p.x, v.drive.z - p.z) : 0;
+      if (!v || !m.trip || !calm || v.hp < v.def.hp * 0.35 || v.seats().some(Boolean) || now > m.carBy) { if (v && now > m.carBy) m.duds.add(m.car); m.car = ""; m.trip = m.course = null; this.halt(m); return false; }
+      const side = { x: v.drive.x + Math.cos(v.drive.yaw) * (v.def.half[0] + 0.7), y: v.drive.y, z: v.drive.z - Math.sin(v.drive.yaw) * (v.def.half[0] + 0.7) }, other = { x: v.drive.x * 2 - side.x, y: side.y, z: v.drive.z * 2 - side.z };
+      // It looks for the way before it gets there. Some places cannot be driven to.
+      m.course ??= this.paths!.drive(v.drive, m.trip.to);
+      if (m.course.done && !this.leads(m, v)) { m.car = ""; m.trip = m.course = null; m.nextRide = now + 25000; this.halt(m); return false; }
+      m.loot = "";
+      if (d < 4.2) { this.room.use(c, { k: "ride", id: v.id }); if (c.state.ride) { m.car = ""; m.waitCar = now + 10000; this.halt(m); return true; } }
+      this.goTo(m, this.far(c, side) < this.far(c, other) ? side : other, 1); return true;
+    }
+    if (now < m.nextRide || !calm || !this.paths?.far) return false;
+    m.nextRide = now + 1500 + Math.random() * 1500;
+    // The engine calls the dead from far away, so at night only whoever is late takes one.
+    if (dead && wit > 0.3 && !this.hurry(c, now)) return false;
+    // Whoever leads a team without people decides for it.
+    const boss = this.leader(c) ?? this.mates(c).filter((q) => q.state.bot && !q.move.down && q.state.id < c.state.id).sort((a, b) => (a.state.id < b.state.id ? -1 : 1))[0], near = 85; if (boss && this.far(c, boss.move) < 90) return false;
+    let goal: Spot | null = m.goal, away = goal ? Math.hypot(goal.x - p.x, goal.z - p.z) : 0;
+    // With what it needs in the bag and a vehicle at hand it may as well move on to where the next circle will be.
+    if (away < near && !boss && this.big(c) && z.stage < 4 && z.nr > 120 && !m.post && Math.random() < 0.3 && [...this.room.vehicles()].some((v) => Math.hypot(v.drive.x - p.x, v.drive.z - p.z) < 60 && !v.seats().some(Boolean) && !m.duds.has(v.id))) {
+      const q = this.paths.far.spot(z.nx, z.nz, z.nr * 0.6), d = q ? Math.hypot(q.x - p.x, q.z - p.z) : 0; if (q && d > 170) { goal = q; away = d; }
+    }
+    if (!goal || away < near) return false;
+    let best: Vehicle | null = null, gain = 5 + 5 * (1 - wit);
+    for (const v of this.room.vehicles()) {
+      const g = v.drive, d = Math.hypot(g.x - p.x, g.z - p.z);
+      if (d > 110 || m.duds.has(v.id) || v.seats().some(Boolean) || v.hp < v.def.hp * 0.5 || v.fuel < 6 || Math.abs(g.y - p.y) > 25 || Math.hypot(g.x - z.x, g.z - z.z) > z.r || [...this.minds.values()].some((o) => o.car === v.id)) continue;
+      const saves = away / PACE - (d / PACE + 5 + Math.hypot(goal.x - g.x, goal.z - g.z) / 13); if (saves > gain) { gain = saves; best = v; }
+    }
+    if (!best) return false;
+    m.car = best.id; m.carBy = now + 9000 + (Math.hypot(best.drive.x - p.x, best.drive.z - p.z) / PACE) * 1600; m.trip = newTrip(goal, now); m.course = null; this.halt(m); return this.hitch(c, m, now);
+  }
+  /** Whether the course that was found is of use: there is one, and it does not lead around half the island. */
+  private leads(m: Mind, v: Vehicle) {
+    const l = m.course?.legs; if (!l || l.length < 8) return false;
+    return l.reduce((n, q, i) => n + (i ? Math.hypot(q.x - l[i - 1].x, q.z - l[i - 1].z) : 0), 0) < Math.hypot(m.trip!.to.x - v.drive.x, m.trip!.to.z - v.drive.z) * 1.9 + 60;
+  }
+  /** In a vehicle: at the wheel for as long as its trip goes on, or beside somebody of the team who drives. */
   private sit(c: Combatant, m: Mind) {
-    this.halt(m); m.clear = false;
-    for (const v of this.room.vehicles()) if (v.id === c.state.ride) { const by = v.seats()[0]; if (c.state.seat !== 0 && this.mates(c).some((q) => q.state.id === by && !q.state.bot)) return; }
-    this.room.use(c, { k: "ride", id: "" });
+    const now = this.room.now(), out = () => { m.trip = m.course = null; m.nextRide = now + 15000; this.room.use(c, { k: "ride", id: "" }); };
+    this.halt(m); m.clear = false; let v: Vehicle | undefined; for (const q of this.room.vehicles()) if (q.id === c.state.ride) v = q;
+    if (!v) { out(); return; }
+    const speed = Math.hypot(v.drive.vx, v.drive.vz), by = v.seats()[0];
+    if (c.state.seat !== 0) {
+      const at = this.mates(c).find((q) => q.state.id === by); if (at) return;
+      if (speed < 7) out(); return;
+    }
+    if (this.dark > 0.55 !== c.state.lamp) this.room.lamp(c, this.dark > 0.55);
+    // Shot at in a slow vehicle, or in one about to burn, nobody stays seated. At speed it drives on.
+    const bad = v.hp < v.def.hp * 0.3 || !v.power, hit = now - c.hurtAt < 1200 && speed < 9;
+    // Somebody of the team lies on the ground, or the person it was catching up with is close by.
+    const mates = this.mates(c), here = mates.some((q) => (q.move.down && !q.state.help && this.far(c, q.move) < 90) || (!q.state.bot && q.move.mode === MODE.GROUND && !q.state.ride && this.far(c, q.move) < 30));
+    if (!m.trip || bad || hit || here) { m.trip = null; if (speed < 7.5 || v.hp < v.def.hp * 0.12) out(); return; }
+    if (!m.trip.legs) {
+      m.course ??= this.paths!.drive(v.drive, m.trip.to); if (!m.course.done) return;
+      if (!this.leads(m, v)) { m.duds.add(v.id); out(); return; }
+      m.trip.legs = m.course.legs; m.trip.leg = 0; m.course = null;
+    }
+  }
+  /** Hands and feet at the wheel. */
+  private wheel(c: Combatant, m: Mind, world: World, now: number, ms: number) {
+    const s = c.state; if (s.seat !== 0) { this.send(c, m, 0, s.yaw, s.pitch, ms); return; }
+    let v: Vehicle | undefined; for (const q of this.room.vehicles()) if (q.id === s.ride) v = q;
+    if (!v) return;
+    const stop = Math.hypot(v.drive.vx, v.drive.vz) > 0.5 ? BTN.JUMP : 0, t = m.trip, pals = this.mates(c).filter((q) => q.state.ride !== v!.id && Math.hypot(q.move.x - v!.drive.x, q.move.z - v!.drive.z) < 45);
+    if (!t?.legs) { this.send(c, m, stop, s.yaw, 0, ms); return; }
+    // Whoever of the team is near and has room gets a moment to climb in.
+    if (now < m.waitCar && t.leg === 0 && v.seats().includes("") && now - c.hurtAt > 5000 && pals.some((q) => q.state.bot && !q.state.ride && !q.move.down && this.far(c, q.move) < 45)) { this.send(c, m, stop, s.yaw, 0, ms); return; }
+    const r = steer(world, v, t, 0.62 + 0.26 * this.wit, pals.map((q) => q.move), now);
+    if (r.lost || now - t.since > 150000) { if (r.lost && this.paths?.far) this.paths.far.avoid(v.drive); m.duds.add(v.id); m.trip = null; }
+    if (r.there) { m.trip = null; }
+    const yaw = wrap(s.yaw + within(wrap(v.drive.yaw - s.yaw), 4 * (ms / 1000)));
+    this.send(c, m, r.bt, yaw, 0, ms);
   }
 
   /** In the plane. Bots of a person's team leave right after them, and every other team has a place of its own to land at. */
@@ -740,19 +988,21 @@ export class Crew {
     const off = Math.abs(wrap(Math.atan2(-dx, -dz) - o.state.yaw)); return off < (o.buttons & BTN.AIM ? 0.14 : 0.3) && d < 90 && !this.room.world().hidden(q.move, q.move.stance);
   }
   /**
-   * Whether it is better not to shoot yet. Somebody who has no idea can be left to come nearer, stand still or start a fight with others, or
-   * to walk by, if the chances are poor. The longer it waits the less it asks for, since they may be gone the next moment.
+   * Whether it is better not to shoot yet. Somebody far away who has no idea can be left to stand still or start a fight
+   * with others for a few seconds, if the chances are poor. The longer it waits the less it asks for, since they may be gone the next moment.
    */
   private bides(c: Combatant, m: Mind, skill: (typeof SKILL)[number], now: number) {
     const f = m.foe!; if (f.dead || this.room.state.mode === "hold" || this.room.state.mode === "gungame") return false;
     const o = f as Combatant, d = this.far(c, o.move);
-    if (d < 11 || o.move.down || now - c.hurtAt < 5000 || now - c.shotAt < 3500) { m.aimed = 0; return false; }
+    const v = o.move, dx = c.move.x - v.x, dz = c.move.z - v.z, l = Math.hypot(dx, dz) || 1, comes = (v.vx * dx + v.vz * dz) / l;
+    // Only a rifle for long distances gains by waiting, and only as long as they stay away. In a few seconds a runner would be here.
+    if (!isLong(c.weapon) || d < 30 || (comes > 1.5 && d < 30 + comes * 5) || o.move.down || now - c.hurtAt < 5000 || now - c.shotAt < 3500) { m.aimed = 0; return false; }
     for (const q of [c, ...this.mates(c)]) if (now - q.shotAt < 3000 || (this.far(c, q.move) < 60 && this.noticed(o, q))) return false;
     if (!m.aimed) { m.aimed = now; }
-    const v = o.move, dx = c.move.x - v.x, dz = c.move.z - v.z, l = Math.hypot(dx, dz) || 1, fl = o.state.flags, late = this.room.mode().royale && this.room.state.alive <= 6;
-    const good = worthIt({ d, speed: Math.hypot(v.vx, v.vz), clear: m.clean, busy: !!(fl & (FLAG.RELOAD | FLAG.HEAL | FLAG.BUSY)), fights: now - o.shotAt < 4000, away: Math.cos(Math.atan2(-dx, -dz) - o.state.yaw) < 0, nears: (v.vx * dx + v.vz * dz) / l > 1.5 }, skill.calm);
-    const press = this.press(c, m, now), time = 3500 + 9000 * m.guile, asks = (0.3 + 0.45 * m.guile + (late ? 0.1 : 0) + Math.max(0, 0.45 - press)) * skill.wit * (this.room.mode().royale || this.room.state.mode === "sniper" ? 1 : 0.55);
-    return good < asks * Math.max(0, 1.15 - (now - m.aimed) / time);
+    const fl = o.state.flags, late = this.room.mode().royale && this.room.state.alive <= 6;
+    const good = worthIt({ d, speed: Math.hypot(v.vx, v.vz), clear: m.clean, busy: !!(fl & (FLAG.RELOAD | FLAG.HEAL | FLAG.BUSY)), fights: now - o.shotAt < 4000, away: Math.cos(Math.atan2(-dx, -dz) - o.state.yaw) < 0, nears: comes > 1.5 }, skill.calm);
+    const press = this.press(c, m, now), time = 1500 + 3000 * m.guile, asks = (0.3 + 0.45 * m.guile + (late ? 0.1 : 0) + Math.max(0, 0.45 - press)) * skill.wit * (this.room.mode().royale || this.room.state.mode === "sniper" ? 1 : 0.55);
+    return good < asks * Math.max(0, 1 - (now - m.aimed) / time);
   }
 
   /** What is worth keeping an eye on: an air drop on the ground, somebody heard, or the side from which people have to come into the circle. */
@@ -772,9 +1022,10 @@ export class Crew {
   private lurk(c: Combatant, m: Mind, now: number, boss: Combatant | undefined) {
     const s = this.room.state, far = this.paths?.far, world = this.room.world(), wit = this.wit; if (!far) return false;
     // With a person in the team it only does so while they stay where they are.
+    if (!boss && this.long(c) < 0) { m.post = null; m.scouts = 0; return false; }
     const by = boss && this.manners.get(boss); if (boss && !(by && by.still > 0.75)) { m.post = null; m.scouts = 0; return false; }
     if (m.post) {
-      if (now >= m.postUntil || (m.fired > 3 && m.range > 35 && !m.clear && now - m.seen > 2500)) { m.post = null; m.fired = 0; m.nextPost = now + 4000 + Math.random() * 25000 * (1.2 - m.guile); return false; }
+      if (now >= m.postUntil || (m.fired > 0 && !m.clear && now - c.shotAt > 1500 && this.room.zombies().length) || (m.fired > 3 && m.range > 35 && !m.clear && now - m.seen > 2500)) { m.post = null; m.fired = 0; m.nextPost = now + 4000 + Math.random() * 25000 * (1.2 - m.guile); return false; }
       if (!this.at(c, m.post, 1.1)) { if (!m.goal) this.goTo(m, m.post, 0.4); return true; }
       this.halt(m); m.face = m.post.yaw; return true;
     }
@@ -804,7 +1055,8 @@ export class Crew {
     const p = c.move, s = c.state, dt = ms / 1000;
     let bt = 0, go: number | null = null, yaw = s.yaw, pitch = s.pitch, turn = skill.turn, want = s.yaw, tilt = 0;
     if (p.mode === MODE.PLANE) { this.board(c, m); return; }
-    if (s.tow || s.ride) return;
+    if (s.ride) { this.wheel(c, m, world, now, ms); return; }
+    if (s.tow) return;
     if (p.mode !== MODE.GROUND) { this.glide(c, m, dt); return; }
     const still = p.down || !!c.busy;
     // On a ladder there is nothing else to do, and whoever has begun goes on to its end.
@@ -828,7 +1080,10 @@ export class Crew {
     if (!still && now < m.pushUntil) go = m.push;
     // In its place it gets up to shoot and down again, or steps out from behind the corner and back.
     const nest = !still && m.nest && !m.way && !m.legs && this.at(c, m.nest, 2) ? m.nest : null, busy = c.reloadUntil > now || c.healUntil > now;
-    let duck = m.quiet > 1 && (m.sly > 0 || !m.clear) ? 1 : 0;
+    let duck = m.quiet > 1 && (m.sly > 0 || !m.clear) ? (m.quiet > 2 ? 2 : 1) : 0;
+    if (m.tread > 1 && !m.clear) duck = Math.max(duck, 1);
+    // Around those that have not noticed it.
+    if (go !== null && m.shy && !m.prey && !m.clear && !m.dash) { const x = p.x - m.shy.x, z = p.z - m.shy.z, l = Math.hypot(x, z) || 1, k = Math.max(0, 1 - l / 9) * 1.5; if (k > 0) { const gx = -Math.sin(go) + (x / l) * k, gz = -Math.cos(go) + (z / l) * k, a = Math.atan2(-gx, -gz); if (this.open(p, { x: p.x - Math.sin(a) * 1.3, y: p.y, z: p.z - Math.cos(a) * 1.3 }, world)) go = a; } }
     if (nest) {
       if (now >= m.upUntil) {
         m.up = !m.up;
@@ -844,7 +1099,7 @@ export class Crew {
     if (go !== null && !nest && !m.clear && !p.swim && now - c.hurtAt < 2600 && this.wit > 0.3) { const a = go + (Math.sin(now / 210 + c.state.slot) > 0 ? 0.6 : -0.6); if (this.open(p, { x: p.x - Math.sin(a) * 1.4, y: p.y, z: p.z - Math.cos(a) * 1.4 }, world)) go = a; }
     const foe = m.foe && m.foe.state.alive && m.clear && !still && !p.swim && !(m.dash && m.way) ? m.foe : null;
     // The dead that come too close get the knife.
-    if (foe?.dead && now >= m.nextCut && (!c.weapon.ammo || !c.inv.slots[c.inv.active]?.mag || c.reloadUntil) && Math.hypot(foe.move.x - p.x, foe.move.z - p.z) < STAB_REACH + 0.3) { m.nextCut = now + SLASH_MS + 40; this.room.use(c, { k: "slash", id: String(foe.dead.id) }); }
+    if (foe?.dead && now >= m.nextCut && (m.blade || !c.weapon.ammo || !c.inv.slots[c.inv.active]?.mag || c.reloadUntil) && Math.hypot(foe.move.x - p.x, foe.move.z - p.z) < STAB_REACH + 0.3) { m.nextCut = now + SLASH_MS + 40; this.room.use(c, { k: "slash", id: String(foe.dead.id) }); }
     if (m.nade && !still) {
       want = Math.atan2(-(m.nade.x - p.x), -(m.nade.z - p.z)); tilt = 0.55; turn = Math.max(turn, 5); if (m.nade.k === "frag") go = null;
       if (now >= m.nade.at) {
@@ -870,7 +1125,7 @@ export class Crew {
       }
       // It shoots when it believes to be on them, which is not the same as being on them.
       const off = m.aim.off, near = flat < (w.ammo ? w.range * 0.6 : 1.9), slot = c.inv.slots[c.inv.active];
-      if (now >= m.since && !m.mute && !m.hold && near && off < Math.max(w.auto || !w.ammo ? 0.02 : 0.008, (w.auto ? 0.75 : 0.5) / flat) * (1.5 - 0.5 * this.wit) && now >= m.restUntil && (!w.ammo || slot?.mag) && now >= c.nextFire) {
+      if (now >= m.since && !m.mute && !m.hold && !(foe.dead && m.blade) && near && off < Math.max(w.auto || !w.ammo ? 0.02 : 0.008, (w.auto ? 0.75 : 0.5) / flat) * skill.eager && now >= m.restUntil && (!w.ammo || slot?.mag) && now >= c.nextFire) {
         const f = Math.cos(pitch);
         m.fired++; this.room.fire(c, { s: ++m.shot, yaw, pitch, d: [-Math.sin(yaw) * f, Math.sin(pitch), -Math.cos(yaw) * f], t: now });
         // The gun kicks as it does for everybody. Some of that is pulled down at once, the rest has to be seen first.
@@ -879,7 +1134,8 @@ export class Crew {
         if (!w.auto) m.restUntil = now + w.interval + 60 + Math.random() * skill.rest * 0.5;
         else if (++m.burst >= (flat < 9 ? 14 : 5 + Math.random() * 4)) { m.burst = 0; m.restUntil = now + skill.rest * (0.6 + Math.random() * 0.8); }
       }
-    } else if (!still) {
+    } else if (foe) { /* something is there: the head stops where it is, and with it the light on it */ }
+    else if (!still) {
       // It watches the most likely place while it is near, and looks where it goes otherwise.
       const t = m.track, set = nest || post, o = m.dash ? null : m.peer && m.quiet ? m.peer : t && (set || now - t.t < 2500) ? (t.guesses.length && set ? t.at : t) : null;
       if (o && (set || Math.hypot(o.x - p.x, o.z - p.z) > 2)) { want = Math.atan2(-(o.x - p.x), -(o.z - p.z)); tilt = Math.max(-0.7, Math.min(0.7, Math.atan2(o.y - p.y, Math.hypot(o.x - p.x, o.z - p.z)))); }
@@ -901,7 +1157,7 @@ export class Crew {
       }
       const e = Math.round(wrap(go - yaw) / (Math.PI / 4));
       bt |= [BTN.BACK, BTN.BACK | BTN.RIGHT, BTN.RIGHT, BTN.FWD | BTN.RIGHT, BTN.FWD, BTN.FWD | BTN.LEFT, BTN.LEFT, BTN.BACK | BTN.LEFT, BTN.BACK][e + 4];
-      if (!foe && !c.healUntil && !m.quiet && !duck && !nest && bt & BTN.FWD) bt |= BTN.SPRINT;
+      if (!foe && !c.healUntil && !m.quiet && !m.tread && !duck && !nest && bt & BTN.FWD) bt |= BTN.SPRINT;
       // Held up: a hop gets it over most things, and after a while it looks for another way.
       m.stuck = Math.hypot(p.vx, p.vz) < (duck ? 0.35 : 0.7) && !p.vault ? m.stuck + ms : Math.max(0, m.stuck - ms * 2);
       if (m.stuck > 350 && now >= m.hop) { m.hop = now + 500; bt |= BTN.JUMP; }
@@ -921,7 +1177,7 @@ export class Crew {
     // A bank is climbed with a jump.
     if (p.swim && m.legs && !m.legs[m.leg]?.wet) bt |= BTN.JUMP;
     // Nobody creeps up a step or over a wall.
-    if (duck && !(bt & BTN.JUMP)) bt |= duck > 1 && (nest || go === null) ? BTN.PRONE : BTN.CROUCH;
+    if (duck && !(bt & BTN.JUMP)) bt |= duck > 1 && (nest || go === null || m.quiet > 2) ? BTN.PRONE : BTN.CROUCH;
     this.send(c, m, bt, yaw, pitch, ms);
   }
 
