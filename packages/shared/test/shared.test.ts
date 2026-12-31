@@ -488,7 +488,7 @@ describe("weapons and modes", () => {
   });
   it("ignores malformed settings", () => {
     const d = defaultSettings("survival");
-    for (const bad of [null, 5, "x", [], { mode: "toString" }, { duration: NaN }, { squad: 7 }, { size: "XL" }, { map: "toString" }, { map: 3 }]) expect(mergeSettings(d, bad)).toEqual(d);
+    for (const bad of [null, 5, "x", [], { mode: "toString" }, { duration: NaN }, { squad: 9 }, { size: "XL" }, { map: "toString" }, { map: 3 }]) expect(mergeSettings(d, bad)).toEqual(d);
   });
 });
 
@@ -818,6 +818,13 @@ describe("teams in a royale", () => {
     for (const squad of SQUADS) expect(mergeSettings(defaultSettings("waves"), { squad }).squad).toBe(ONE_TEAM);
     expect((["classic", "tdm", "hold", "gungame", "sniper", "survival"] as const).map((m) => defaultSettings(m).squad)).toEqual([4, 0, 0, 1, 1, 1]);
     expect(mergeSettings(defaultSettings("classic"), { mode: "sniper" }).squad).toBe(1); expect(mergeSettings(defaultSettings("classic"), { mode: "sniper", squad: 3 }).squad).toBe(3);
+  });
+  it("has teams of five to eight, which stay even in an arena until people choose otherwise", () => {
+    for (const squad of [5, 6, 7, 8]) for (const mode of ["classic", "tdm", "sniper"] as const) {
+      const m = rulesOf({ mode, squad }), n = Array.from({ length: m.sides }, () => 0); expect(m).toMatchObject({ teams: true, crew: squad }); expect(m.sides * squad).toBeGreaterThanOrEqual(MAX_PLAYERS);
+      const mine = Array.from({ length: squad }, () => 0); expect(nextTeam(m, [...mine.slice(1), 1], 1)).toBe(0); expect(nextTeam(m, [...mine, 1], 1)).not.toBe(0);
+      for (let i = 0; i < MAX_PLAYERS; i++) n[seatTeam(m, n)]++; expect(Math.max(...n)).toBeLessThanOrEqual(squad); if (mode !== "classic") expect(n).toEqual([5, 5]);
+    }
   });
   it("lets everybody play in one team, in a royale only", () => {
     const s = mergeSettings(defaultSettings("classic"), { squad: ONE_TEAM, zombies: true }), m = rulesOf(s); expect(s).toMatchObject({ squad: ONE_TEAM, zombies: true, size: "XL" }); expect(isCoop(m)).toBe(true);

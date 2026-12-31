@@ -247,3 +247,16 @@ it.concurrent("team deathmatch: everyone picks two guns before the start and may
   expect(guns(b)).toEqual(["lmg", "pistol"]);
   await leave([host, b]);
 }, 60000);
+
+it("plays with a team of eight against two, and turns the ninth away from it", async () => {
+  const lead = await new Bot(REAL, "Lead").create({ mode: "tdm", squad: 8 }), rest = await Promise.all(Array.from({ length: 9 }, (_, i) => new Bot(REAL, `M${i}`).join(lead.state.code))), all = [lead, ...rest];
+  const count = (t: number) => [...lead.state.players.values()].filter((p: any) => p.team === t).length;
+  await until(() => lead.state.players.size === 10); expect([lead.state.squad, count(0), count(1)]).toEqual([8, 5, 5]);
+  const over = all.filter((b) => b.me.team === 1); for (const b of over.slice(0, 3)) b.room.send("team", 0); await until(() => count(0) === 8);
+  over[3].room.send("team", 0); await until(() => over[3].notices.includes("That team is full")); expect(count(0)).toBe(8);
+  rest.forEach((b) => b.room.send("ready", true)); await until(() => rest.every((b) => b.me.ready)); lead.room.send("start"); await until(() => all.every((b) => b.state.phase === "playing"), 12000, "playing");
+  // Both sides start from their own base.
+  const spots = lead.world.map.spawns!, base = (p: any) => spots.slice().sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z))[0].team;
+  expect([...lead.state.players.values()].filter((p: any) => base(p) === p.team).length).toBeGreaterThan(7);
+  await Promise.all(all.map((b) => b.room.leave()));
+}, 40000);

@@ -66,7 +66,7 @@ function Rule<T extends string | number>({ icon, label, value, options, onChange
   return (
     <div className={`bg-coal p-3 ${tall || wide ? "col-span-2 tall:col-span-1" : ""}`} role="radiogroup" aria-label={label}>
       <Name icon={icon}>{label}</Name>
-      <span className={`mt-2 ${options.length > 4 && tall ? "grid auto-cols-fr grid-flow-col gap-1.5 tall:grid-flow-row tall:grid-cols-3" : "flex gap-1.5"}`}>
+      <span className={`mt-2 ${options.length > 4 && tall ? "grid grid-cols-5 gap-1.5 tall:grid-cols-3" : "flex gap-1.5"}`}>
         {options.map((o) => (
           <button key={o.id} type="button" role="radio" aria-checked={o.id === value} onClick={() => { sfx.ui(); onChange(o.id); }}
             className={`flex min-w-0 flex-1 flex-col items-center justify-center gap-1 px-1 font-display text-lg font-semibold leading-none ${tall ? "h-16" : "h-11 min-h-[44px]"} ${o.id === value ? "bg-ember text-[#1a130b]" : "bg-steel hover:bg-line active:bg-line"}`}>{o.picture}{o.name}</button>

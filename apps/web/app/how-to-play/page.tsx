@@ -60,7 +60,7 @@ export default function HowToPlayPage() {
 
         <h2 className={H2}>Game modes</h2>
         <dl>{Object.values(MODES).map((m) => <div key={m.id} className="grid gap-x-6 border-b border-steel py-3 sm:grid-cols-[12rem_1fr]"><dt className="font-display text-xl font-semibold">{m.name}</dt><dd className="text-ash">{m.summary}</dd></div>)}</dl>
-        <p className="mt-4 text-ash">In every mode except Classic royale and Zombie waves you come back {RESPAWN_S} seconds after a death. They can be played solo, as duo, trio or squad, or in two big teams. Zombie waves is for one player or everybody together. Classic royale can also be played as one team, everybody together against the zone and, if you like, the zombies. You win if somebody is still alive when the final circle closes.</p>
+        <p className="mt-4 text-ash">In every mode except Classic royale and Zombie waves you come back {RESPAWN_S} seconds after a death. They can be played solo, as duo, trio or squad, in teams of 5 to 8, or in two big teams. Zombie waves is for one player or everybody together. Classic royale can also be played as one team, everybody together against the zone and, if you like, the zombies. You win if somebody is still alive when the final circle closes.</p>
 
         <h2 className={H2}>A classic match</h2>
         <ol className="list-decimal space-y-3 pl-6 marker:text-ember">

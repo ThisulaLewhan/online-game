@@ -36,7 +36,7 @@ export const ONE_TEAM = 10;
 const arena = { royale: false, respawns: true, teams: false, sides: 2, crew: 0, hasTarget: true, endless: false, duration: 10, target: 20, lootFill: 0.9, loadout: false, squad: 1 };
 
 export const MODES: Record<GameModeId, GameMode> = {
-  classic: { ...arena, royale: true, respawns: false, hasTarget: false, endless: true, squad: 4, id: "classic", name: "Classic royale", summary: "Jump from the plane, find weapons and stay inside the closing zone. Alone, in pairs or as a squad. The last team standing wins.", duration: 25, target: 0 },
+  classic: { ...arena, royale: true, respawns: false, hasTarget: false, endless: true, squad: 4, id: "classic", name: "Classic royale", summary: "Jump from the plane, find weapons and stay inside the closing zone. Alone, in pairs or in teams of up to 8. The last team standing wins.", duration: 25, target: 0 },
   tdm: { ...arena, squad: 0, loadout: true, id: "tdm", name: "Team deathmatch", summary: "Choose your weapons before it starts, and again after any death. Two teams have a base each, smaller teams and solo players start anywhere. The higher score wins.", target: 30 },
   hold: { ...arena, squad: 0, id: "hold", name: "Hold the zone", summary: "Everybody fights over a marked spot. Choose your weapons first. Every second one side holds it alone, it wins a point and the others lose one. No clock: the match runs until a side has the points.", endless: true, duration: 0, target: 100, loadout: true },
   gungame: { ...arena, id: "gungame", name: "Gun game", summary: "Every kill hands you the next weapon. The first player to finish the list wins, for their team too if they have one.", hasTarget: false, endless: true, duration: 0, target: 0 },
@@ -46,13 +46,13 @@ export const MODES: Record<GameModeId, GameMode> = {
 };
 
 /** Players in one team, in every mode. 0 is two teams of any size. */
-export const SQUADS = [1, 2, 3, 4, 0] as const;
+export const SQUADS = [1, 2, 3, 4, 5, 6, 7, 8, 0] as const;
 export const squadsOf = (mode: GameModeId): readonly number[] => (mode === "waves" ? [ONE_TEAM] : MODES[mode].royale ? [...SQUADS, ONE_TEAM] : SQUADS);
 /** Whether nobody in the match is an opponent. A royale like that is won by lasting until the final circle closes. */
 export const isCoop = (m: GameMode) => m.teams && m.sides === 1;
-export const SQUAD_NAMES: Record<number, string> = { 1: "Solo", 2: "Duo", 3: "Trio", 4: "Squad", 0: "Two teams", [ONE_TEAM]: "One team" };
+export const SQUAD_NAMES: Record<number, string> = { 1: "Solo", 2: "Duo", 3: "Trio", 4: "Squad", 5: "Team of 5", 6: "Team of 6", 7: "Team of 7", 8: "Team of 8", 0: "Two teams", [ONE_TEAM]: "One team" };
 /** Room for everybody in teams of that size. */
-const SQUAD_SIDES: Record<number, number> = { 2: 5, 3: 4, 4: 3, 0: 2, [ONE_TEAM]: 1 };
+const SQUAD_SIDES: Record<number, number> = { 2: 5, 3: 4, 4: 3, 5: 2, 6: 2, 7: 2, 8: 2, 0: 2, [ONE_TEAM]: 1 };
 /** Bots a royale has room for beside the people. */
 export const ROYALE_BOTS = 50;
 /** Teams of a royale: enough for everybody, bots included. */
@@ -197,7 +197,8 @@ export function nextTeam(m: GameMode, all: number[], mine: number): number | nul
 }
 /** Where someone new belongs, given how many are in each team. Small teams fill up once there are two teams to play each other. */
 export function seatTeam(m: GameMode, n: number[]) {
-  if (!m.crew) return n.indexOf(Math.min(...n));
+  // Two teams stay even, also when each could hold nearly everybody.
+  if (!m.crew || m.sides === 2) return n.indexOf(Math.min(...n));
   const half = n.filter((k) => k).length > 1 ? n.findIndex((k) => k > 0 && k < m.crew) : -1;
   return half >= 0 ? half : Math.max(0, n.indexOf(0));
 }

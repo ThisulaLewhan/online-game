@@ -1068,7 +1068,7 @@ export class BattleRoom extends Room<{ state: RoomState }> {
   private crew(c: Combatant) { return [...this.combatants.values()].filter((q) => q !== c && q.state.alive && this.mode.teams && q.state.team === c.state.team); }
   /** Puts a player into the arena, at the start or after an elimination, with what the mode gives them. */
   private enterArena(c: Combatant, back: boolean) {
-    const [x, y, z] = spawnPoint(this.world, this.mode.teams && !this.mode.crew ? c.state.team : -1, this.foesOf(c), this.crew(c), this.rng), yaw = Math.atan2(x, z);
+    const [x, y, z] = spawnPoint(this.world, this.mode.teams && this.mode.sides === 2 ? c.state.team : -1, this.foesOf(c), this.crew(c), this.rng), yaw = Math.atan2(x, z);
     c.spawn(x, y, z, yaw, MODE.GROUND, back);
     c.safeUntil = Math.max(this.now, this.state.startAt) + SPAWN_SAFE_MS;
     c.state.safe = true;

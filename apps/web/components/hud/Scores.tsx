@@ -16,6 +16,18 @@ export function Leaderboard({ hud, touch }: { hud: Hud; touch: boolean }) {
   // With many bots around, the list keeps to the team, or to the best few and yourself.
   const crowd = list.length > 10, first = list.slice(0, 5);
   if (crowd) list = teams ? list.filter((r) => r.team === mine).slice(0, 10) : first.some((r) => r.id === me) ? first : [...first, ...list.filter((r) => r.id === me)];
+  const mates = teams ? list.filter((r) => r.team === mine) : [];
+  // A larger team does not fit there by name, so everybody is a number with their health under it.
+  if (touch && mates.length > 4) return (
+    <ol data-testid="ranks" className="grid w-full gap-x-1 gap-y-[3px] bg-ink/65 p-1" style={{ gridTemplateColumns: `repeat(${mates.length > 8 ? 5 : 4}, minmax(0, 1fr))` }}>
+      {mates.map((p) => (
+        <li key={p.id} aria-label={`${p.name}${p.alive ? p.down ? ", down" : "" : ", out"}`} className={p.alive ? "" : "opacity-35"}>
+          <b className={`block text-center text-[11px] font-bold leading-[14px] text-ink [text-shadow:none] ${p.id === me ? "outline outline-1 outline-bone" : ""} ${p.alive ? "" : "line-through"}`} style={{ background: mateColor(no(p.id)) }}>{no(p.id)}</b>
+          <span className="mt-0.5 block h-[3px] bg-ink/70">{p.hp !== null && p.alive && <span className={`block h-full ${p.down || p.hp <= MAX_HP * 0.3 ? "bg-blood" : "bg-[#a9d06a]"}`} style={{ width: `${Math.min(100, (p.hp / (p.down ? DOWN_HP : MAX_HP)) * 100)}%` }} />}</span>
+        </li>
+      ))}
+    </ol>
+  );
   // A phone has room for three lines between the map and the controls.
   if (touch) list = teams ? list.filter((r) => r.team === mine).slice(0, 3) : list.length > 3 ? [...list.slice(0, 3 - Number(list.findIndex((r) => r.id === me) > 2)), ...list.filter((r, i) => r.id === me && i > 2)] : list;
   return (

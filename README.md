@@ -21,7 +21,7 @@ Open http://localhost:3000. The game server runs on port 2567.
 
 ## Game modes
 
-The host picks the mode and its rules in the lobby. The server checks and applies them. Every mode except Zombie waves can be played solo, as duo, trio or squad, or in two teams of any size.
+The host picks the mode and its rules in the lobby. The server checks and applies them. Every mode except Zombie waves can be played solo, as duo, trio or squad, in teams of 5 to 8, or in two teams of any size.
 
 | Mode | Maps | Wins | Ends |
 | --- | --- | --- | --- |
